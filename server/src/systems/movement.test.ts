@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WORLD_HALF_SIZE } from '@forgefall/shared';
+import { WORLD_HALF_SIZE } from '@qztycoon/shared';
 import { MAX_BUDGET, MAX_SPEED, RateLimiter, applyMove, createMotion, spawnPosition } from './movement.js';
 
 const mk = (now = 0) => createMotion(0, 0, 0, 0, now);

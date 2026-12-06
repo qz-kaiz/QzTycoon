@@ -1,4 +1,4 @@
-import { PLAYER_WALK_SPEED } from '@forgefall/shared';
+import { PLAYER_WALK_SPEED } from '@qztycoon/shared';
 
 /** Keyboard (WASD/arrows) movement relative to camera yaw, plus camera-yaw controls. */
 export class Input {

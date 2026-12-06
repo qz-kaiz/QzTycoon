@@ -1,6 +1,6 @@
-import { NAME_MAX } from '@forgefall/shared';
+import { NAME_MAX } from '@qztycoon/shared';
 
-const KEY = 'forgefall.tempName';
+const KEY = 'qztycoon.tempName';
 
 /** Phase 0 temporary name: `Dwarf` + 4 digits, persisted in localStorage. */
 export function getTempName(): string {

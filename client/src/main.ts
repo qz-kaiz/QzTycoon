@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLAYER_COLORS, WORLD_HALF_SIZE } from '@forgefall/shared';
+import { PLAYER_COLORS, WORLD_HALF_SIZE } from '@qztycoon/shared';
 import { FollowCamera } from './engine/camera';
 import { Input } from './engine/input';
 import { addLights } from './engine/lights';

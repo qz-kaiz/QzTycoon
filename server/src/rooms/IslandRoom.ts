@@ -10,7 +10,7 @@ import {
   isValidName,
   type CorrectPositionMessage,
   type IslandJoinOptions,
-} from '@forgefall/shared';
+} from '@qztycoon/shared';
 import { IslandState, PlayerState } from '../schema/IslandState.js';
 import {
   RateLimiter,

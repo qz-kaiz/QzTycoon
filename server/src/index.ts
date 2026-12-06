@@ -1,4 +1,4 @@
-import { DEFAULT_SERVER_PORT } from '@forgefall/shared';
+import { DEFAULT_SERVER_PORT } from '@qztycoon/shared';
 import { createGameServer } from './app.js';
 
 // `--port N` (used by `npm run dev`) wins over PORT, so a PORT meant for the client dev server
@@ -8,4 +8,4 @@ const flagPort = flagIndex >= 0 ? process.argv[flagIndex + 1] : undefined;
 const port = Number(flagPort ?? process.env.PORT ?? DEFAULT_SERVER_PORT);
 const server = createGameServer();
 await server.listen(port);
-console.log(`[forgefall] server listening on port ${port}`);
+console.log(`[qztycoon] server listening on port ${port}`);

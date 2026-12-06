@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WORLD_HALF_SIZE } from '@forgefall/shared';
+import { WORLD_HALF_SIZE } from '@qztycoon/shared';
 
 export function addLights(scene: THREE.Scene): void {
   const hemi = new THREE.HemisphereLight(0xbfefff, 0x4a3b36, 1.1);

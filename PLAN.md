@@ -1,5 +1,5 @@
-# FORGEFALL — Volcano Forge Tycoon
-*Working title. A blocky, cartoon, multiplayer 3D tycoon game that runs in the browser.*
+# QzTycoon — Volcano Forge Tycoon
+*A blocky, cartoon, multiplayer 3D tycoon game that runs in the browser.*
 
 ---
 
@@ -102,7 +102,7 @@ GitHub Pages serves **static files only**. The game ships as two deployable piec
 
 | Piece | Where | Cost |
 |---|---|---|
-| Game client (HTML/JS/models) | **GitHub Pages**, e.g. `https://<you>.github.io/forgefall` | Free |
+| Game client (HTML/JS/models) | **GitHub Pages**, e.g. `https://<you>.github.io/QzTycoon` | Free |
 | Game server (Colyseus, Node) | **Render** web service (free tier to start) | Free; ~$7/mo to stay awake |
 | Database (accounts, saves, leaderboards) | **Supabase Postgres** (free tier), used only by the server | Free |
 
@@ -118,7 +118,7 @@ The free Render tier sleeps after 15 minutes idle, so the first visitor waits ~3
 
 ### 3.3 Repo layout
 ```
-forgefall/
+QzTycoon/
 ├─ client/                 # Sonnet A owns this
 │  ├─ src/engine/          # renderer, scene, camera, input, asset loader
 │  ├─ src/world/           # island, plots, machines, volcano, effects
@@ -248,7 +248,7 @@ Guilds and co-op forges, new islands (ice biome), trading post, limited-time eve
 ---
 
 ## 6. What I need from you along the way
-- **Now:** a GitHub account and an empty repo named `forgefall` (or another name you choose). I can create it with `gh` once you're logged in.
+- **Now:** a GitHub account and the repo `qz-kaiz/QzTycoon` (created).
 - **Phase 0:** a free Render account and a free Supabase account. You sign up and paste the keys into their dashboards; I'll never ask you to give me passwords.
 - **End of each phase:** about 10 minutes to play the build and tell me what feels off.
 

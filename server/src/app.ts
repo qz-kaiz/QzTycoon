@@ -1,5 +1,5 @@
 import { Server, WebSocketTransport, matchMaker } from 'colyseus';
-import { ROOM } from '@forgefall/shared';
+import { ROOM } from '@qztycoon/shared';
 import { IslandRoom } from './rooms/IslandRoom.js';
 
 export const DEFAULT_ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];

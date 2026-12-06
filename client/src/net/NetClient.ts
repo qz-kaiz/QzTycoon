@@ -10,7 +10,7 @@ import {
   type IslandJoinOptions,
   type MoveMessage,
   type PlayerStateShape,
-} from '@forgefall/shared';
+} from '@qztycoon/shared';
 import { backoffMs } from './backoff';
 import { SnapshotBuffer, type Pose } from './interpolation';
 

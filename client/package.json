@@ -1,5 +1,5 @@
 {
-  "name": "@forgefall/client",
+  "name": "@qztycoon/client",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@colyseus/sdk": "^0.18.10",
-    "@forgefall/shared": "*",
+    "@qztycoon/shared": "*",
     "preact": "^11.3.0",
     "three": "^0.187.0"
   },

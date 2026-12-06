@@ -12,7 +12,7 @@ import {
   PLAYER_WALK_SPEED,
   SPEED_TOLERANCE,
   type MoveMessage,
-} from '@forgefall/shared';
+} from '@qztycoon/shared';
 
 export const MAX_Y = 50;
 export const MIN_Y = 0;

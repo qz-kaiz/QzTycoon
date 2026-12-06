@@ -1,5 +1,5 @@
 {
-  "name": "forgefall",
+  "name": "qztycoon",
   "private": true,
   "type": "module",
   "workspaces": ["shared", "server", "client"],

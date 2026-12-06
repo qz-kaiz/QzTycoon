@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
-import { C2S, PLAYER_COLORS, ROOM, S2C } from '@forgefall/shared';
+import { C2S, PLAYER_COLORS, ROOM, S2C } from '@qztycoon/shared';
 import { createGameServer } from '../app.js';
 
 let t: ColyseusTestServer;

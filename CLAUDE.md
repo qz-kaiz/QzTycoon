@@ -1,4 +1,4 @@
-# Forgefall — project rules
+# QzTycoon — project rules
 
 Blocky multiplayer 3D volcano-forge tycoon. Full design and roadmap: `PLAN.md`.
 

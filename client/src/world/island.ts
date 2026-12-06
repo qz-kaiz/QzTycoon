@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WORLD_HALF_SIZE } from '@forgefall/shared';
+import { WORLD_HALF_SIZE } from '@qztycoon/shared';
 
 /** Placeholder island: basalt ground + stepped volcano. Returns a disposer. */
 export function createIsland(scene: THREE.Scene): () => void {

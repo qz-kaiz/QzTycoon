@@ -1,7 +1,7 @@
 import { MapSchema, Schema, type } from '@colyseus/schema';
-import type { IslandStateShape, PlayerStateShape } from '@forgefall/shared';
+import type { IslandStateShape, PlayerStateShape } from '@qztycoon/shared';
 
-/** Field names/types mirror PlayerStateShape in @forgefall/shared exactly. */
+/** Field names/types mirror PlayerStateShape in @qztycoon/shared exactly. */
 export class PlayerState extends Schema implements PlayerStateShape {
   @type('string') id = '';
   @type('string') name = '';
