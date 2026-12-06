@@ -1,63 +1,101 @@
 import * as THREE from 'three';
+import { PLAYER_WALK_SPEED } from '@qztycoon/shared';
+import { instantiateDwarf, loadDwarf } from './dwarfModel';
 
-// Shared geometry for all player views (disposed with the last view via refcount).
-let sharedRefs = 0;
-let bodyGeo: THREE.BoxGeometry | null = null;
-let noseGeo: THREE.BoxGeometry | null = null;
+type Anim = 'Idle' | 'Walk' | 'Jump';
 
-/** Placeholder avatar: a 1x2x1 box with a nose block and a floating name label. */
+const FADE_S = 0.15;
+/** Walk clip playback rate at full walking speed (short dwarf legs take quick steps). */
+const WALK_RATE_AT_FULL_SPEED = 1.7;
+const TURN_RATE = 14; // how fast the body turns to face its heading (1/s)
+const LABEL_Y = 2.45;
+
+/** A player's dwarf avatar with a floating nameplate and Idle/Walk/Jump animation blending. */
 export class PlayerView {
   readonly root = new THREE.Group();
-  private readonly bodyMat: THREE.MeshStandardMaterial;
-  private readonly noseMat: THREE.MeshStandardMaterial;
   private readonly label: THREE.Sprite;
   private readonly labelMat: THREE.SpriteMaterial;
   private readonly labelTex: THREE.CanvasTexture;
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<Anim, THREE.AnimationAction>();
+  private current: Anim | null = null;
+  private tunic: THREE.MeshStandardMaterial | null = null;
+  private disposed = false;
+  private yaw = 0;
+  private targetYaw = 0;
+  private snapYaw = true;
 
   constructor(name: string, color: number) {
-    if (sharedRefs++ === 0) {
-      bodyGeo = new THREE.BoxGeometry(1, 2, 1);
-      noseGeo = new THREE.BoxGeometry(0.4, 0.4, 0.5);
-    }
-    this.bodyMat = new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.7 });
-    this.noseMat = new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 0.7 });
-
-    const body = new THREE.Mesh(bodyGeo!, this.bodyMat);
-    body.position.y = 1;
-    body.castShadow = true;
-    // Forward is +Z in local space; rotY from the server rotates around Y with atan2(vx, vz).
-    const nose = new THREE.Mesh(noseGeo!, this.noseMat);
-    nose.position.set(0, 1.5, 0.7);
-    nose.castShadow = true;
-    this.root.add(body, nose);
-
     this.labelTex = makeLabelTexture(name);
     this.labelMat = new THREE.SpriteMaterial({ map: this.labelTex, depthTest: false, transparent: true });
     this.label = new THREE.Sprite(this.labelMat);
     const aspect = this.labelTex.image.width / this.labelTex.image.height;
-    this.label.scale.set(1.0 * aspect, 1.0, 1);
-    this.label.position.y = 2.9;
+    this.label.scale.set(0.42 * aspect, 0.42, 1);
+    this.label.position.y = LABEL_Y;
     this.label.renderOrder = 10;
     this.root.add(this.label);
+
+    void loadDwarf().then((t) => {
+      if (this.disposed) return;
+      const { root, tunic } = instantiateDwarf(t, color);
+      this.tunic = tunic;
+      this.root.add(root);
+      this.mixer = new THREE.AnimationMixer(root);
+      for (const clip of t.clips) {
+        const action = this.mixer.clipAction(clip);
+        if (clip.name === 'Jump') {
+          action.setLoop(THREE.LoopOnce, 1);
+          action.clampWhenFinished = true;
+        }
+        this.actions.set(clip.name as Anim, action);
+      }
+      this.play('Idle');
+    });
   }
 
   setPose(x: number, y: number, z: number, rotY: number): void {
     this.root.position.set(x, y, z);
-    this.root.rotation.y = rotY;
+    this.targetYaw = rotY;
+    if (this.snapYaw) {
+      this.yaw = rotY;
+      this.snapYaw = false;
+    }
+  }
+
+  /**
+   * Call every frame. `speed` is horizontal speed in blocks/s; `airborne` when off the ground.
+   */
+  update(dt: number, speed: number, airborne: boolean): void {
+    // Turn smoothly along the shortest arc.
+    let d = this.targetYaw - this.yaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    this.yaw += d * (1 - Math.exp(-TURN_RATE * dt));
+    this.root.rotation.y = this.yaw;
+
+    if (!this.mixer) return;
+    const want: Anim = airborne ? 'Jump' : speed > 0.6 ? 'Walk' : 'Idle';
+    if (want !== this.current) this.play(want);
+    const walk = this.actions.get('Walk');
+    if (walk) walk.timeScale = THREE.MathUtils.clamp(speed / PLAYER_WALK_SPEED, 0.5, 1.3) * WALK_RATE_AT_FULL_SPEED;
+    this.mixer.update(dt);
+  }
+
+  private play(name: Anim): void {
+    const next = this.actions.get(name);
+    if (!next) return;
+    const prev = this.current ? this.actions.get(this.current) : undefined;
+    next.reset().setEffectiveWeight(1).fadeIn(FADE_S).play();
+    if (prev && prev !== next) prev.fadeOut(FADE_S);
+    this.current = name;
   }
 
   dispose(): void {
+    this.disposed = true;
     this.root.removeFromParent();
-    this.bodyMat.dispose();
-    this.noseMat.dispose();
+    this.mixer?.stopAllAction();
+    this.tunic?.dispose();
     this.labelMat.dispose();
     this.labelTex.dispose();
-    if (--sharedRefs === 0) {
-      bodyGeo?.dispose();
-      noseGeo?.dispose();
-      bodyGeo = null;
-      noseGeo = null;
-    }
   }
 }
 

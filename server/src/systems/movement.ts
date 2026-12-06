@@ -9,12 +9,15 @@
 import {
   clampToWorld,
   isFiniteNumber,
+  JUMP_HEIGHT_TOLERANCE,
+  JUMP_MAX_HEIGHT,
   PLAYER_WALK_SPEED,
   SPEED_TOLERANCE,
   type MoveMessage,
 } from '@qztycoon/shared';
 
-export const MAX_Y = 50;
+/** The island is flat for now, so a player can be at most one jump above the ground. */
+export const MAX_Y = JUMP_MAX_HEIGHT + JUMP_HEIGHT_TOLERANCE;
 export const MIN_Y = 0;
 /** Max speed the server accepts (blocks/second). */
 export const MAX_SPEED = PLAYER_WALK_SPEED * SPEED_TOLERANCE;
@@ -39,7 +42,7 @@ export interface MotionState {
 
 export type MoveResult =
   | { ok: true; x: number; y: number; z: number; rotY: number }
-  | { ok: false; reason: 'invalid' | 'too_fast' };
+  | { ok: false; reason: 'invalid' | 'too_fast' | 'too_high' };
 
 export function createMotion(x: number, y: number, z: number, rotY: number, now: number): MotionState {
   return { x, y, z, rotY, budget: MAX_BUDGET, lastMoveAt: now };
@@ -79,7 +82,8 @@ export function applyMove(state: MotionState, raw: unknown, now: number): MoveRe
 
   const x = clampToWorld(move.x);
   const z = clampToWorld(move.z);
-  const y = Math.max(MIN_Y, Math.min(MAX_Y, move.y));
+  if (move.y > MAX_Y) return { ok: false, reason: 'too_high' };
+  const y = Math.max(MIN_Y, move.y);
   const dist = Math.hypot(x - state.x, z - state.z);
   if (dist > state.budget + EPSILON) return { ok: false, reason: 'too_fast' };
 
