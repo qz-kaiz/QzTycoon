@@ -1,0 +1,185 @@
+import * as THREE from 'three';
+import { PALETTE } from './palette';
+
+/**
+ * A chunky floating 3D button: the game's single way to buy or claim things (never walk-on pads).
+ * Idle: bobs gently, glows when usable, greyed with a lock when not.
+ * Hover: swells and lifts; the Interactor shows its info card. Click / E: press squash, or a shake
+ * when it can't be used.
+ */
+export type ButtonState = 'ready' | 'locked';
+
+export interface ButtonInfo {
+  title: string;
+  body: string;
+  /** Shown as the call to action ("Click or E to claim") or the reason it's locked. */
+  action: string;
+  state: ButtonState;
+}
+
+export interface HoverButtonOptions {
+  icon: string;
+  label: string;
+  info(): ButtonInfo;
+  onActivate(): void;
+  onHoverChange?(hovered: boolean): void;
+}
+
+const RADIUS = 0.95;
+const READY_RIM = new THREE.Color(PALETTE.gold);
+const LOCKED_RIM = new THREE.Color(0x8d8d8d);
+
+export class HoverButton {
+  readonly root = new THREE.Group();
+  /** Invisible, slightly larger sphere used for pointer picking. */
+  readonly hitTarget: THREE.Mesh;
+  enabled = true;
+  hovered = false;
+  private readonly coin = new THREE.Group();
+  private readonly rimMat: THREE.MeshStandardMaterial;
+  private readonly faceMat: THREE.MeshStandardMaterial;
+  private readonly faceTex: THREE.CanvasTexture;
+  private readonly beamMat: THREE.MeshBasicMaterial;
+  private readonly phase = Math.random() * Math.PI * 2;
+  private lift = 0;
+  private scale = 1;
+  private squashT = 0;
+  private shakeT = 0;
+  private state: ButtonState = 'ready';
+  private label: string;
+
+  constructor(private readonly opts: HoverButtonOptions) {
+    this.label = opts.label;
+    this.rimMat = new THREE.MeshStandardMaterial({ color: PALETTE.gold, emissive: PALETTE.gold, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
+    this.faceTex = new THREE.CanvasTexture(document.createElement('canvas'));
+    this.faceTex.colorSpace = THREE.SRGBColorSpace;
+    // Cylinder cap UVs are a quarter-turn off once the coin is stood up; turn the art upright.
+    this.faceTex.center.set(0.5, 0.5);
+    this.faceTex.rotation = Math.PI / 2;
+    this.faceMat = new THREE.MeshStandardMaterial({ map: this.faceTex, roughness: 0.5, emissive: 0xffffff, emissiveMap: this.faceTex, emissiveIntensity: 0.25 });
+    this.drawFace();
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(RADIUS, RADIUS, 0.32, 36), [this.rimMat, this.faceMat, this.faceMat]);
+    body.rotation.x = Math.PI / 2; // caps face ±Z; the root turns to face the camera
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(RADIUS, 0.1, 8, 36), this.rimMat);
+    body.castShadow = true;
+    this.coin.add(body, rim);
+    this.root.add(this.coin);
+
+    // Faint light beam down to the ground so buttons are easy to spot from afar.
+    this.beamMat = new THREE.MeshBasicMaterial({ color: PALETTE.gold, transparent: true, opacity: 0.18, depthWrite: false });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.25, 1, 8, 1, true), this.beamMat);
+    beam.name = 'beam';
+    this.root.add(beam);
+
+    this.hitTarget = new THREE.Mesh(new THREE.SphereGeometry(RADIUS * 1.35, 10, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    this.root.add(this.hitTarget);
+  }
+
+  info(): ButtonInfo {
+    return this.opts.info();
+  }
+
+  setState(state: ButtonState, label = this.label): void {
+    if (state === this.state && label === this.label) return;
+    this.state = state;
+    this.label = label;
+    this.rimMat.color.copy(state === 'ready' ? READY_RIM : LOCKED_RIM);
+    this.rimMat.emissive.copy(state === 'ready' ? READY_RIM : LOCKED_RIM);
+    this.drawFace();
+  }
+
+  setHovered(h: boolean): void {
+    if (h === this.hovered) return;
+    this.hovered = h;
+    this.opts.onHoverChange?.(h);
+  }
+
+  /** Click / E. Squashes and runs the action, or shakes if locked. */
+  activate(): void {
+    if (this.state === 'locked') {
+      this.shakeT = 0.45;
+      return;
+    }
+    this.squashT = 0.22;
+    this.opts.onActivate();
+  }
+
+  /** Per frame. `baseY` is the resting height above the button's parent. */
+  update(dt: number, time: number, camera: THREE.Camera, baseY: number): void {
+    this.lift += ((this.hovered ? 0.35 : 0) - this.lift) * (1 - Math.exp(-dt * 12));
+    this.scale += ((this.hovered ? 1.25 : 1) - this.scale) * (1 - Math.exp(-dt * 14));
+    const y = baseY + Math.sin(time * 2.2 + this.phase) * 0.16 + this.lift;
+    this.root.position.y = y;
+
+    let sx = this.scale;
+    let sy = this.scale;
+    if (this.squashT > 0) {
+      this.squashT = Math.max(0, this.squashT - dt);
+      const k = Math.sin((this.squashT / 0.22) * Math.PI);
+      sx *= 1 + 0.25 * k;
+      sy *= 1 - 0.35 * k;
+    }
+    this.coin.scale.set(sx, sy, this.scale);
+    let shake = 0;
+    if (this.shakeT > 0) {
+      this.shakeT = Math.max(0, this.shakeT - dt);
+      shake = Math.sin(this.shakeT * 60) * 0.18 * (this.shakeT / 0.45);
+    }
+    this.coin.position.x = shake;
+
+    // Turn to face the camera around Y.
+    const wp = this.root.getWorldPosition(_v);
+    const parentYaw = this.root.parent ? this.root.parent.getWorldQuaternion(_q) : null;
+    const yaw = Math.atan2(camera.position.x - wp.x, camera.position.z - wp.z);
+    this.root.rotation.y = yaw - (parentYaw ? _e.setFromQuaternion(parentYaw, 'YXZ').y : 0);
+
+    const pulse = this.state === 'ready' ? 0.35 + (Math.sin(time * 4 + this.phase) * 0.5 + 0.5) * 0.35 : 0.08;
+    this.rimMat.emissiveIntensity = this.hovered ? pulse + 0.3 : pulse;
+    // Beam from the ground (local y = -y) to the coin.
+    const beam = this.root.getObjectByName('beam')!;
+    beam.scale.set(1, Math.max(0.01, y - 0.9), 1);
+    beam.position.y = -(y - 0.9) / 2 - 0.9;
+    this.beamMat.opacity = this.state === 'ready' ? 0.18 : 0.06;
+  }
+
+  private drawFace(): void {
+    const c = this.faceTex.image as HTMLCanvasElement;
+    c.width = c.height = 256;
+    const g = c.getContext('2d')!;
+    const ready = this.state === 'ready';
+    g.fillStyle = ready ? '#ff8a2a' : '#6f6f6f';
+    g.fillRect(0, 0, 256, 256);
+    g.fillStyle = ready ? '#ffb15e' : '#8a8a8a';
+    g.beginPath();
+    g.arc(128, 128, 112, 0, Math.PI * 2);
+    g.fill();
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = '96px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+    g.fillText(ready ? this.opts.icon : '🔒', 128, 104);
+    g.font = '900 44px system-ui, sans-serif';
+    g.lineWidth = 8;
+    g.strokeStyle = ready ? '#8a3b12' : '#3d3d3d';
+    g.strokeText(this.label, 128, 190);
+    g.fillStyle = '#fff';
+    g.fillText(this.label, 128, 190);
+    this.faceTex.needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.root.removeFromParent();
+    this.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) mesh.geometry.dispose();
+    });
+    this.rimMat.dispose();
+    this.faceMat.dispose();
+    this.faceTex.dispose();
+    this.beamMat.dispose();
+  }
+}
+
+const _v = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();

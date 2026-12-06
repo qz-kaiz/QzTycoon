@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { JUMP_MAX_HEIGHT, WORLD_HALF_SIZE } from '@qztycoon/shared';
+import { JUMP_MAX_HEIGHT, VOLCANO_RADIUS, WORLD_RADIUS } from '@qztycoon/shared';
 import { MAX_BUDGET, MAX_SPEED, MAX_Y, RateLimiter, applyMove, createMotion, spawnPosition } from './movement.js';
 
-const mk = (now = 0) => createMotion(0, 0, 0, 0, now);
+/** Tests walk along x on a line clear of the volcano. */
+const Z = 20;
+const mk = (now = 0) => createMotion(0, 0, Z, 0, now);
 
 describe('applyMove', () => {
   it('accepts a normal walking move', () => {
     const s = mk(0);
-    const r = applyMove(s, { x: 0.4, y: 0, z: 0, rotY: 1 }, 50);
+    const r = applyMove(s, { x: 0.4, y: 0, z: Z, rotY: 1 }, 50);
     expect(r.ok).toBe(true);
     expect(s.x).toBeCloseTo(0.4);
     expect(s.rotY).toBeCloseTo(1);
@@ -16,21 +18,21 @@ describe('applyMove', () => {
   it('sustains walking speed at 20 Hz', () => {
     const s = mk(0);
     for (let i = 1; i <= 100; i++) {
-      const r = applyMove(s, { x: i * 0.4, y: 0, z: 0, rotY: 0 }, i * 50); // 8 b/s
+      const r = applyMove(s, { x: i * 0.4, y: 0, z: Z, rotY: 0 }, i * 50); // 8 b/s
       expect(r.ok).toBe(true);
     }
   });
 
   it('rejects a teleport and leaves position unchanged', () => {
     const s = mk(0);
-    const r = applyMove(s, { x: 40, y: 0, z: 0, rotY: 0 }, 50);
+    const r = applyMove(s, { x: 40, y: 0, z: Z, rotY: 0 }, 50);
     expect(r).toEqual({ ok: false, reason: 'too_fast' });
     expect(s.x).toBe(0);
   });
 
   it('does not let idling bank unlimited budget', () => {
     const s = mk(0);
-    const r = applyMove(s, { x: MAX_BUDGET + 5, y: 0, z: 0, rotY: 0 }, 60_000);
+    const r = applyMove(s, { x: MAX_BUDGET + 5, y: 0, z: Z, rotY: 0 }, 60_000);
     expect(r.ok).toBe(false);
   });
 
@@ -39,7 +41,7 @@ describe('applyMove', () => {
     let rejected = 0;
     for (let i = 1; i <= 200; i++) {
       // 1 block every 1 ms = 1000 b/s
-      if (!applyMove(s, { x: i, y: 0, z: 0, rotY: 0 }, i).ok) rejected++;
+      if (!applyMove(s, { x: i, y: 0, z: Z, rotY: 0 }, i).ok) rejected++;
     }
     expect(rejected).toBeGreaterThan(0);
     expect(s.x).toBeLessThan(MAX_BUDGET + MAX_SPEED * 0.3);
@@ -50,9 +52,9 @@ describe('applyMove', () => {
     [undefined],
     ['x'],
     [{}],
-    [{ x: NaN, y: 0, z: 0, rotY: 0 }],
-    [{ x: 0, y: Infinity, z: 0, rotY: 0 }],
-    [{ x: '1', y: 0, z: 0, rotY: 0 }],
+    [{ x: NaN, y: 0, z: Z, rotY: 0 }],
+    [{ x: 0, y: Infinity, z: Z, rotY: 0 }],
+    [{ x: '1', y: 0, z: Z, rotY: 0 }],
     [{ x: 0, y: 0, z: 0 }],
   ])('rejects invalid payload %j', (payload) => {
     const s = mk(0);
@@ -60,20 +62,27 @@ describe('applyMove', () => {
     expect(s.x).toBe(0);
   });
 
-  it('clamps to world bounds and the ground', () => {
-    const s = createMotion(WORLD_HALF_SIZE - 0.1, 0, 0, 0, 0);
+  it('clamps to the island circle and the ground', () => {
+    const s = createMotion(WORLD_RADIUS - 0.1, 0, 0, 0, 0);
     const r = applyMove(s, { x: 1e9, y: 1, z: 0, rotY: 0 }, 50);
     expect(r.ok).toBe(true);
-    expect(s.x).toBe(WORLD_HALF_SIZE);
+    expect(s.x).toBeCloseTo(WORLD_RADIUS, 5);
     expect(s.y).toBe(1);
-    applyMove(s, { x: WORLD_HALF_SIZE, y: -20, z: 0, rotY: 0 }, 100);
+    applyMove(s, { x: WORLD_RADIUS, y: -20, z: 0, rotY: 0 }, 100);
     expect(s.y).toBe(0);
+  });
+
+  it('keeps players out of the volcano', () => {
+    const s = createMotion(VOLCANO_RADIUS + 0.2, 0, 0, 0, 0);
+    expect(applyMove(s, { x: VOLCANO_RADIUS, y: 0, z: 0, rotY: 0 }, 50).ok).toBe(true);
+    expect(applyMove(s, { x: VOLCANO_RADIUS - 0.4, y: 0, z: 0, rotY: 0 }, 100)).toEqual({ ok: false, reason: 'blocked' });
+    expect(s.x).toBeCloseTo(VOLCANO_RADIUS, 5);
   });
 
   it('accepts a full jump but rejects flying', () => {
     const s = mk(0);
-    expect(applyMove(s, { x: 0, y: JUMP_MAX_HEIGHT, z: 0, rotY: 0 }, 50).ok).toBe(true);
-    expect(applyMove(s, { x: 0, y: MAX_Y + 0.5, z: 0, rotY: 0 }, 100)).toEqual({ ok: false, reason: 'too_high' });
+    expect(applyMove(s, { x: 0, y: JUMP_MAX_HEIGHT, z: Z, rotY: 0 }, 50).ok).toBe(true);
+    expect(applyMove(s, { x: 0, y: MAX_Y + 0.5, z: Z, rotY: 0 }, 100)).toEqual({ ok: false, reason: 'too_high' });
     expect(s.y).toBeCloseTo(JUMP_MAX_HEIGHT, 5);
   });
 });

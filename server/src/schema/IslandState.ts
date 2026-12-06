@@ -1,5 +1,5 @@
-import { MapSchema, Schema, type } from '@colyseus/schema';
-import type { IslandStateShape, PlayerStateShape } from '@qztycoon/shared';
+import { ArraySchema, MapSchema, Schema, type } from '@colyseus/schema';
+import type { IslandStateShape, PlayerStateShape, PlotStateShape } from '@qztycoon/shared';
 
 /** Field names/types mirror PlayerStateShape in @qztycoon/shared exactly. */
 export class PlayerState extends Schema implements PlayerStateShape {
@@ -10,9 +10,20 @@ export class PlayerState extends Schema implements PlayerStateShape {
   @type('float32') y = 0;
   @type('float32') z = 0;
   @type('float32') rotY = 0;
+  @type('int8') plot = -1;
+}
+
+/** Field names/types mirror PlotStateShape in @qztycoon/shared exactly. */
+export class PlotState extends Schema implements PlotStateShape {
+  @type('uint8') index = 0;
+  @type('string') ownerId = '';
+  @type('string') ownerName = '';
+  @type('uint32') ownerColor = 0;
+  @type('boolean') reserved = false;
 }
 
 export class IslandState extends Schema implements IslandStateShape {
   @type({ map: PlayerState }) players = new MapSchema<PlayerState>();
+  @type([PlotState]) plots = new ArraySchema<PlotState>();
   @type('float64') serverTime = 0;
 }

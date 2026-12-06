@@ -37,3 +37,30 @@ describe('auth rules + filter', () => {
     expect(filterChatText('I love grapes, Hancock!')).toBe('I love grapes, Hancock!');
   });
 });
+
+import { clampToIsland, isOnPlot, plotLayout, pushOutOfVolcano } from './logic';
+import { PLOT_COUNT, PLOT_RING_RADIUS, PLOT_SIZE, VOLCANO_RADIUS, WORLD_RADIUS } from './constants';
+
+describe('island layout', () => {
+  it('keeps players on the island and out of the volcano', () => {
+    const c = clampToIsland(1000, 0);
+    expect(c.x).toBeCloseTo(WORLD_RADIUS);
+    const p = pushOutOfVolcano(1, 1);
+    expect(Math.hypot(p.x, p.z)).toBeCloseTo(VOLCANO_RADIUS);
+  });
+  it('lays plots on a ring with the front facing the volcano', () => {
+    for (let i = 0; i < PLOT_COUNT; i++) {
+      const p = plotLayout(i);
+      expect(Math.hypot(p.x, p.z)).toBeCloseTo(PLOT_RING_RADIUS);
+      expect(isOnPlot(i, p.x, p.z)).toBe(true);
+      // The front edge (local -Z) is the edge closest to the volcano.
+      const fx = p.x - Math.sin(p.rotY) * (PLOT_SIZE / 2);
+      const fz = p.z - Math.cos(p.rotY) * (PLOT_SIZE / 2);
+      expect(Math.hypot(fx, fz)).toBeCloseTo(PLOT_RING_RADIUS - PLOT_SIZE / 2);
+      expect(isOnPlot(i, p.spawnX, p.spawnZ)).toBe(false);
+      // Whole plot inside the walkable circle.
+      expect(PLOT_RING_RADIUS + (PLOT_SIZE / 2) * Math.SQRT2).toBeLessThanOrEqual(WORLD_RADIUS + 0.5);
+    }
+    expect(isOnPlot(0, 0, 0)).toBe(false);
+  });
+});

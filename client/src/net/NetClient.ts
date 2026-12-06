@@ -6,9 +6,12 @@ import {
   INTERPOLATION_DELAY_MS,
   ROOM,
   S2C,
+  type ClaimPlotMessage,
   type CorrectPositionMessage,
   type MoveMessage,
+  type NoticeMessage,
   type PlayerStateShape,
+  type PlotStateShape,
 } from '@qztycoon/shared';
 import { backoffMs } from './backoff';
 import { SnapshotBuffer, type Pose } from './interpolation';
@@ -35,6 +38,11 @@ export interface NetEvents {
   authFailed(): void;
   /** The same account joined from somewhere else; this client stopped. */
   replaced(): void;
+  /** A plot's ownership changed (also fires once per plot on join). */
+  plotChanged(plot: PlotStateShape): void;
+  /** The local player's plot index changed (-1 = none). */
+  selfPlot(index: number): void;
+  notice(msg: NoticeMessage): void;
 }
 
 const WAKING_AFTER_MS = 3000;
@@ -120,6 +128,7 @@ export class NetClient {
     callbacks.onAdd('players', (p: PlayerStateShape, key: string) => {
       if (key === room.sessionId) {
         this.events.selfSpawn({ name: p.name, color: p.color, x: p.x, y: p.y, z: p.z, rotY: p.rotY });
+        callbacks.listen(p, 'plot', (v: number) => this.events.selfPlot(v));
       } else {
         const buffer = new SnapshotBuffer(INTERPOLATION_DELAY_MS);
         const remote: RemotePlayer = { id: key, name: p.name, color: p.color, buffer };
@@ -134,6 +143,21 @@ export class NetClient {
       this.removeRemote(key);
       countPlayers();
     });
+
+    const emitPlot = (plot: PlotStateShape) =>
+      this.events.plotChanged({
+        index: plot.index,
+        ownerId: plot.ownerId,
+        ownerName: plot.ownerName,
+        ownerColor: plot.ownerColor,
+        reserved: plot.reserved,
+      });
+    callbacks.onAdd('plots', (plot: PlotStateShape) => {
+      emitPlot(plot);
+      callbacks.onChange(plot, () => emitPlot(plot));
+    });
+
+    room.onMessage(S2C.NOTICE, (m: NoticeMessage) => this.events.notice(m));
 
     room.onMessage(S2C.CORRECT_POSITION, (m: CorrectPositionMessage) => {
       this.lastSent = null;
@@ -167,6 +191,17 @@ export class NetClient {
     this.room.send(C2S.MOVE, msg);
     this.lastSent = msg;
     this.lastSendAt = now;
+  }
+
+  /** Ask the server for a plot (it checks range and availability). */
+  claimPlot(index: number): void {
+    const msg: ClaimPlotMessage = { plot: index };
+    this.room?.send(C2S.CLAIM_PLOT, msg);
+  }
+
+  /** Session id of the current room connection, if any. */
+  get sessionId(): string | null {
+    return this.room?.sessionId ?? null;
   }
 
   stop(): void {

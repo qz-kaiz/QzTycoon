@@ -1,78 +1,226 @@
 import * as THREE from 'three';
-import { WORLD_HALF_SIZE } from '@qztycoon/shared';
+import {
+  PLOT_COUNT,
+  PLOT_RING_RADIUS,
+  PLOT_SIZE,
+  SPAWN_RADIUS,
+  VOLCANO_RADIUS,
+  WORLD_RADIUS,
+  isOnPlot,
+} from '@qztycoon/shared';
+import { PALETTE } from './palette';
+import { createSky } from './sky';
+import { createVolcano } from './volcano';
 
-/** Placeholder island: basalt ground + stepped volcano. Returns a disposer. */
-export function createIsland(scene: THREE.Scene): () => void {
-  scene.background = new THREE.Color(0x5ec8c8);
-  scene.fog = new THREE.Fog(0x5ec8c8, 90, 220);
+export interface Island {
+  /** Meshes the camera may not pass through. */
+  colliders: THREE.Object3D[];
+  update(time: number, camera: THREE.Camera): void;
+}
 
-  const geos: THREE.BufferGeometry[] = [];
-  const mats: THREE.Material[] = [];
-  const group = new THREE.Group();
+/** Small deterministic PRNG so the island looks the same for everyone. */
+function rng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
-  const basalt = new THREE.MeshStandardMaterial({ color: 0x4b4f58, flatShading: true, roughness: 0.95 });
-  mats.push(basalt);
+function nearAnyPlot(x: number, z: number, pad = 1.5): boolean {
+  for (let i = 0; i < PLOT_COUNT; i++) {
+    if (isOnPlot(i, x, z)) return true;
+    // Cheap padding check around the square.
+    if (isOnPlot(i, x + pad, z) || isOnPlot(i, x - pad, z) || isOnPlot(i, x, z + pad) || isOnPlot(i, x, z - pad)) return true;
+  }
+  return false;
+}
 
-  const size = WORLD_HALF_SIZE * 2;
-  const groundGeo = new THREE.BoxGeometry(size, 4, size);
-  geos.push(groundGeo);
-  const ground = new THREE.Mesh(groundGeo, basalt);
-  ground.position.y = -2;
+/** The volcano island: sea, beach, basalt ground, paths, trees and the volcano. */
+export function createIsland(scene: THREE.Scene): Island {
+  const rand = rng(1337);
+  const updateSky = createSky(scene);
+  scene.background = new THREE.Color(PALETTE.fog);
+  scene.fog = new THREE.Fog(PALETTE.fog, 140, 330);
+
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3();
+  const p = new THREE.Vector3();
+  const e = new THREE.Euler();
+
+  // ---- Sea, shallows and foam
+  const sea = new THREE.Mesh(
+    new THREE.CircleGeometry(700, 48),
+    new THREE.MeshStandardMaterial({ color: PALETTE.sea, roughness: 0.3, metalness: 0.05 }),
+  );
+  sea.rotation.x = -Math.PI / 2;
+  sea.position.y = -1.1;
+  sea.receiveShadow = true;
+  scene.add(sea);
+  const shallows = new THREE.Mesh(
+    new THREE.RingGeometry(60, 92, 64),
+    new THREE.MeshStandardMaterial({ color: PALETTE.seaShallow, transparent: true, opacity: 0.55, roughness: 0.3 }),
+  );
+  shallows.rotation.x = -Math.PI / 2;
+  shallows.position.y = -1.05;
+  scene.add(shallows);
+  const foamMat = new THREE.MeshBasicMaterial({ color: PALETTE.foam, transparent: true, opacity: 0.6 });
+  const foam = new THREE.Mesh(new THREE.RingGeometry(66.2, 67.6, 72), foamMat);
+  foam.rotation.x = -Math.PI / 2;
+  foam.position.y = -1.0;
+  scene.add(foam);
+
+  // ---- Beach and basalt ground (walkable top is y = 0)
+  const beach = new THREE.Mesh(
+    new THREE.CylinderGeometry(62, 68, 1.6, 72),
+    new THREE.MeshStandardMaterial({ color: PALETTE.sand, flatShading: true, roughness: 1 }),
+  );
+  beach.position.y = -0.35 - 0.8;
+  beach.receiveShadow = true;
+  scene.add(beach);
+  const ground = new THREE.Mesh(
+    new THREE.CylinderGeometry(59, 60.5, 2, 72),
+    new THREE.MeshStandardMaterial({ color: PALETTE.ground, flatShading: true, roughness: 1 }),
+  );
+  ground.position.y = -1;
   ground.receiveShadow = true;
-  group.add(ground);
+  scene.add(ground);
 
-  // Lighter checker tiles hint at the block grid and give motion a reference.
-  const tileMat = new THREE.MeshStandardMaterial({ color: 0x5a5f69, flatShading: true, roughness: 0.95 });
-  mats.push(tileMat);
-  const tileGeo = new THREE.BoxGeometry(10, 0.1, 10);
-  geos.push(tileGeo);
-  const tiles: THREE.Matrix4[] = [];
-  for (let i = -5; i < 5; i++) {
-    for (let j = -5; j < 5; j++) {
-      if ((i + j) % 2 === 0) continue;
-      tiles.push(new THREE.Matrix4().makeTranslation(i * 12 + 6, 0.05, j * 12 + 6));
+  // Patches of moss, ash and dark basalt break up the ground.
+  const patchGeo = new THREE.CylinderGeometry(1, 1, 0.04, 6);
+  const patchMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 });
+  const patchColors = [PALETTE.moss, PALETTE.ash, PALETTE.groundDark, PALETTE.moss];
+  const patches = new THREE.InstancedMesh(patchGeo, patchMat, 140);
+  let n = 0;
+  const col = new THREE.Color();
+  for (let tries = 0; n < 140 && tries < 2000; tries++) {
+    const a = rand() * Math.PI * 2;
+    const r = VOLCANO_RADIUS + 1 + rand() * (WORLD_RADIUS + 2 - VOLCANO_RADIUS);
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    if (nearAnyPlot(x, z, 2)) continue;
+    const size = 0.8 + rand() * 2.4;
+    p.set(x, 0.02, z);
+    q.setFromEuler(e.set(0, rand() * Math.PI, 0));
+    s.set(size, 1, size * (0.6 + rand() * 0.6));
+    patches.setMatrixAt(n, m.compose(p, q, s));
+    patches.setColorAt(n, col.setHex(patchColors[n % patchColors.length]!));
+    n++;
+  }
+  patches.count = n;
+  patches.receiveShadow = true;
+  scene.add(patches);
+
+  // ---- Stone paths from the spawn ring to each plot's front
+  const tileGeo = new THREE.BoxGeometry(1.5, 0.1, 1.5);
+  const tileMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 });
+  const tiles = new THREE.InstancedMesh(tileGeo, tileMat, 400);
+  n = 0;
+  for (let i = 0; i < PLOT_COUNT; i++) {
+    const a = (i / PLOT_COUNT) * Math.PI * 2;
+    for (let r = SPAWN_RADIUS - 3; r < PLOT_RING_RADIUS - PLOT_SIZE / 2 - 0.5; r += 1.8) {
+      for (const side of [-0.9, 0.9]) {
+        const jitter = (rand() - 0.5) * 0.4;
+        const tx = Math.cos(a) * r - Math.sin(a) * (side + jitter);
+        const tz = Math.sin(a) * r + Math.cos(a) * (side + jitter);
+        p.set(tx, 0.05, tz);
+        q.setFromEuler(e.set(0, a + (rand() - 0.5) * 0.5, 0));
+        const k = 0.8 + rand() * 0.3;
+        s.set(k, 1, k);
+        tiles.setMatrixAt(n, m.compose(p, q, s));
+        tiles.setColorAt(n, col.setHex(rand() > 0.5 ? PALETTE.stone : PALETTE.stoneDark));
+        n++;
+      }
     }
   }
-  const tileMesh = new THREE.InstancedMesh(tileGeo, tileMat, tiles.length);
-  tiles.forEach((m, i) => tileMesh.setMatrixAt(i, m));
-  tileMesh.receiveShadow = true;
-  group.add(tileMesh);
-
-  // Volcano: stacked shrinking blocks.
-  const rockCols = [0x3a3d44, 0x42454d, 0x4b4f58, 0x555a64];
-  const layers = 8;
-  for (let i = 0; i < layers; i++) {
-    const w = 18 - i * 1.8;
-    const h = 1.5;
-    const geo = new THREE.BoxGeometry(w, h, w);
-    geos.push(geo);
-    const mat = new THREE.MeshStandardMaterial({ color: rockCols[i % rockCols.length], flatShading: true, roughness: 0.9 });
-    mats.push(mat);
-    const m = new THREE.Mesh(geo, mat);
-    m.position.y = h / 2 + i * h;
-    m.castShadow = true;
-    m.receiveShadow = true;
-    group.add(m);
+  // A ring path around the volcano at spawn radius.
+  for (let k = 0; k < 64 && n < 400; k++) {
+    const a = (k / 64) * Math.PI * 2;
+    p.set(Math.cos(a) * SPAWN_RADIUS, 0.05, Math.sin(a) * SPAWN_RADIUS);
+    q.setFromEuler(e.set(0, -a, 0));
+    s.set(1.1, 1, 1.1);
+    tiles.setMatrixAt(n, m.compose(p, q, s));
+    tiles.setColorAt(n, col.setHex(k % 2 ? PALETTE.stone : PALETTE.stoneDark));
+    n++;
   }
-  const topW = 18 - layers * 1.8 + 1;
-  const lavaGeo = new THREE.BoxGeometry(topW, 0.6, topW);
-  geos.push(lavaGeo);
-  const lavaMat = new THREE.MeshStandardMaterial({
-    color: 0xff6a1a,
-    emissive: 0xff5a00,
-    emissiveIntensity: 1.6,
-    flatShading: true,
-  });
-  mats.push(lavaMat);
-  const lava = new THREE.Mesh(lavaGeo, lavaMat);
-  lava.position.y = layers * 1.5 + 0.1;
-  group.add(lava);
+  tiles.count = n;
+  tiles.receiveShadow = true;
+  scene.add(tiles);
 
-  scene.add(group);
-  return () => {
-    scene.remove(group);
-    tileMesh.dispose();
-    geos.forEach((g) => g.dispose());
-    mats.forEach((m) => m.dispose());
+  // ---- Trees and rocks on the rim, between plots, outside the walkable circle
+  const trunkGeo = new THREE.CylinderGeometry(0.25, 0.35, 1.6, 6);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: PALETTE.woodDark, flatShading: true });
+  const leafGeo = new THREE.ConeGeometry(1, 1.6, 7);
+  const leafMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 });
+  const TREES = 34;
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, TREES);
+  const leaves = new THREE.InstancedMesh(leafGeo, leafMat, TREES * 3);
+  let li = 0;
+  for (let i = 0; i < TREES; i++) {
+    // Cluster trees in the gaps between plots, plus a few anywhere on the rim.
+    const gap = Math.floor(rand() * PLOT_COUNT);
+    const a = i < 24 ? ((gap + 0.5) / PLOT_COUNT) * Math.PI * 2 + (rand() - 0.5) * 0.25 : rand() * Math.PI * 2;
+    // Trees stay outside the walkable circle, so nobody walks through a trunk.
+    const r = WORLD_RADIUS + 1 + rand() * (i < 24 ? 3.5 : 5);
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    const scale = 0.9 + rand() * 0.8;
+    p.set(x, 0.8 * scale, z);
+    s.set(scale, scale, scale);
+    trunks.setMatrixAt(i, m.compose(p, q.identity(), s));
+    for (let k = 0; k < 3; k++) {
+      const w = (1.6 - k * 0.38) * scale;
+      p.set(x, (1.9 + k * 0.95) * scale, z);
+      q.setFromEuler(e.set(0, rand() * Math.PI, 0));
+      s.set(w, scale * 1.1, w);
+      leaves.setMatrixAt(li, m.compose(p, q, s));
+      leaves.setColorAt(li, col.setHex(k === 2 ? PALETTE.leafLight : PALETTE.leaf));
+      li++;
+    }
+  }
+  trunks.castShadow = leaves.castShadow = true;
+  scene.add(trunks, leaves);
+
+  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+  const rockMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.95 });
+  const ROCKS = 40;
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, ROCKS);
+  for (let i = 0; i < ROCKS; i++) {
+    const a = rand() * Math.PI * 2;
+    const onBeach = i < 26;
+    const r = onBeach ? WORLD_RADIUS + 3 + rand() * 9 : 44 + rand() * 12;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    if (!onBeach && nearAnyPlot(x, z, 2)) {
+      rocks.setMatrixAt(i, m.makeScale(0, 0, 0));
+      continue;
+    }
+    const size = onBeach ? 0.6 + rand() * 1.6 : 0.4 + rand() * 0.7;
+    p.set(x, onBeach ? -0.3 + size * 0.3 : size * 0.3, z);
+    q.setFromEuler(e.set(rand() * 3, rand() * 3, rand() * 3));
+    s.set(size, size * (0.6 + rand() * 0.4), size);
+    rocks.setMatrixAt(i, m.compose(p, q, s));
+    rocks.setColorAt(i, col.setHex(rand() > 0.5 ? PALETTE.rock : PALETTE.rockLight));
+  }
+  rocks.castShadow = true;
+  rocks.receiveShadow = true;
+  scene.add(rocks);
+
+  // ---- Volcano
+  const volcano = createVolcano();
+  scene.add(volcano.group);
+
+  return {
+    colliders: volcano.colliders,
+    update(time, camera) {
+      updateSky(camera);
+      volcano.update(time);
+      foamMat.opacity = 0.45 + Math.sin(time * 1.2) * 0.2;
+      foam.scale.setScalar(1 + Math.sin(time * 1.2) * 0.006);
+    },
   };
 }

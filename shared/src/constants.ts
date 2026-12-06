@@ -23,11 +23,27 @@ export const PLAYER_WALK_SPEED = 8; // blocks per second
 /** Server tolerance multiplier on top of walk speed before snapping a player back. */
 export const SPEED_TOLERANCE = 1.5;
 
-/** Island bounds: players are clamped to a square of this half-size around the origin. */
+/** Half-size of the square that bounds the whole island (rendering, shadows). */
 export const WORLD_HALF_SIZE = 60;
+/** Players walk inside this circle around the origin; the beach and sea lie beyond it. */
+export const WORLD_RADIUS = 56;
 
-/** Spawn ring around the volcano. */
+/** The volcano is solid: players can't walk inside this radius around the origin. */
+export const VOLCANO_RADIUS = 13;
+
+/** Spawn ring around the volcano (players without a plot spawn here). */
 export const SPAWN_RADIUS = 20;
+
+/** Forge plots: PLOT_COUNT squares of PLOT_SIZE blocks, centred on a ring around the volcano. */
+export const PLOT_COUNT = 8;
+export const PLOT_RING_RADIUS = 40;
+export const PLOT_SIZE = 18;
+/** Height of a plot's floating buy/claim button above the ground. */
+export const PLOT_BUTTON_HEIGHT = 3.9;
+/** How close (blocks, horizontal) a player must be to a hovering button to use it. */
+export const BUTTON_RANGE = 12;
+/** A plot stays reserved for its owner this long after they disconnect. */
+export const PLOT_RESERVE_MS = 60_000;
 
 /** Player colors handed out in join order (hex). */
 export const PLAYER_COLORS = [
