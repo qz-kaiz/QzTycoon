@@ -1,4 +1,4 @@
-# QzTycoon — Volcano Forge Tycoon
+# Dwarfland (repo: QzTycoon) — Volcano Forge Tycoon
 *A blocky, cartoon, multiplayer 3D tycoon game that runs in the browser.*
 
 ---
@@ -194,7 +194,7 @@ Each phase ends with a playable build on the live link.
 - **Server:** Colyseus `IslandRoom` that syncs player positions; health-check endpoint.
 - ✅ **Gate:** two browsers on the deployed GitHub link see each other's cubes move.
 
-### Phase 1 — Accounts, world & character
+### Phase 1 — Accounts, world & character *(built: PRs #1–#4)*
 - **Me:** auth message and endpoint contract in `shared/` (name and password rules, error codes).
 - **Client:** Create account / Log in panel with a live "name available" check and a password strength bar; token saved in local storage with automatic sign-in on later visits; log out. Blocky dwarf avatar (head, beard, body, limbs) with walk, jump and idle animations; third-person orbit camera with collision; volcano island terrain with 8 plots; sky, fog, and lava glow; nameplates showing the account name.
 - **Server:** Supabase `accounts` and `sessions` tables; `POST /auth/register`, `/auth/login`, `/auth/logout`, `/auth/me`, and `GET /auth/name-available`; Argon2id hashing; 90-day sliding sessions; login rate limits; the game room only accepts a valid session. Player join/leave, spawn points, plot claiming, jump/gravity validation, chat (with filtering and rate limits).

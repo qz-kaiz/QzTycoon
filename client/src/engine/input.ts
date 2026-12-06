@@ -54,6 +54,12 @@ export class Input {
     this.zoomFactor *= Math.exp(e.deltaY * 0.0012);
   };
 
+  /** Forget held keys (e.g. when the chat box takes focus). */
+  clear(): void {
+    this.down.clear();
+    this.jumpQueued = false;
+  }
+
   /** True once per Space press. */
   consumeJump(): boolean {
     const j = this.jumpQueued;

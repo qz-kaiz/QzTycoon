@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
-import { AUTH_ROUTES, C2S, CLOSE_CODE, PLAYER_COLORS, ROOM, S2C, plotLayout, type NoticeMessage } from '@qztycoon/shared';
+import { AUTH_ROUTES, C2S, CLOSE_CODE, PLAYER_COLORS, ROOM, S2C, plotLayout, type ChatMessage, type NoticeMessage } from '@qztycoon/shared';
 import { createGameServer } from '../app.js';
 import { AuthService } from '../auth/service.js';
 import { MemoryStore } from '../auth/store.js';
@@ -129,6 +129,39 @@ describe('plots', () => {
     expect(me.plot).toBe(3);
     expect(me.x).toBeCloseTo(p3.spawnX, 3); // spawns at its plot
     await again.leave();
+  });
+});
+
+describe('chat', () => {
+  it('broadcasts filtered lines, throttles spam and sends history to newcomers', async () => {
+    const room = await t.createRoom(ROOM.ISLAND);
+    const a = await joinAs(room.roomId, await tokenFor('Chatty'));
+    const b = await joinAs(room.roomId, await tokenFor('Listener'));
+    const heardByB: ChatMessage[] = [];
+    b.onMessage(S2C.CHAT, (m: ChatMessage) => heardByB.push(m));
+    const notices: NoticeMessage[] = [];
+    a.onMessage(S2C.NOTICE, (m: NoticeMessage) => notices.push(m));
+
+    a.send(C2S.CHAT, { text: '  hello   dwarves, what the fuck  ' });
+    await wait(100);
+    const line = heardByB.find((m) => !m.system)!;
+    expect(line).toMatchObject({ from: a.sessionId, name: 'Chatty', text: 'hello dwarves, what the ****', system: false });
+
+    // Second message right away is too fast.
+    a.send(C2S.CHAT, { text: 'again' });
+    await wait(100);
+    expect(notices.pop()?.code).toBe('chat_slow');
+    expect(heardByB.filter((m) => !m.system)).toHaveLength(1);
+
+    // A newcomer gets the recent history, including join lines.
+    let history: ChatMessage[] = [];
+    t.sdk.auth.token = await tokenFor('Latecomer');
+    const c = await t.sdk.joinById(room.roomId);
+    c.onMessage(S2C.CHAT_HISTORY, (h: ChatMessage[]) => (history = h));
+    await wait(150);
+    expect(history.some((m) => m.text === 'hello dwarves, what the ****')).toBe(true);
+    expect(history.some((m) => m.system && m.text === 'Listener arrived on the island.')).toBe(true);
+    await Promise.all([a.leave(), b.leave(), c.leave()]);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   SERVER_TICK_HZ,
   SPAWN_RADIUS,
   plotLayout,
+  type ChatMessage,
   type CorrectPositionMessage,
   type IslandAuthData,
   type NoticeCode,
@@ -17,6 +18,7 @@ import {
 } from '@qztycoon/shared';
 import type { AuthService } from '../auth/service.js';
 import { IslandState, PlayerState, PlotState } from '../schema/IslandState.js';
+import { ChatLimiter, ChatLog, prepareChat } from '../systems/chat.js';
 import { PlotRegistry } from '../systems/plots.js';
 import {
   RateLimiter,
@@ -32,6 +34,7 @@ interface PlayerRuntime {
   limiter: RateLimiter;
   /** Limits one-off actions (claims, later purchases). */
   actionLimiter: RateLimiter;
+  chatLimiter: ChatLimiter;
 }
 
 const NOTICE_TEXT: Record<NoticeCode, string> = {
@@ -41,6 +44,7 @@ const NOTICE_TEXT: Record<NoticeCode, string> = {
   plot_too_far: 'Walk closer to the plot to claim it.',
   plot_already_own: 'You already have a plot.',
   plot_invalid: "That plot doesn't exist.",
+  chat_slow: "You're sending messages too fast. Take a breath!",
 };
 
 /**
@@ -68,6 +72,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private runtime = new Map<string, PlayerRuntime>();
   private startedAt = Date.now();
   private plots!: PlotRegistry;
+  private chat = new ChatLog();
 
   override onCreate(): void {
     this.state = new IslandState();
@@ -86,6 +91,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
 
     this.onMessage(C2S.MOVE, (client, message: unknown) => this.handleMove(client, message));
     this.onMessage(C2S.CLAIM_PLOT, (client, message: unknown) => this.handleClaim(client, message));
+    this.onMessage(C2S.CHAT, (client, message: unknown) => this.handleChat(client, message));
   }
 
   override onJoin(client: Client): void {
@@ -130,12 +136,18 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       motion: createMotion(spawn.x, spawn.y, spawn.z, rotY, Date.now()),
       limiter: new RateLimiter(CLIENT_SEND_HZ * 2),
       actionLimiter: new RateLimiter(4),
+      chatLimiter: new ChatLimiter(),
     });
     if (restored >= 0) this.notify(client, 'plot_restored', false);
+    client.send(S2C.CHAT_HISTORY, this.chat.recent());
+    this.systemChat(`${name} arrived on the island.`);
   }
 
   override onLeave(client: Client): void {
+    const player = this.state.players.get(client.sessionId);
+    const wasHere = this.runtime.has(client.sessionId);
     this.removePlayer(client.sessionId);
+    if (player && wasHere) this.systemChat(`${player.name} left.`);
   }
 
   private removePlayer(sessionId: string): void {
@@ -169,6 +181,26 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     }
     player.plot = result.plot;
     this.notify(client, 'plot_claimed', false);
+    this.systemChat(`${player.name} claimed Plot ${result.plot + 1}!`);
+  }
+
+  private handleChat(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player) return;
+    const text = prepareChat((message as { text?: unknown } | null)?.text);
+    if (text === null) return;
+    if (!rt.chatLimiter.allow(Date.now())) {
+      this.notify(client, 'chat_slow', true);
+      return;
+    }
+    const line = this.chat.add({ from: client.sessionId, name: player.name, color: player.color, text, system: false });
+    this.broadcast(S2C.CHAT, line);
+  }
+
+  private systemChat(text: string): void {
+    const line: ChatMessage = this.chat.add({ from: '', name: '', color: 0, text, system: true });
+    this.broadcast(S2C.CHAT, line);
   }
 
   private notify(client: Client, code: NoticeCode, error: boolean): void {

@@ -1,4 +1,4 @@
-# QzTycoon: handoff context (2026-12-06)
+# Dwarfland (repo: QzTycoon): handoff context (updated 2026-12-06, Phase 1)
 
 Use this file to pick the project up in a new session. Design and roadmap are in `PLAN.md`, team rules in `CLAUDE.md`.
 
@@ -13,6 +13,8 @@ Use this file to pick the project up in a new session. Design and roadmap are in
 - **Multiplayer:** a **Colyseus** authoritative server on Render, with the client on GitHub Pages and **Supabase Postgres** accessed only from the server.
 - **PvP:** **base raids plus a ranked arena** ("The Caldera"), along with eruption events that create a contested crater.
 - **Purchases:** **hovering 3D buy buttons** (hover to inspect with an info card and ghost preview, then click, E or tap to buy). Players never walk onto pads to buy.
+- **Name:** the game is now called **Dwarfland**; the repo name is unchanged.
+- **Art:** characters are scripted Blender models exported to glTF (`docs/art-pipeline.md`), while the island and props are code-built. Kaiz's loose style references: a chubby, soft cartoon dwarf, friendly dinos, and volcanoes with glowing lava.
 - **Accounts:** **name and password only**, with no email. Players stay signed in through a 90-day sliding session token in localStorage. The server hashes passwords with Argon2id and stores only hashes of session tokens. Logins are rate-limited. Because there is no email, there is no password reset. Accounts were moved to **Phase 1**.
 - **Guardrails:** no real-money purchases or loot boxes.
 
@@ -42,11 +44,33 @@ Use this file to pick the project up in a new session. Design and roadmap are in
   - The bundle is about 200 KB gzipped, with no code splitting.
   - WebSocket connections have no Origin check yet. Add one with auth in Phase 1.
 
+## Phase 1 status: built, in four stacked PRs (#1 → #2 → #3 → #4)
+Merge them in order. Each PR's base is the previous branch, and GitHub retargets the next one to `main` after each merge.
+- **#1 Accounts + origin check** (`phase1/accounts`): name + password accounts with Argon2id hashes, SHA-256-hashed 256-bit session tokens, 90-day sliding sessions, login/sign-up throttling, `/auth/*` routes, and Create account / Log in / Welcome back screens. The game room only seats valid sessions. One avatar per account: a newer tab replaces the older one with close code 4001. Origin checks run on the WebSocket handshake, matchmaking and the auth API.
+- **#2 Dwarf avatar** (`phase1/dwarf`): Blender-scripted dwarf (`tools/blender/build_dwarf.py` → `client/public/models/dwarf.glb`) with Idle/Walk/Jump clips and a per-player tunic color. Space jumps (the server caps height at one jump). Orbit camera with drag and wheel.
+- **#3 Island + plots** (`phase1/island`): code-built volcano island, a solid volcano with lava streams, and 8 plots. Claiming uses the hovering-button system (`HoverButton`, `Interactor`, `InfoCard`) that Phase 2 buy buttons will reuse. One plot per player. A plot is held 60 s after its owner disconnects and restored when they rejoin.
+- **#4 Chat** (`phase1/chat`): sanitized and word-filtered chat with rate limits (700 ms between lines, 4 per 8 s), 30-line history for newcomers, join/leave/claim system lines, speech bubbles, and client-side `/mute Name`.
+- **Gate playtest (headless Chrome, two accounts):** sign-up to in-game in about 3–7 s. Both players claimed plots, chatted both ways and saw bubbles. One closed the browser, reopened it, landed on "Welcome back" and got their plot back. No console errors.
+- **Tests:** 54 (shared 8, server 36, client 10), plus a real-Postgres check of the store.
+
+## Setup still needed from the user
+1. **Supabase:** create a project. Under **Connect**, copy the **Session pooler** URI (Render can't reach the IPv6-only direct host). No API keys are needed: the server talks to Postgres directly and creates its own `dwarfland` schema (RLS on, hidden from Supabase's REST API) on first start.
+2. **Render:** deploy the Blueprint (New → Blueprint → this repo). When it asks, set `DATABASE_URL` (the URI above, with the database password; the user pastes it, it is never shared in chat) and `ALLOWED_ORIGINS=https://qz-kaiz.github.io`. `NODE_ENV` and `TRUST_PROXY_HOPS=1` come from `render.yaml`. `DATABASE_CA_CERT` is optional.
+3. **Then the coordinator** sets the repo variable `SERVER_URL` to `wss://<render host>` and re-runs the Pages deploy.
+
+Until `DATABASE_URL` is set, accounts live in server memory and vanish whenever the free Render instance sleeps or restarts.
+
+## Known issues / notes
+- Plots and positions aren't saved across server restarts yet (Phase 4 saves).
+- Only the volcano collides. Trees sit outside the walkable circle, and plot pillars, signs and rocks can be walked through.
+- Bundle is about 240 KB gzipped (three + GLTFLoader). Code splitting is still a quick win.
+- `tsx watch` sometimes misses edits to server files during `npm run dev`. Restart it if the client and server seem out of sync.
+- Lint: two old `any`s in `client/src/net/NetClient.ts`. CI doesn't run eslint.
+- Headless playtests: `npm run dev`, then drive the client with Playwright. In dev builds, `window.__dwarfland` exposes `pos`, `plot`, `hovered` and `chat` for assertions. Software-rendered frames are slow, and each frame's step is capped at 0.1 s, so wait on state, not time.
+- Phase 1 was built by the coordinator directly rather than through the client-dev/server-dev subagents.
+
 ## Next steps
-1. **The user sets up a Render account** and deploys the Blueprint, then shares the server URL. The coordinator then:
-   - sets the repo variable `SERVER_URL` (as `wss://…`),
-   - sets `ALLOWED_ORIGINS=https://qz-kaiz.github.io` on Render,
-   - redeploys Pages.
-2. **The user creates a Supabase project** (needed for Phase 1).
-3. **Phase 1:** accounts, the dwarf avatar, the real island with 8 claimable plots, chat. Start by extending `shared/` with the auth contract.
-4. **Optional quick wins:** code splitting, a two-browser Playwright smoke test in CI, `docs/art-style.md`.
+1. Kaiz: Supabase + Render setup above, then send the Render URL.
+2. Merge PRs #1–#4 in order, then wire `SERVER_URL` and play the live link with two browsers.
+3. **Phase 2 (tycoon loop):** start with `shared/src/economy.ts`. Buy buttons reuse `HoverButton` (icon, price label, info card, ghost preview via `onHoverChange`).
+4. **Optional quick wins:** code splitting, a two-browser Playwright smoke test in CI (the dev hook makes it easy), more scripted characters (the friendly dinos from the style references).

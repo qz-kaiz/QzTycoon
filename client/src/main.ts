@@ -9,6 +9,7 @@ import {
   clampToIsland,
   pushOutOfVolcano,
   type AccountInfo,
+  type ChatMessage,
 } from '@qztycoon/shared';
 import { FollowCamera } from './engine/camera';
 import { Input } from './engine/input';
@@ -20,6 +21,7 @@ import { AuthApiError, authApi, loadToken, saveToken } from './net/auth';
 import { backoffMs } from './net/backoff';
 import { NetClient } from './net/NetClient';
 import type { Pose } from './net/interpolation';
+import { Chat, type ChatLine } from './ui/Chat';
 import { Hud, type HudState } from './ui/Hud';
 import { InfoCard } from './ui/InfoCard';
 import { Menu, type MenuScreen } from './ui/Menu';
@@ -71,10 +73,83 @@ let hud: HudState | null = null;
 let session: { token: string; account: AccountInfo } | null = null;
 const uiRoot = document.getElementById('hud')!;
 
+// ---------- Chat ----------
+const MUTE_KEY = 'dwarfland.muted';
+let chatLines: ChatLine[] = [];
+let chatOpen = false;
+let chatInitial = '';
+let localLineId = 0;
+const muted = new Set<string>(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(MUTE_KEY) ?? '[]') as string[];
+    } catch {
+      return [];
+    }
+  })(),
+);
+function saveMuted(): void {
+  try {
+    localStorage.setItem(MUTE_KEY, JSON.stringify([...muted]));
+  } catch {
+    /* ignore */
+  }
+}
+const isMuted = (m: ChatMessage) => !m.system && muted.has(m.name.toLowerCase());
+const toLine = (m: ChatMessage): ChatLine => ({ id: `s${m.id}`, name: m.name, color: m.color, text: m.text, system: m.system });
+function addLocalLine(text: string): void {
+  chatLines = [...chatLines.slice(-60), { id: `l${++localLineId}`, name: '', color: 0, text, system: true }];
+  renderUi();
+}
+function openChat(initial: string): void {
+  chatOpen = true;
+  chatInitial = initial;
+  input.clear();
+  renderUi();
+}
+function closeChat(): void {
+  if (!chatOpen) return;
+  chatOpen = false;
+  renderUi();
+}
+function sendChat(text: string): void {
+  if (!text.startsWith('/')) {
+    net?.sendChat(text);
+    return;
+  }
+  const [cmd, ...rest] = text.slice(1).split(' ');
+  const who = rest.join(' ').trim();
+  switch (cmd?.toLowerCase()) {
+    case 'mute':
+      if (!who) return addLocalLine('Usage: /mute Name');
+      muted.add(who.toLowerCase());
+      saveMuted();
+      return addLocalLine(`Muted ${who}. You won't see their messages. (/unmute ${who} to undo)`);
+    case 'unmute':
+      if (!who) return addLocalLine('Usage: /unmute Name');
+      muted.delete(who.toLowerCase());
+      saveMuted();
+      return addLocalLine(`Unmuted ${who}.`);
+    case 'muted':
+      return addLocalLine(muted.size ? `Muted: ${[...muted].join(', ')}` : 'Nobody is muted.');
+    default:
+      return addLocalLine('Commands: /mute Name, /unmute Name, /muted');
+  }
+}
+window.addEventListener('keydown', (e) => {
+  if (chatOpen || !net || !meView) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if (e.key === 'Enter' || e.key === '/') {
+    e.preventDefault();
+    openChat(e.key === '/' ? '/' : '');
+  }
+});
+
 function renderUi(): void {
   render(
     h('div', null, [
       hud ? h(Hud, { ...hud, onLogout: logout }) : null,
+      hud ? h(Chat, { lines: chatLines, open: chatOpen, initial: chatInitial, onSend: sendChat, onClose: closeChat }) : null,
       h(Menu, { screen, onSignedIn, onPlay: () => session && startGame(), onLogout: logout }),
     ]),
     uiRoot,
@@ -198,6 +273,18 @@ function startGame(): void {
       setHud({ plot: index });
     },
     notice: (m) => toast(m.text, m.error),
+    chat: (m) => {
+      if (isMuted(m)) return;
+      chatLines = [...chatLines.slice(-60), toLine(m)];
+      renderUi();
+      if (m.system) return;
+      if (m.from === net?.sessionId) meView?.say(m.text);
+      else remoteViews.get(m.from)?.view.say(m.text);
+    },
+    chatHistory: (lines) => {
+      chatLines = lines.filter((m) => !isMuted(m)).map(toLine);
+      renderUi();
+    },
   });
   net.start();
 }
@@ -211,6 +298,8 @@ function stopGame(): void {
   for (const r of remoteViews.values()) r.view.dispose();
   remoteViews.clear();
   hud = null;
+  chatLines = [];
+  chatOpen = false;
 }
 
 // ---------- Frame loop ----------
@@ -282,6 +371,26 @@ function frame(): void {
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
+}
+
+// Dev-only hook for automated playtests (not in production builds).
+if (import.meta.env.DEV) {
+  Object.assign(window, {
+    __dwarfland: {
+      get pos() {
+        return { x: myPos.x, y: myPos.y, z: myPos.z };
+      },
+      get plot() {
+        return myPlot;
+      },
+      get hovered() {
+        return interactor.current?.info().title ?? null;
+      },
+      get chat() {
+        return chatLines.map((l) => (l.system ? l.text : `${l.name}: ${l.text}`));
+      },
+    },
+  });
 }
 
 renderUi();

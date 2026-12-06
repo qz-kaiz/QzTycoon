@@ -64,3 +64,16 @@ describe('island layout', () => {
     expect(isOnPlot(0, 0, 0)).toBe(false);
   });
 });
+
+import { sanitizeChatText } from './filter';
+
+describe('chat sanitizing', () => {
+  it('strips control and invisible characters, collapses spaces, caps length', () => {
+    expect(sanitizeChatText('  hello\n\tthere  ', 120)).toBe('hello there');
+    expect(sanitizeChatText('a‮b​c', 120)).toBe('abc');
+    expect(sanitizeChatText('   ', 120)).toBeNull();
+    expect(sanitizeChatText(42, 120)).toBeNull();
+    expect(sanitizeChatText('x'.repeat(500), 120)).toHaveLength(120);
+    expect(sanitizeChatText('⛏️🔥'.repeat(100), 10)).toBe(Array.from('⛏️🔥'.repeat(100)).slice(0, 10).join(''));
+  });
+});
