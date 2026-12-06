@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { WORLD_HALF_SIZE } from '@forgefall/shared';
+import { MAX_BUDGET, MAX_SPEED, RateLimiter, applyMove, createMotion, spawnPosition } from './movement.js';
+
+const mk = (now = 0) => createMotion(0, 0, 0, 0, now);
+
+describe('applyMove', () => {
+  it('accepts a normal walking move', () => {
+    const s = mk(0);
+    const r = applyMove(s, { x: 0.4, y: 0, z: 0, rotY: 1 }, 50);
+    expect(r.ok).toBe(true);
+    expect(s.x).toBeCloseTo(0.4);
+    expect(s.rotY).toBeCloseTo(1);
+  });
+
+  it('sustains walking speed at 20 Hz', () => {
+    const s = mk(0);
+    for (let i = 1; i <= 100; i++) {
+      const r = applyMove(s, { x: i * 0.4, y: 0, z: 0, rotY: 0 }, i * 50); // 8 b/s
+      expect(r.ok).toBe(true);
+    }
+  });
+
+  it('rejects a teleport and leaves position unchanged', () => {
+    const s = mk(0);
+    const r = applyMove(s, { x: 40, y: 0, z: 0, rotY: 0 }, 50);
+    expect(r).toEqual({ ok: false, reason: 'too_fast' });
+    expect(s.x).toBe(0);
+  });
+
+  it('does not let idling bank unlimited budget', () => {
+    const s = mk(0);
+    const r = applyMove(s, { x: MAX_BUDGET + 5, y: 0, z: 0, rotY: 0 }, 60_000);
+    expect(r.ok).toBe(false);
+  });
+
+  it('rejects flooding with tiny moves faster than max speed', () => {
+    const s = mk(0);
+    let rejected = 0;
+    for (let i = 1; i <= 200; i++) {
+      // 1 block every 1 ms = 1000 b/s
+      if (!applyMove(s, { x: i, y: 0, z: 0, rotY: 0 }, i).ok) rejected++;
+    }
+    expect(rejected).toBeGreaterThan(0);
+    expect(s.x).toBeLessThan(MAX_BUDGET + MAX_SPEED * 0.3);
+  });
+
+  it.each([
+    [null],
+    [undefined],
+    ['x'],
+    [{}],
+    [{ x: NaN, y: 0, z: 0, rotY: 0 }],
+    [{ x: 0, y: Infinity, z: 0, rotY: 0 }],
+    [{ x: '1', y: 0, z: 0, rotY: 0 }],
+    [{ x: 0, y: 0, z: 0 }],
+  ])('rejects invalid payload %j', (payload) => {
+    const s = mk(0);
+    expect(applyMove(s, payload, 50)).toEqual({ ok: false, reason: 'invalid' });
+    expect(s.x).toBe(0);
+  });
+
+  it('clamps to world bounds and y range', () => {
+    const s = createMotion(WORLD_HALF_SIZE - 0.1, 0, 0, 0, 0);
+    const r = applyMove(s, { x: 1e9, y: 999, z: 0, rotY: 0 }, 50);
+    expect(r.ok).toBe(true);
+    expect(s.x).toBe(WORLD_HALF_SIZE);
+    expect(s.y).toBe(50);
+    applyMove(s, { x: WORLD_HALF_SIZE, y: -20, z: 0, rotY: 0 }, 100);
+    expect(s.y).toBe(0);
+  });
+});
+
+describe('RateLimiter', () => {
+  it('drops messages beyond the per-window limit and resets', () => {
+    const l = new RateLimiter(3);
+    expect([0, 1, 2, 3, 4].map((t) => l.allow(t))).toEqual([true, true, true, false, false]);
+    expect(l.allow(1000)).toBe(true);
+  });
+});
+
+describe('spawnPosition', () => {
+  it('places slots on the ring at y=0', () => {
+    const a = spawnPosition(0, 8, 20);
+    const b = spawnPosition(4, 8, 20);
+    expect(a).toEqual({ x: 20, y: 0, z: 0 });
+    expect(b.x).toBeCloseTo(-20);
+    expect(Math.hypot(b.x, b.z)).toBeCloseTo(20);
+  });
+});

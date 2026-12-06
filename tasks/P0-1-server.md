@@ -41,3 +41,20 @@ A minimal, authoritative Colyseus server that the Phase 0 client can join to see
 
 ## How to test
 Run the tests, start the server, hit `/health`. If the client branch isn't available, a tiny Node script using `@colyseus/sdk` to join with two clients is fine for a manual check (keep it in `server/scripts/`).
+
+## Report (server-dev)
+- Done:
+  - `server/` workspace (`@forgefall/server`): Colyseus 0.18.12, @colyseus/schema 5.0.52, @colyseus/testing 0.18.6, tsx. `npm run typecheck -w server` and `npm test -w server` pass (17 tests); root `npm run typecheck` passes.
+  - `src/app.ts` builds the `Server` (explicit `WebSocketTransport`, `express` hook for `GET /health` -> `{"ok":true}`, CORS allowlist from `ALLOWED_ORIGINS` applied to `/health` and the matchmaker via `matchMaker.controller.getCorsHeaders`). `src/index.ts` listens on `PORT ?? DEFAULT_SERVER_PORT`. Verified: `npm run dev -w server` logs the port, `curl /health` returns `{"ok":true}`.
+  - `IslandRoom` (`ROOM.ISLAND`): maxClients/patchRate/sim interval from shared constants, name validation with `Dwarf####` fallback, first-free color, ring spawn (slot = color index), MOVE validation (type/finite/clamp, y in [0,50]), `CORRECT_POSITION` on rejection, per-client limit of 2x `CLIENT_SEND_HZ` msgs/sec (excess dropped silently), `serverTime` updated per tick, removal on leave.
+  - Speed check in pure `systems/movement.ts` uses a distance budget (token bucket: refill at `PLAYER_WALK_SPEED*SPEED_TOLERANCE` b/s, cap 0.5 s worth) rather than a plain dist/dt check. It tolerates jitter and bursts but defeats idle-then-teleport and flooding with tiny moves. Speed is horizontal only (y is just clamped).
+  - Tests: movement unit tests (normal, sustained 20 Hz, teleport, idle banking, flooding, invalid payloads, bounds clamp), rate limiter, spawn, and a `@colyseus/testing` room test (two clients, sync visible to the other client, correction message, serverTime, leave). It uses port 2568.
+- Not done / untested:
+  - Not tried against the real client. WebSocket upgrades have no Origin check (only HTTP CORS headers); fine for Phase 0, revisit with auth in Phase 1.
+  - Matchmaker CORS: for a disallowed origin the server returns the first allowed origin in the header (browser blocks it); it does not reject the request.
+  - `npm install` warns about unapproved install scripts (esbuild, msgpackr-extract); harmless. `npm audit` reports 17 low/moderate vulns in transitive deps; not addressed.
+  - Root `workspaces` lists `client`, which does not exist on this branch; install still worked.
+- How to try it: `npm run dev -w server`, then `curl http://localhost:2567/health`. `npm test -w server` for room flow. Client: `new Client('ws://localhost:2567').joinOrCreate('island', { name })`, `room.send('move', {x,y,z,rotY})`.
+- Proposed shared changes: none required. Optional: move `applyMove`/`parseMove`/`RateLimiter` and the `MAX_SPEED`/budget constants to `shared/src/logic.ts` if the client wants prediction that matches the server's budget (client should send at most 8 b/s * dt; walking at 20 Hz is well within limits).
+- New dependencies (and why): `colyseus` (server framework, bundles ws transport/matchmaker), `@colyseus/schema` (state), `tsx` (run TS directly, per brief), dev: `@colyseus/testing`, `@types/node`. Vitest/TypeScript come from the root.
+- New env vars: `PORT`, `ALLOWED_ORIGINS` (documented in `server/.env.example`).
