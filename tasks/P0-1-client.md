@@ -43,3 +43,21 @@ Open the page, get a 3D island scene, move your cube with WASD, and see everyone
 
 ## How to test
 Run the checks above. If the server branch isn't available in your worktree, verify the no-server behavior and the build; the coordinator will test the two-tab sync after merging.
+
+## Report (client-dev)
+- Done:
+  - `client/` workspace: Vite 8 + TS strict + Preact HUD (CSS module) + Three.js 0.187 + `@colyseus/sdk` 0.18.10. Files: `engine/{renderer,lights,camera,input}.ts`, `world/island.ts`, `entities/PlayerView.ts`, `net/{NetClient,interpolation,backoff,name}.ts`, `ui/Hud.tsx`, `main.ts`.
+  - Scene: ACES tone mapping, sRGB, shadows, DPR capped at 2, warm sun + hemisphere fill, teal sky + fog, basalt ground (`WORLD_HALF_SIZE*2`), instanced checker tiles, stepped volcano with emissive lava top. Placeholder avatar (1x2x1 box + nose + canvas-sprite name label, geometry refcounted, everything disposed on removal).
+  - Input: WASD/arrows relative to camera yaw at `PLAYER_WALK_SPEED`, face movement direction, clamped to `WORLD_HALF_SIZE`; camera yaw via mouse drag or Q/E.
+  - Net: `joinOrCreate(ROOM.ISLAND, { name })`, name `Dwarf####` in localStorage; client-predicted self; `C2S.MOVE` at `CLIENT_SEND_HZ` only on change; `S2C.CORRECT_POSITION` snaps; remotes buffered and rendered `INTERPOLATION_DELAY_MS` behind with shortest-angle rotY lerp (`SnapshotBuffer`, no Three.js). Snapshots are timestamped by local receive time (`performance.now()`), not `serverTime`. State read via `Callbacks.get(room)` `onAdd/onRemove/onChange` on `players`. Retry with exponential backoff (1s..10s); HUD shows Connecting / Waking the volcano (after 3 s) / Connected / Disconnected - retrying, player count, own name.
+  - 10 unit tests (interpolation buffer, angle lerp, backoff). Typecheck, tests, build, and `VITE_BASE=/forgefall/` build (assets under `/forgefall/`) all pass.
+  - No-server behavior checked in a browser against a dead URL: scene renders, HUD shows "Disconnected - retrying", no JS exceptions. The only console errors are the browser's own failed-WebSocket/connection-refused lines, one per backoff attempt (cannot be suppressed from JS).
+  - Incidentally, a server was already listening on port 2567 on this machine during my first load, and the client joined it ("Connected", 1 online). Not verified beyond that.
+- Not done / untested:
+  - Two-tab sync and smoothness were not verified (no server in this worktree; the 2567 server's identity is unknown). Movement prediction/correction against real server rules is untested.
+  - Own avatar colour is taken from server state on first add; before that it uses `PLAYER_COLORS[0]`. The own view is recreated on spawn.
+  - No collision with the volcano (server has no such rule in the contract).
+  - Build warns nothing, but the JS bundle is ~746 kB (199 kB gzip) from Three.js; no code splitting yet.
+- How to try it: `npm install`, `npm run dev -w server` (when available), `npm run dev -w client`, open http://localhost:5173 in two tabs. Override server with `VITE_SERVER_URL=ws://host:port`. On Windows Git Bash use `MSYS_NO_PATHCONV=1 VITE_BASE=/forgefall/ npm run build -w client` (otherwise the path is mangled).
+- Proposed shared changes: none.
+- New dependencies (and why): `@colyseus/sdk` (net), `three` + `@types/three` (3D; 0.187 ships no bundled types), `preact` (HUD), `vite` (build). Howler not added yet (no audio this phase).

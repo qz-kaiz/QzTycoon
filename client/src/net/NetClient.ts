@@ -1,0 +1,167 @@
+import { Callbacks, Client, type Room } from '@colyseus/sdk';
+import {
+  C2S,
+  CLIENT_SEND_HZ,
+  DEFAULT_SERVER_PORT,
+  INTERPOLATION_DELAY_MS,
+  ROOM,
+  S2C,
+  type CorrectPositionMessage,
+  type IslandJoinOptions,
+  type MoveMessage,
+  type PlayerStateShape,
+} from '@forgefall/shared';
+import { backoffMs } from './backoff';
+import { SnapshotBuffer, type Pose } from './interpolation';
+
+export type ConnectionStatus = 'connecting' | 'waking' | 'connected' | 'retrying';
+
+export interface RemotePlayer {
+  id: string;
+  name: string;
+  color: number;
+  buffer: SnapshotBuffer;
+}
+
+export interface NetEvents {
+  status(status: ConnectionStatus): void;
+  playerCount(count: number): void;
+  /** Own authoritative player state arrived (first time: spawn position). */
+  selfSpawn(p: { name: string; color: number } & Pose): void;
+  correctPosition(x: number, y: number, z: number): void;
+  remoteAdded(p: RemotePlayer): void;
+  remoteRemoved(id: string): void;
+}
+
+const WAKING_AFTER_MS = 3000;
+const SEND_INTERVAL_MS = 1000 / CLIENT_SEND_HZ;
+
+export class NetClient {
+  readonly remotes = new Map<string, RemotePlayer>();
+  private room: Room | null = null;
+  private stopped = false;
+  private attempt = 0;
+  private wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastSent: MoveMessage | null = null;
+  private lastSendAt = 0;
+  private readonly serverUrl: string;
+
+  constructor(
+    private readonly name: string,
+    private readonly events: NetEvents,
+  ) {
+    this.serverUrl = import.meta.env.VITE_SERVER_URL ?? `ws://localhost:${DEFAULT_SERVER_PORT}`;
+  }
+
+  start(): void {
+    void this.connect();
+  }
+
+  private async connect(): Promise<void> {
+    if (this.stopped) return;
+    this.events.status('connecting');
+    this.wakeTimer = setTimeout(() => {
+      if (!this.room) this.events.status('waking');
+    }, WAKING_AFTER_MS);
+    try {
+      const client = new Client(this.serverUrl);
+      const opts: IslandJoinOptions = { name: this.name };
+      const room = await client.joinOrCreate(ROOM.ISLAND, opts);
+      if (this.stopped) {
+        void room.leave();
+        return;
+      }
+      this.clearWake();
+      this.attempt = 0;
+      this.attachRoom(room);
+    } catch {
+      this.clearWake();
+      this.scheduleRetry();
+    }
+  }
+
+  private clearWake(): void {
+    if (this.wakeTimer) clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
+  }
+
+  private scheduleRetry(): void {
+    if (this.stopped) return;
+    this.room = null;
+    this.clearRemotes();
+    this.events.status('retrying');
+    this.retryTimer = setTimeout(() => void this.connect(), backoffMs(this.attempt++));
+  }
+
+  private clearRemotes(): void {
+    for (const id of [...this.remotes.keys()]) this.removeRemote(id);
+    this.events.playerCount(0);
+  }
+
+  private removeRemote(id: string): void {
+    if (this.remotes.delete(id)) this.events.remoteRemoved(id);
+  }
+
+  private attachRoom(room: Room): void {
+    this.room = room;
+    this.lastSent = null;
+    this.events.status('connected');
+
+    const callbacks = Callbacks.get(room as never) as any;
+    const countPlayers = () => this.events.playerCount((room.state as any).players?.size ?? 0);
+
+    callbacks.onAdd('players', (p: PlayerStateShape, key: string) => {
+      if (key === room.sessionId) {
+        this.events.selfSpawn({ name: p.name, color: p.color, x: p.x, y: p.y, z: p.z, rotY: p.rotY });
+      } else {
+        const buffer = new SnapshotBuffer(INTERPOLATION_DELAY_MS);
+        const remote: RemotePlayer = { id: key, name: p.name, color: p.color, buffer };
+        buffer.push(performance.now(), p.x, p.y, p.z, p.rotY);
+        this.remotes.set(key, remote);
+        this.events.remoteAdded(remote);
+        callbacks.onChange(p, () => buffer.push(performance.now(), p.x, p.y, p.z, p.rotY));
+      }
+      countPlayers();
+    });
+    callbacks.onRemove('players', (_p: PlayerStateShape, key: string) => {
+      this.removeRemote(key);
+      countPlayers();
+    });
+
+    room.onMessage(S2C.CORRECT_POSITION, (m: CorrectPositionMessage) => {
+      this.lastSent = null;
+      this.events.correctPosition(m.x, m.y, m.z);
+    });
+
+    // The SDK auto-reconnects dropped sockets; mirror that in the status line.
+    room.onDrop(() => this.events.status('retrying'));
+    room.onReconnect(() => this.events.status('connected'));
+    room.onError(() => {
+      /* followed by onLeave */
+    });
+    room.onLeave(() => {
+      if (this.stopped) return;
+      this.scheduleRetry();
+    });
+  }
+
+  /** Call every frame with the predicted pose; sends at CLIENT_SEND_HZ, only when changed. */
+  sendMove(now: number, x: number, y: number, z: number, rotY: number): void {
+    if (!this.room || now - this.lastSendAt < SEND_INTERVAL_MS) return;
+    const l = this.lastSent;
+    if (l && l.x === x && l.y === y && l.z === z && l.rotY === rotY) return;
+    const msg: MoveMessage = { x, y, z, rotY };
+    this.room.send(C2S.MOVE, msg);
+    this.lastSent = msg;
+    this.lastSendAt = now;
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.clearWake();
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    void this.room?.leave();
+    this.room = null;
+  }
+}
