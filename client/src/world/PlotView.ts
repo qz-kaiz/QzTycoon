@@ -1,0 +1,245 @@
+import * as THREE from 'three';
+import { PLOT_BUTTON_HEIGHT, PLOT_SIZE, plotLayout, type PlotStateShape } from '@qztycoon/shared';
+import { HoverButton, type ButtonInfo } from './HoverButton';
+import { PALETTE } from './palette';
+
+const TILES = 6;
+const HALF = PLOT_SIZE / 2;
+
+export interface PlotContext {
+  /** The local player's plot (-1 if none) and color, for the claim button and ghost preview. */
+  myPlot(): number;
+  myColor(): number;
+  claim(index: number): void;
+}
+
+/** One forge plot: stone floor, glowing corner lanterns, a name sign, an owner banner and a claim button. */
+export class PlotView {
+  readonly group = new THREE.Group();
+  readonly button: HoverButton;
+  private readonly signTex: THREE.CanvasTexture;
+  private readonly flag: THREE.Mesh;
+  private readonly flagMat: THREE.MeshStandardMaterial;
+  private readonly ghost: THREE.Mesh;
+  private readonly ghostMat: THREE.MeshStandardMaterial;
+  private readonly trimMat: THREE.MeshStandardMaterial;
+  private readonly lanternMat: THREE.MeshStandardMaterial;
+  private state: PlotStateShape;
+  private readonly disposables: { dispose(): void }[] = [];
+
+  constructor(
+    readonly index: number,
+    private readonly ctx: PlotContext,
+  ) {
+    this.state = { index, ownerId: '', ownerName: '', ownerColor: 0, reserved: false };
+    const layout = plotLayout(index);
+    this.group.position.set(layout.x, 0, layout.z);
+    this.group.rotation.y = layout.rotY;
+
+    const track = <T extends { dispose(): void }>(d: T): T => {
+      this.disposables.push(d);
+      return d;
+    };
+
+    // Floor: a grid of slightly varied stone tiles.
+    const tileSize = PLOT_SIZE / TILES;
+    const tileGeo = track(new THREE.BoxGeometry(tileSize - 0.12, 0.12, tileSize - 0.12));
+    const tileMat = track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 }));
+    const tiles = new THREE.InstancedMesh(tileGeo, tileMat, TILES * TILES);
+    const m = new THREE.Matrix4();
+    const col = new THREE.Color();
+    for (let i = 0; i < TILES; i++) {
+      for (let j = 0; j < TILES; j++) {
+        const k = i * TILES + j;
+        m.makeTranslation(-HALF + tileSize * (i + 0.5), 0.06, -HALF + tileSize * (j + 0.5));
+        tiles.setMatrixAt(k, m);
+        const shade = ((i * 7 + j * 13 + index * 5) % 5) / 5;
+        tiles.setColorAt(k, col.setHex(PALETTE.stone).lerp(new THREE.Color(PALETTE.stoneDark), shade * 0.7));
+      }
+    }
+    tiles.receiveShadow = true;
+    this.group.add(tiles);
+
+    // Low curbs around the edge with an opening at the front (local -Z, toward the volcano).
+    const curbMat = track(new THREE.MeshStandardMaterial({ color: PALETTE.rock, flatShading: true, roughness: 0.9 }));
+    this.trimMat = track(new THREE.MeshStandardMaterial({ color: 0x9a9a9a, flatShading: true, roughness: 0.6 }));
+    const curb = (w: number, d: number, x: number, z: number) => {
+      const g = track(new THREE.BoxGeometry(w, 0.32, d));
+      const mesh = new THREE.Mesh(g, curbMat);
+      mesh.position.set(x, 0.16, z);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.group.add(mesh);
+      const tg = track(new THREE.BoxGeometry(w, 0.06, d * 0.5));
+      const trim = new THREE.Mesh(tg, this.trimMat);
+      trim.position.set(x, 0.35, z);
+      this.group.add(trim);
+    };
+    const gap = 4;
+    const side = (PLOT_SIZE - gap) / 2;
+    curb(side, 0.5, -HALF + side / 2, -HALF);
+    curb(side, 0.5, HALF - side / 2, -HALF);
+    curb(PLOT_SIZE, 0.5, 0, HALF);
+    curb(0.5, PLOT_SIZE, -HALF, 0);
+    curb(0.5, PLOT_SIZE, HALF, 0);
+
+    // Corner pillars topped with glowing lava lanterns.
+    const pillarGeo = track(new THREE.BoxGeometry(0.8, 1.6, 0.8));
+    const capGeo = track(new THREE.BoxGeometry(0.55, 0.55, 0.55));
+    this.lanternMat = track(new THREE.MeshStandardMaterial({ color: PALETTE.lavaHot, emissive: PALETTE.lava, emissiveIntensity: 1.6 }));
+    for (const [x, z] of [
+      [-HALF, -HALF],
+      [HALF, -HALF],
+      [-HALF, HALF],
+      [HALF, HALF],
+    ] as const) {
+      const pillar = new THREE.Mesh(pillarGeo, curbMat);
+      pillar.position.set(x, 0.8, z);
+      pillar.castShadow = true;
+      const cap = new THREE.Mesh(capGeo, this.lanternMat);
+      cap.position.set(x, 1.85, z);
+      cap.rotation.y = Math.PI / 4;
+      this.group.add(pillar, cap);
+    }
+
+    // Name sign beside the entrance, facing the volcano.
+    const woodMat = track(new THREE.MeshStandardMaterial({ color: PALETTE.wood, flatShading: true, roughness: 0.85 }));
+    const postGeo = track(new THREE.BoxGeometry(0.22, 2.2, 0.22));
+    const signX = -gap / 2 - 1.6;
+    for (const dx of [-1.1, 1.1]) {
+      const post = new THREE.Mesh(postGeo, woodMat);
+      post.position.set(signX + dx, 1.1, -HALF - 0.6);
+      post.castShadow = true;
+      this.group.add(post);
+    }
+    this.signTex = track(new THREE.CanvasTexture(document.createElement('canvas')));
+    this.signTex.colorSpace = THREE.SRGBColorSpace;
+    const signFace = track(new THREE.MeshStandardMaterial({ map: this.signTex, roughness: 0.8 }));
+    const board = new THREE.Mesh(track(new THREE.BoxGeometry(2.8, 1.25, 0.14)), [woodMat, woodMat, woodMat, woodMat, woodMat, signFace]);
+    // Box face 5 is -Z: the side facing the volcano.
+    board.position.set(signX, 1.75, -HALF - 0.6);
+    board.castShadow = true;
+    this.group.add(board);
+
+    // Banner pole on the other side of the entrance; the flag shows the owner's color.
+    const poleX = gap / 2 + 1.2;
+    const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.09, 0.11, 4.6, 8)), woodMat);
+    pole.position.set(poleX, 2.3, -HALF - 0.4);
+    pole.castShadow = true;
+    const knob = new THREE.Mesh(track(new THREE.SphereGeometry(0.17, 10, 8)), this.lanternMat);
+    knob.position.set(poleX, 4.65, -HALF - 0.4);
+    this.group.add(pole, knob);
+    const flagGeo = track(new THREE.BoxGeometry(1.8, 1.1, 0.06, 6, 1, 1));
+    flagGeo.translate(0.9, 0, 0); // hinge at the pole
+    this.flagMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, flatShading: true }));
+    this.flag = new THREE.Mesh(flagGeo, this.flagMat);
+    this.flag.position.set(poleX + 0.08, 3.85, -HALF - 0.4);
+    this.flag.castShadow = true;
+    this.flag.visible = false;
+    this.ghostMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, depthWrite: false }));
+    this.ghost = new THREE.Mesh(flagGeo, this.ghostMat);
+    this.ghost.position.copy(this.flag.position);
+    this.ghost.visible = false;
+    this.group.add(this.flag, this.ghost);
+
+    // Claim button floating over the middle of the plot.
+    this.button = new HoverButton({
+      icon: '🚩',
+      label: 'CLAIM',
+      info: () => this.buttonInfo(),
+      onActivate: () => this.ctx.claim(this.index),
+      onHoverChange: (h) => {
+        this.ghost.visible = h && this.ctx.myPlot() < 0 && this.isFree();
+        this.ghostMat.color.setHex(this.ctx.myColor());
+      },
+    });
+    this.group.add(this.button.root);
+
+    this.redraw();
+  }
+
+  private isFree(): boolean {
+    return !this.state.ownerId && !this.state.reserved;
+  }
+
+  private buttonInfo(): ButtonInfo {
+    const title = `Plot ${this.index + 1}`;
+    if (this.ctx.myPlot() >= 0) {
+      return { title, body: 'A free forge plot.', action: 'You already have a plot', state: 'locked' };
+    }
+    return {
+      title,
+      body: 'A free forge plot. Claim it and your forge will be built here.',
+      action: 'Click or press E to claim',
+      state: 'ready',
+    };
+  }
+
+  setState(s: PlotStateShape): void {
+    this.state = { ...s };
+    this.redraw();
+  }
+
+  private redraw(): void {
+    const free = this.isFree();
+    const owned = !!this.state.ownerId;
+    this.button.root.visible = free;
+    this.button.enabled = free;
+    this.flag.visible = !free;
+    if (!free) {
+      this.flagMat.color.setHex(this.state.ownerColor);
+      this.flagMat.opacity = this.state.reserved ? 0.55 : 1;
+      this.flagMat.transparent = this.state.reserved;
+      this.ghost.visible = false;
+    }
+    this.trimMat.color.setHex(owned ? this.state.ownerColor : this.state.reserved ? 0x777777 : 0x9a9a9a);
+    this.trimMat.emissive.setHex(owned ? this.state.ownerColor : 0x000000);
+    this.trimMat.emissiveIntensity = owned ? 0.35 : 0;
+    this.drawSign();
+  }
+
+  private drawSign(): void {
+    const c = this.signTex.image as HTMLCanvasElement;
+    c.width = 512;
+    c.height = 228;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#9a6a45';
+    g.fillRect(0, 0, 512, 228);
+    g.strokeStyle = '#5e3b25';
+    g.lineWidth = 14;
+    g.strokeRect(7, 7, 498, 214);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#3a2416';
+    g.font = '800 48px system-ui, sans-serif';
+    g.fillText(`Plot ${this.index + 1}`, 256, 62);
+    const free = this.isFree();
+    g.font = free ? 'italic 700 40px system-ui, sans-serif' : '900 52px system-ui, sans-serif';
+    g.fillStyle = free ? '#5a3a24' : '#fff4e0';
+    const text = free ? 'Free to claim' : this.state.reserved ? `${this.state.ownerName} (away)` : this.state.ownerName;
+    if (!free) {
+      g.lineWidth = 10;
+      g.strokeStyle = '#3a2416';
+      g.strokeText(text, 256, 150, 470);
+    }
+    g.fillText(text, 256, 150, 470);
+    this.signTex.needsUpdate = true;
+  }
+
+  update(dt: number, time: number, camera: THREE.Camera): void {
+    if (this.button.root.visible) {
+      this.button.setState(this.ctx.myPlot() >= 0 ? 'locked' : 'ready');
+      this.button.update(dt, time, camera, PLOT_BUTTON_HEIGHT);
+    }
+    // Flag flutter.
+    const flutter = Math.sin(time * 3 + this.index) * 0.12;
+    this.flag.rotation.y = flutter;
+    this.ghost.rotation.y = flutter;
+    this.lanternMat.emissiveIntensity = 1.4 + Math.sin(time * 2 + this.index) * 0.3;
+  }
+
+  dispose(): void {
+    this.button.dispose();
+    this.group.removeFromParent();
+    for (const d of this.disposables) d.dispose();
+  }
+}

@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { render, h } from 'preact';
-import { GRAVITY, JUMP_SPEED, PLAYER_WALK_SPEED, WORLD_HALF_SIZE, type AccountInfo } from '@qztycoon/shared';
+import {
+  GRAVITY,
+  JUMP_SPEED,
+  PLAYER_COLORS,
+  PLAYER_WALK_SPEED,
+  PLOT_COUNT,
+  clampToIsland,
+  pushOutOfVolcano,
+  type AccountInfo,
+} from '@qztycoon/shared';
 import { FollowCamera } from './engine/camera';
 import { Input } from './engine/input';
 import { addLights } from './engine/lights';
@@ -12,8 +21,11 @@ import { backoffMs } from './net/backoff';
 import { NetClient } from './net/NetClient';
 import type { Pose } from './net/interpolation';
 import { Hud, type HudState } from './ui/Hud';
+import { InfoCard } from './ui/InfoCard';
 import { Menu, type MenuScreen } from './ui/Menu';
+import { Interactor } from './world/Interactor';
 import { createIsland } from './world/island';
+import { PlotView } from './world/PlotView';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const renderer = createRenderer(canvas);
@@ -21,10 +33,35 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 400);
 handleResize(renderer, camera);
 addLights(scene);
-createIsland(scene);
+const island = createIsland(scene);
 
 const followCam = new FollowCamera(camera);
+followCam.colliders = island.colliders;
 const input = new Input(canvas);
+const interactor = new Interactor(canvas, camera);
+const cardLayer = document.createElement('div');
+cardLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;';
+document.body.appendChild(cardLayer);
+const infoCard = new InfoCard(cardLayer);
+
+// Plots: ownership comes from the server; the claim button asks the server.
+let myPlot = -1;
+let myColor: number = PLAYER_COLORS[0];
+const plotViews: PlotView[] = [];
+for (let i = 0; i < PLOT_COUNT; i++) {
+  const view = new PlotView(i, {
+    myPlot: () => myPlot,
+    myColor: () => myColor,
+    claim: (index) => net?.claimPlot(index),
+  });
+  plotViews.push(view);
+  scene.add(view.group);
+  interactor.add(view.button);
+}
+function resetPlots(): void {
+  myPlot = -1;
+  for (const v of plotViews) v.setState({ index: v.index, ownerId: '', ownerName: '', ownerColor: 0, reserved: false });
+}
 // Start downloading the avatar while the player is still on the menu.
 void loadDwarf();
 
@@ -50,6 +87,13 @@ function setScreen(s: MenuScreen): void {
 function setHud(patch: Partial<HudState>): void {
   if (hud) Object.assign(hud, patch);
   renderUi();
+}
+let toastId = 0;
+function toast(text: string, error = false): void {
+  if (!hud) return;
+  const id = ++toastId;
+  setHud({ toasts: [...hud.toasts.slice(-2), { id, text, error }] });
+  setTimeout(() => hud && setHud({ toasts: hud.toasts.filter((t) => t.id !== id) }), 3500);
 }
 
 // ---------- Session flow ----------
@@ -108,7 +152,7 @@ function startGame(): void {
   if (!session) return;
   stopGame();
   const { token, account } = session;
-  hud = { status: 'connecting', playerCount: 0, name: account.name };
+  hud = { status: 'connecting', playerCount: 0, name: account.name, plot: -1, toasts: [] };
   setScreen({ kind: 'hidden' });
 
   net = new NetClient(token, {
@@ -118,8 +162,10 @@ function startGame(): void {
       myPos.set(p.x, p.y, p.z);
       myRot = p.rotY;
       myVy = 0;
+      myColor = p.color;
+      followCam.yaw = p.rotY + Math.PI; // start behind the dwarf
       meView?.dispose();
-      meView = new PlayerView(p.name, p.color);
+      meView = new PlayerView(p.name, p.color, false);
       scene.add(meView.root);
       followCam.snapTo(myPos);
     },
@@ -146,6 +192,12 @@ function startGame(): void {
       stopGame();
       if (session) setScreen({ kind: 'replaced', account: session.account });
     },
+    plotChanged: (plot) => plotViews[plot.index]?.setState(plot),
+    selfPlot: (index) => {
+      myPlot = index;
+      setHud({ plot: index });
+    },
+    notice: (m) => toast(m.text, m.error),
   });
   net.start();
 }
@@ -153,6 +205,7 @@ function startGame(): void {
 function stopGame(): void {
   net?.stop();
   net = null;
+  resetPlots();
   meView?.dispose();
   meView = null;
   for (const r of remoteViews.values()) r.view.dispose();
@@ -176,8 +229,11 @@ function frame(): void {
     followCam.zoom(input.consumeZoom());
     const moving = input.getVelocity(followCam.yaw, vel);
     if (moving) {
-      myPos.x = THREE.MathUtils.clamp(myPos.x + vel.x * dt, -WORLD_HALF_SIZE, WORLD_HALF_SIZE);
-      myPos.z = THREE.MathUtils.clamp(myPos.z + vel.z * dt, -WORLD_HALF_SIZE, WORLD_HALF_SIZE);
+      // Stay on the island and slide around the volcano instead of walking into it.
+      const onIsland = clampToIsland(myPos.x + vel.x * dt, myPos.z + vel.z * dt);
+      const outside = pushOutOfVolcano(onIsland.x, onIsland.z);
+      myPos.x = outside.x;
+      myPos.z = outside.z;
       myRot = Math.atan2(vel.x, vel.z);
     }
     // Jump + gravity (the island is flat for now: ground is y = 0).
@@ -216,6 +272,13 @@ function frame(): void {
       rv.view.update(dt, rv.speed, pose.y > 0.05);
     }
   }
+
+  const time = now / 1000;
+  island.update(time, camera);
+  for (const v of plotViews) v.update(dt, time, camera);
+  interactor.active = !!(net && meView);
+  const hovered = interactor.update(net && meView ? myPos : null);
+  infoCard.update(hovered, camera);
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

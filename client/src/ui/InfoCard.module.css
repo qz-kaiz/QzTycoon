@@ -1,0 +1,7 @@
+.card { position: absolute; left: 0; top: 0; min-width: 190px; max-width: 260px; padding: 10px 14px 12px; background: #2b2024f0; color: #fff; border: 3px solid #ffffff26; border-radius: 16px; box-shadow: 0 5px 0 rgba(0, 0, 0, 0.35); pointer-events: none; font-weight: 600; animation: pop 0.14s ease-out; }
+.card::after { content: ''; position: absolute; left: 50%; bottom: -11px; transform: translateX(-50%); border: 8px solid transparent; border-top-color: #2b2024f0; }
+.title { font-size: 17px; font-weight: 900; margin-bottom: 3px; }
+.body { font-size: 13.5px; line-height: 1.35; opacity: 0.9; }
+.action { margin-top: 8px; font-size: 13px; font-weight: 800; color: #ffc46b; }
+.locked { color: #ff8b9a; }
+@keyframes pop { from { transform: scale(0.9); opacity: 0; } }

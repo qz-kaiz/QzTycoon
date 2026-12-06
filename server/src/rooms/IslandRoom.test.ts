@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
-import { AUTH_ROUTES, C2S, CLOSE_CODE, PLAYER_COLORS, ROOM, S2C } from '@qztycoon/shared';
+import { AUTH_ROUTES, C2S, CLOSE_CODE, PLAYER_COLORS, ROOM, S2C, plotLayout, type NoticeMessage } from '@qztycoon/shared';
 import { createGameServer } from '../app.js';
 import { AuthService } from '../auth/service.js';
 import { MemoryStore } from '../auth/store.js';
@@ -78,6 +78,57 @@ describe('IslandRoom', () => {
     expect(room.state.players.size).toBe(1);
     expect(room.state.players.get(second.sessionId)?.name).toBe('Twice');
     await second.leave();
+  });
+});
+
+describe('plots', () => {
+  /** Put a player's authoritative position somewhere (tests only). */
+  function teleport(room: unknown, sessionId: string, x: number, z: number) {
+    const rt = (room as { runtime: Map<string, { motion: { x: number; z: number } }> }).runtime.get(sessionId)!;
+    rt.motion.x = x;
+    rt.motion.z = z;
+  }
+
+  it('claims a plot, refuses a second one, and keeps it through a reload', async () => {
+    const room = await t.createRoom(ROOM.ISLAND);
+    room.autoDispose = false; // stay open while the owner reloads
+    expect(room.state.plots.length).toBe(8);
+    const token = await tokenFor('Plot_Owner');
+    const a = await joinAs(room.roomId, token);
+    const notices: NoticeMessage[] = [];
+    a.onMessage(S2C.NOTICE, (m: NoticeMessage) => notices.push(m));
+
+    a.send(C2S.CLAIM_PLOT, { plot: 3 }); // spawned at the ring, too far from plot 3
+    await wait(100);
+    expect(notices.pop()?.code).toBe('plot_too_far');
+
+    const p3 = plotLayout(3);
+    teleport(room, a.sessionId, p3.spawnX, p3.spawnZ);
+    a.send(C2S.CLAIM_PLOT, { plot: 3 });
+    await wait(100);
+    expect(notices.pop()).toMatchObject({ code: 'plot_claimed', error: false });
+    expect(room.state.plots[3]!.ownerName).toBe('Plot_Owner');
+    expect(room.state.players.get(a.sessionId)!.plot).toBe(3);
+    // Everyone sees the owner.
+    expect(a.state.plots[3]!.ownerId).toBe(a.sessionId);
+
+    const p4 = plotLayout(4);
+    teleport(room, a.sessionId, p4.spawnX, p4.spawnZ);
+    a.send(C2S.CLAIM_PLOT, { plot: 4 });
+    await wait(100);
+    expect(notices.pop()?.code).toBe('plot_already_own');
+
+    // Reload: leave and join again with the same account.
+    await a.leave();
+    await wait(100);
+    expect(room.state.plots[3]).toMatchObject({ ownerId: '', ownerName: 'Plot_Owner', reserved: true });
+    const again = await joinAs(room.roomId, token);
+    await wait(100);
+    expect(room.state.plots[3]).toMatchObject({ ownerId: again.sessionId, reserved: false });
+    const me = room.state.players.get(again.sessionId)!;
+    expect(me.plot).toBe(3);
+    expect(me.x).toBeCloseTo(p3.spawnX, 3); // spawns at its plot
+    await again.leave();
   });
 });
 

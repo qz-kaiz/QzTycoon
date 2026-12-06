@@ -25,7 +25,8 @@ export class PlayerView {
   private targetYaw = 0;
   private snapYaw = true;
 
-  constructor(name: string, color: number) {
+  /** `showLabel` is off for the local player: you know your own name. */
+  constructor(name: string, color: number, showLabel = true) {
     this.labelTex = makeLabelTexture(name);
     this.labelMat = new THREE.SpriteMaterial({ map: this.labelTex, depthTest: false, transparent: true });
     this.label = new THREE.Sprite(this.labelMat);
@@ -33,6 +34,7 @@ export class PlayerView {
     this.label.scale.set(0.42 * aspect, 0.42, 1);
     this.label.position.y = LABEL_Y;
     this.label.renderOrder = 10;
+    this.label.visible = showLabel;
     this.root.add(this.label);
 
     void loadDwarf().then((t) => {

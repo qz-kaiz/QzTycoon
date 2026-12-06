@@ -5,14 +5,19 @@ import {
   CLIENT_SEND_HZ,
   ISLAND_MAX_PLAYERS,
   PLAYER_COLORS,
+  PLOT_COUNT,
   S2C,
   SERVER_TICK_HZ,
   SPAWN_RADIUS,
+  plotLayout,
   type CorrectPositionMessage,
   type IslandAuthData,
+  type NoticeCode,
+  type NoticeMessage,
 } from '@qztycoon/shared';
 import type { AuthService } from '../auth/service.js';
-import { IslandState, PlayerState } from '../schema/IslandState.js';
+import { IslandState, PlayerState, PlotState } from '../schema/IslandState.js';
+import { PlotRegistry } from '../systems/plots.js';
 import {
   RateLimiter,
   applyMove,
@@ -25,7 +30,18 @@ interface PlayerRuntime {
   accountId: string;
   motion: MotionState;
   limiter: RateLimiter;
+  /** Limits one-off actions (claims, later purchases). */
+  actionLimiter: RateLimiter;
 }
+
+const NOTICE_TEXT: Record<NoticeCode, string> = {
+  plot_claimed: 'This plot is yours! Your forge will be built here.',
+  plot_restored: 'Welcome back! Your plot was kept for you.',
+  plot_taken: 'Someone already owns that plot.',
+  plot_too_far: 'Walk closer to the plot to claim it.',
+  plot_already_own: 'You already have a plot.',
+  plot_invalid: "That plot doesn't exist.",
+};
 
 /**
  * Binds the room to an auth service: only clients with a valid session token (and, from a browser,
@@ -51,15 +67,25 @@ export class IslandRoom extends Room<{ state: IslandState }> {
 
   private runtime = new Map<string, PlayerRuntime>();
   private startedAt = Date.now();
+  private plots!: PlotRegistry;
 
   override onCreate(): void {
     this.state = new IslandState();
+    for (let i = 0; i < PLOT_COUNT; i++) {
+      const plot = new PlotState();
+      plot.index = i;
+      this.state.plots.push(plot);
+    }
+    this.plots = new PlotRegistry([...this.state.plots]);
     this.startedAt = Date.now();
     this.setSimulationInterval(() => {
-      this.state.serverTime = Date.now() - this.startedAt;
+      const now = Date.now();
+      this.state.serverTime = now - this.startedAt;
+      this.plots.expire(now);
     }, 1000 / SERVER_TICK_HZ);
 
     this.onMessage(C2S.MOVE, (client, message: unknown) => this.handleMove(client, message));
+    this.onMessage(C2S.CLAIM_PLOT, (client, message: unknown) => this.handleClaim(client, message));
   }
 
   override onJoin(client: Client): void {
@@ -80,22 +106,32 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     let slot = PLAYER_COLORS.findIndex((c) => !used.has(c));
     if (slot < 0) slot = this.state.players.size % PLAYER_COLORS.length;
 
-    const spawn = spawnPosition(slot, ISLAND_MAX_PLAYERS, SPAWN_RADIUS);
+    const color = PLAYER_COLORS[slot] ?? PLAYER_COLORS[0];
+    const ring = spawnPosition(slot, ISLAND_MAX_PLAYERS, SPAWN_RADIUS);
+    // A plot held for this account (reload, dropped connection) comes straight back.
+    const restored = this.plots.restore({ sessionId: client.sessionId, accountId, name, color, plot: -1, x: 0, z: 0 });
+    const spawn = restored >= 0 ? { x: plotLayout(restored).spawnX, y: 0, z: plotLayout(restored).spawnZ } : ring;
+    // Face the volcano.
+    const rotY = Math.atan2(-spawn.x, -spawn.z);
+
     const player = new PlayerState();
     player.id = client.sessionId;
     player.name = name;
-    player.color = PLAYER_COLORS[slot] ?? PLAYER_COLORS[0];
+    player.color = color;
     player.x = spawn.x;
     player.y = spawn.y;
     player.z = spawn.z;
-    player.rotY = 0;
+    player.rotY = rotY;
+    player.plot = restored;
     this.state.players.set(client.sessionId, player);
 
     this.runtime.set(client.sessionId, {
       accountId,
-      motion: createMotion(spawn.x, spawn.y, spawn.z, 0, Date.now()),
+      motion: createMotion(spawn.x, spawn.y, spawn.z, rotY, Date.now()),
       limiter: new RateLimiter(CLIENT_SEND_HZ * 2),
+      actionLimiter: new RateLimiter(4),
     });
+    if (restored >= 0) this.notify(client, 'plot_restored', false);
   }
 
   override onLeave(client: Client): void {
@@ -103,8 +139,41 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   }
 
   private removePlayer(sessionId: string): void {
+    const rt = this.runtime.get(sessionId);
+    if (rt) this.plots.release({ sessionId, accountId: rt.accountId }, Date.now());
     this.state.players.delete(sessionId);
     this.runtime.delete(sessionId);
+  }
+
+  private handleClaim(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player) return;
+    if (!rt.actionLimiter.allow(Date.now())) return;
+    const index = (message as { plot?: unknown } | null)?.plot;
+    const result = this.plots.claim(
+      {
+        sessionId: client.sessionId,
+        accountId: rt.accountId,
+        name: player.name,
+        color: player.color,
+        plot: player.plot,
+        x: rt.motion.x,
+        z: rt.motion.z,
+      },
+      index,
+    );
+    if (!result.ok) {
+      this.notify(client, result.code, true);
+      return;
+    }
+    player.plot = result.plot;
+    this.notify(client, 'plot_claimed', false);
+  }
+
+  private notify(client: Client, code: NoticeCode, error: boolean): void {
+    const msg: NoticeMessage = { code, error, text: NOTICE_TEXT[code] };
+    client.send(S2C.NOTICE, msg);
   }
 
   private handleMove(client: Client, message: unknown): void {

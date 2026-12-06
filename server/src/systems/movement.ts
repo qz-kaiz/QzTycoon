@@ -7,8 +7,9 @@
  * cannot beat the speed limit by sending many tiny messages or by idling then teleporting.
  */
 import {
-  clampToWorld,
+  clampToIsland,
   isFiniteNumber,
+  isInsideVolcano,
   JUMP_HEIGHT_TOLERANCE,
   JUMP_MAX_HEIGHT,
   PLAYER_WALK_SPEED,
@@ -42,7 +43,7 @@ export interface MotionState {
 
 export type MoveResult =
   | { ok: true; x: number; y: number; z: number; rotY: number }
-  | { ok: false; reason: 'invalid' | 'too_fast' | 'too_high' };
+  | { ok: false; reason: 'invalid' | 'too_fast' | 'too_high' | 'blocked' };
 
 export function createMotion(x: number, y: number, z: number, rotY: number, now: number): MotionState {
   return { x, y, z, rotY, budget: MAX_BUDGET, lastMoveAt: now };
@@ -80,9 +81,10 @@ export function applyMove(state: MotionState, raw: unknown, now: number): MoveRe
   const move = parseMove(raw);
   if (!move) return { ok: false, reason: 'invalid' };
 
-  const x = clampToWorld(move.x);
-  const z = clampToWorld(move.z);
+  const { x, z } = clampToIsland(move.x, move.z);
   if (move.y > MAX_Y) return { ok: false, reason: 'too_high' };
+  // Small tolerance so a client resting exactly on the volcano's edge isn't snapped back.
+  if (isInsideVolcano(x, z, 0.05)) return { ok: false, reason: 'blocked' };
   const y = Math.max(MIN_Y, move.y);
   const dist = Math.hypot(x - state.x, z - state.z);
   if (dist > state.budget + EPSILON) return { ok: false, reason: 'too_fast' };
