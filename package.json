@@ -2,15 +2,22 @@
   "name": "qztycoon",
   "private": true,
   "type": "module",
-  "workspaces": ["shared", "server", "client"],
-  "engines": { "node": ">=20" },
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "concurrently -n server,client -c red,cyan \"npm run dev -w server\" \"npm run dev -w client\"",
     "build": "npm run build -w client",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "models": "blender -b --factory-startup -P tools/blender/build_dwarf.py -- client/public/models/dwarf.glb"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

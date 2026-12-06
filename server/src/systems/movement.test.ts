@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { WORLD_HALF_SIZE } from '@qztycoon/shared';
-import { MAX_BUDGET, MAX_SPEED, RateLimiter, applyMove, createMotion, spawnPosition } from './movement.js';
+import { JUMP_MAX_HEIGHT, WORLD_HALF_SIZE } from '@qztycoon/shared';
+import { MAX_BUDGET, MAX_SPEED, MAX_Y, RateLimiter, applyMove, createMotion, spawnPosition } from './movement.js';
 
 const mk = (now = 0) => createMotion(0, 0, 0, 0, now);
 
@@ -60,14 +60,21 @@ describe('applyMove', () => {
     expect(s.x).toBe(0);
   });
 
-  it('clamps to world bounds and y range', () => {
+  it('clamps to world bounds and the ground', () => {
     const s = createMotion(WORLD_HALF_SIZE - 0.1, 0, 0, 0, 0);
-    const r = applyMove(s, { x: 1e9, y: 999, z: 0, rotY: 0 }, 50);
+    const r = applyMove(s, { x: 1e9, y: 1, z: 0, rotY: 0 }, 50);
     expect(r.ok).toBe(true);
     expect(s.x).toBe(WORLD_HALF_SIZE);
-    expect(s.y).toBe(50);
+    expect(s.y).toBe(1);
     applyMove(s, { x: WORLD_HALF_SIZE, y: -20, z: 0, rotY: 0 }, 100);
     expect(s.y).toBe(0);
+  });
+
+  it('accepts a full jump but rejects flying', () => {
+    const s = mk(0);
+    expect(applyMove(s, { x: 0, y: JUMP_MAX_HEIGHT, z: 0, rotY: 0 }, 50).ok).toBe(true);
+    expect(applyMove(s, { x: 0, y: MAX_Y + 0.5, z: 0, rotY: 0 }, 100)).toEqual({ ok: false, reason: 'too_high' });
+    expect(s.y).toBeCloseTo(JUMP_MAX_HEIGHT, 5);
   });
 });
 

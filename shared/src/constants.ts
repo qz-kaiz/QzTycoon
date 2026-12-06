@@ -38,3 +38,10 @@ export const PLAYER_COLORS = [
 export const NAME_MIN = 3;
 export const NAME_MAX = 16;
 export const NAME_PATTERN = /^[A-Za-z0-9_]+$/;
+
+/** Jumping (blocks, seconds). Peak height = JUMP_SPEED² / (2 · GRAVITY) = 1.8 blocks. */
+export const GRAVITY = 40;
+export const JUMP_SPEED = 12;
+export const JUMP_MAX_HEIGHT = (JUMP_SPEED * JUMP_SPEED) / (2 * GRAVITY);
+/** Extra height the server accepts above JUMP_MAX_HEIGHT (float error, frame timing). */
+export const JUMP_HEIGHT_TOLERANCE = 0.3;

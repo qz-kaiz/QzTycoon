@@ -29,7 +29,7 @@ export function Hud({ status, playerCount, name, onLogout }: HudState & { onLogo
           Log out
         </button>
       </div>
-      <div class={styles.hint}>WASD / arrows to move. Drag or Q/E to turn the camera.</div>
+      <div class={styles.hint}>WASD / arrows to move, Space to jump. Drag to look around, scroll to zoom.</div>
     </div>
   );
 }

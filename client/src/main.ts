@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { render, h } from 'preact';
-import { WORLD_HALF_SIZE, type AccountInfo } from '@qztycoon/shared';
+import { GRAVITY, JUMP_SPEED, PLAYER_WALK_SPEED, WORLD_HALF_SIZE, type AccountInfo } from '@qztycoon/shared';
 import { FollowCamera } from './engine/camera';
 import { Input } from './engine/input';
 import { addLights } from './engine/lights';
 import { createRenderer, handleResize } from './engine/renderer';
+import { loadDwarf } from './entities/dwarfModel';
 import { PlayerView } from './entities/PlayerView';
 import { AuthApiError, authApi, loadToken, saveToken } from './net/auth';
 import { backoffMs } from './net/backoff';
@@ -24,6 +25,8 @@ createIsland(scene);
 
 const followCam = new FollowCamera(camera);
 const input = new Input(canvas);
+// Start downloading the avatar while the player is still on the menu.
+void loadDwarf();
 
 // ---------- UI state ----------
 let screen: MenuScreen = { kind: 'checking', waking: false };
@@ -92,7 +95,14 @@ let net: NetClient | null = null;
 let meView: PlayerView | null = null;
 const myPos = new THREE.Vector3(0, 0, 20);
 let myRot = 0;
-const remoteViews = new Map<string, PlayerView>();
+let myVy = 0;
+interface RemoteView {
+  view: PlayerView;
+  lastX: number;
+  lastZ: number;
+  speed: number;
+}
+const remoteViews = new Map<string, RemoteView>();
 
 function startGame(): void {
   if (!session) return;
@@ -107,19 +117,23 @@ function startGame(): void {
     selfSpawn: (p) => {
       myPos.set(p.x, p.y, p.z);
       myRot = p.rotY;
+      myVy = 0;
       meView?.dispose();
       meView = new PlayerView(p.name, p.color);
       scene.add(meView.root);
       followCam.snapTo(myPos);
     },
-    correctPosition: (x, y, z) => myPos.set(x, y, z),
+    correctPosition: (x, y, z) => {
+      myPos.set(x, y, z);
+      myVy = 0;
+    },
     remoteAdded: (p) => {
-      const v = new PlayerView(p.name, p.color);
-      remoteViews.set(p.id, v);
-      scene.add(v.root);
+      const view = new PlayerView(p.name, p.color);
+      remoteViews.set(p.id, { view, lastX: NaN, lastZ: NaN, speed: 0 });
+      scene.add(view.root);
     },
     remoteRemoved: (id) => {
-      remoteViews.get(id)?.dispose();
+      remoteViews.get(id)?.view.dispose();
       remoteViews.delete(id);
     },
     authFailed: () => {
@@ -141,7 +155,7 @@ function stopGame(): void {
   net = null;
   meView?.dispose();
   meView = null;
-  for (const v of remoteViews.values()) v.dispose();
+  for (const r of remoteViews.values()) r.view.dispose();
   remoteViews.clear();
   hud = null;
 }
@@ -158,13 +172,26 @@ function frame(): void {
   last = now;
 
   if (net && meView) {
-    followCam.yaw += input.consumeYaw(dt);
-    if (input.getVelocity(followCam.yaw, vel)) {
+    followCam.orbit(input.consumeYaw(), input.consumePitch());
+    followCam.zoom(input.consumeZoom());
+    const moving = input.getVelocity(followCam.yaw, vel);
+    if (moving) {
       myPos.x = THREE.MathUtils.clamp(myPos.x + vel.x * dt, -WORLD_HALF_SIZE, WORLD_HALF_SIZE);
       myPos.z = THREE.MathUtils.clamp(myPos.z + vel.z * dt, -WORLD_HALF_SIZE, WORLD_HALF_SIZE);
       myRot = Math.atan2(vel.x, vel.z);
     }
+    // Jump + gravity (the island is flat for now: ground is y = 0).
+    if (input.consumeJump() && myPos.y <= 0.001) myVy = JUMP_SPEED;
+    if (myPos.y > 0 || myVy > 0) {
+      myVy -= GRAVITY * dt;
+      myPos.y += myVy * dt;
+      if (myPos.y <= 0) {
+        myPos.y = 0;
+        myVy = 0;
+      }
+    }
     meView.setPose(myPos.x, myPos.y, myPos.z, myRot);
+    meView.update(dt, moving ? PLAYER_WALK_SPEED : 0, myPos.y > 0.05);
     net.sendMove(now, myPos.x, myPos.y, myPos.z, myRot);
     followCam.update(dt, myPos);
   } else {
@@ -176,7 +203,17 @@ function frame(): void {
 
   if (net) {
     for (const [id, r] of net.remotes) {
-      if (r.buffer.sample(now, pose)) remoteViews.get(id)?.setPose(pose.x, pose.y, pose.z, pose.rotY);
+      const rv = remoteViews.get(id);
+      if (!rv || !r.buffer.sample(now, pose)) continue;
+      // Speed from how far the interpolated pose moved this frame (smoothed), for the walk cycle.
+      if (!Number.isNaN(rv.lastX) && dt > 0) {
+        const inst = Math.hypot(pose.x - rv.lastX, pose.z - rv.lastZ) / dt;
+        rv.speed += (Math.min(inst, PLAYER_WALK_SPEED * 1.5) - rv.speed) * (1 - Math.exp(-dt * 10));
+      }
+      rv.lastX = pose.x;
+      rv.lastZ = pose.z;
+      rv.view.setPose(pose.x, pose.y, pose.z, pose.rotY);
+      rv.view.update(dt, rv.speed, pose.y > 0.05);
     }
   }
 

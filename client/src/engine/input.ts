@@ -1,11 +1,16 @@
 import { PLAYER_WALK_SPEED } from '@qztycoon/shared';
 
-/** Keyboard (WASD/arrows) movement relative to camera yaw, plus camera-yaw controls. */
+/** Keyboard (WASD/arrows) movement relative to camera yaw, Space to jump, mouse drag/wheel for the camera. */
 export class Input {
   private readonly down = new Set<string>();
   private dragging = false;
-  /** Accumulated yaw change requested by the user this frame (radians). */
+  /** Accumulated yaw/pitch change requested by the user since the last frame (radians). */
   yawDelta = 0;
+  pitchDelta = 0;
+  /** Accumulated wheel zoom factor since the last frame (1 = no change). */
+  zoomFactor = 1;
+  /** Set when jump is pressed; cleared by consumeJump(). */
+  private jumpQueued = false;
 
   constructor(private readonly canvas: HTMLElement) {
     window.addEventListener('keydown', this.onKeyDown);
@@ -14,10 +19,12 @@ export class Input {
     canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.code === 'Space' && !e.repeat) this.jumpQueued = true;
     this.down.add(e.code);
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   };
@@ -27,24 +34,51 @@ export class Input {
   private onBlur = () => {
     this.down.clear();
     this.dragging = false;
+    this.jumpQueued = false;
   };
   private onPointerDown = (e: PointerEvent) => {
     this.dragging = true;
     this.canvas.setPointerCapture?.(e.pointerId);
   };
   private onPointerMove = (e: PointerEvent) => {
-    if (this.dragging) this.yawDelta -= e.movementX * 0.006;
+    if (this.dragging) {
+      this.yawDelta -= e.movementX * 0.006;
+      this.pitchDelta += e.movementY * 0.005;
+    }
   };
   private onPointerUp = () => {
     this.dragging = false;
   };
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    this.zoomFactor *= Math.exp(e.deltaY * 0.0012);
+  };
 
-  /** Consume yaw change for this frame (keyboard Q/E plus mouse drag). */
-  consumeYaw(dt: number): number {
-    let d = this.yawDelta;
+  /** True once per Space press. */
+  consumeJump(): boolean {
+    const j = this.jumpQueued;
+    this.jumpQueued = false;
+    return j;
+  }
+
+  /** Consume pitch change (mouse drag up/down) for this frame. */
+  consumePitch(): number {
+    const d = this.pitchDelta;
+    this.pitchDelta = 0;
+    return d;
+  }
+
+  /** Consume the wheel zoom factor for this frame. */
+  consumeZoom(): number {
+    const z = this.zoomFactor;
+    this.zoomFactor = 1;
+    return z;
+  }
+
+  /** Consume yaw change (mouse drag) for this frame. */
+  consumeYaw(): number {
+    const d = this.yawDelta;
     this.yawDelta = 0;
-    if (this.down.has('KeyQ')) d += dt * 1.8;
-    if (this.down.has('KeyE')) d -= dt * 1.8;
     return d;
   }
 
@@ -82,5 +116,6 @@ export class Input {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    this.canvas.removeEventListener('wheel', this.onWheel);
   }
 }
