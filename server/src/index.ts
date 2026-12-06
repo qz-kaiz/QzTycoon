@@ -1,7 +1,11 @@
 import { DEFAULT_SERVER_PORT } from '@forgefall/shared';
 import { createGameServer } from './app.js';
 
-const port = Number(process.env.PORT ?? DEFAULT_SERVER_PORT);
+// `--port N` (used by `npm run dev`) wins over PORT, so a PORT meant for the client dev server
+// can't leak in locally. Production (Render) sets PORT and passes no flag.
+const flagIndex = process.argv.indexOf('--port');
+const flagPort = flagIndex >= 0 ? process.argv[flagIndex + 1] : undefined;
+const port = Number(flagPort ?? process.env.PORT ?? DEFAULT_SERVER_PORT);
 const server = createGameServer();
 await server.listen(port);
 console.log(`[forgefall] server listening on port ${port}`);
