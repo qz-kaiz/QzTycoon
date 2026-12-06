@@ -55,3 +55,21 @@ export function filterChatText(text: string): string {
     return blocked ? '*'.repeat(word.length) : word;
   });
 }
+
+/**
+ * Clean up a chat line from a player: strip control, zero-width and text-direction characters,
+ * collapse whitespace, cap the length. Returns null if nothing is left. Does not apply the word
+ * filter (see filterChatText).
+ */
+export function sanitizeChatText(raw: unknown, maxLength: number): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .slice(0, maxLength * 4)
+    .replace(/\s+/g, ' ')
+    // C0/C1 controls, zero-width characters, bidi overrides and isolates, BOM.
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  return Array.from(cleaned).slice(0, maxLength).join('');
+}

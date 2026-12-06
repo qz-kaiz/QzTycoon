@@ -61,3 +61,13 @@ export const JUMP_SPEED = 12;
 export const JUMP_MAX_HEIGHT = (JUMP_SPEED * JUMP_SPEED) / (2 * GRAVITY);
 /** Extra height the server accepts above JUMP_MAX_HEIGHT (float error, frame timing). */
 export const JUMP_HEIGHT_TOLERANCE = 0.3;
+
+/** Chat: longest message (characters) and anti-spam limits (per player). */
+export const CHAT_MAX_LENGTH = 120;
+export const CHAT_MIN_INTERVAL_MS = 700;
+export const CHAT_BURST = 4;
+export const CHAT_BURST_WINDOW_MS = 8000;
+/** Recent messages a player receives when they join. */
+export const CHAT_HISTORY = 30;
+/** How long a speech bubble stays above a dwarf's head. */
+export const CHAT_BUBBLE_MS = 5000;

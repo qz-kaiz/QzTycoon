@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLAYER_WALK_SPEED } from '@qztycoon/shared';
+import { CHAT_BUBBLE_MS, PLAYER_WALK_SPEED } from '@qztycoon/shared';
 import { instantiateDwarf, loadDwarf } from './dwarfModel';
 
 type Anim = 'Idle' | 'Walk' | 'Jump';
@@ -24,6 +24,8 @@ export class PlayerView {
   private yaw = 0;
   private targetYaw = 0;
   private snapYaw = true;
+  private bubble: { sprite: THREE.Sprite; tex: THREE.CanvasTexture; until: number } | null = null;
+  private readonly showLabel: boolean;
 
   /** `showLabel` is off for the local player: you know your own name. */
   constructor(name: string, color: number, showLabel = true) {
@@ -35,6 +37,7 @@ export class PlayerView {
     this.label.position.y = LABEL_Y;
     this.label.renderOrder = 10;
     this.label.visible = showLabel;
+    this.showLabel = showLabel;
     this.root.add(this.label);
 
     void loadDwarf().then((t) => {
@@ -74,12 +77,40 @@ export class PlayerView {
     this.yaw += d * (1 - Math.exp(-TURN_RATE * dt));
     this.root.rotation.y = this.yaw;
 
+    if (this.bubble) {
+      const left = this.bubble.until - performance.now();
+      if (left <= 0) this.clearBubble();
+      else (this.bubble.sprite.material as THREE.SpriteMaterial).opacity = Math.min(1, left / 400);
+    }
+
     if (!this.mixer) return;
     const want: Anim = airborne ? 'Jump' : speed > 0.6 ? 'Walk' : 'Idle';
     if (want !== this.current) this.play(want);
     const walk = this.actions.get('Walk');
     if (walk) walk.timeScale = THREE.MathUtils.clamp(speed / PLAYER_WALK_SPEED, 0.5, 1.3) * WALK_RATE_AT_FULL_SPEED;
     this.mixer.update(dt);
+  }
+
+  /** Show a speech bubble above the dwarf for CHAT_BUBBLE_MS. */
+  say(text: string, now = performance.now()): void {
+    this.clearBubble();
+    const tex = makeBubbleTexture(text);
+    const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
+    const sprite = new THREE.Sprite(mat);
+    const h = 0.62 * (tex.image.height / 64);
+    sprite.scale.set(h * (tex.image.width / tex.image.height), h, 1);
+    sprite.position.y = (this.showLabel ? LABEL_Y + 0.3 : LABEL_Y - 0.1) + h / 2;
+    sprite.renderOrder = 11;
+    this.root.add(sprite);
+    this.bubble = { sprite, tex, until: now + CHAT_BUBBLE_MS };
+  }
+
+  private clearBubble(): void {
+    if (!this.bubble) return;
+    this.bubble.sprite.removeFromParent();
+    (this.bubble.sprite.material as THREE.SpriteMaterial).dispose();
+    this.bubble.tex.dispose();
+    this.bubble = null;
   }
 
   private play(name: Anim): void {
@@ -93,6 +124,7 @@ export class PlayerView {
 
   dispose(): void {
     this.disposed = true;
+    this.clearBubble();
     this.root.removeFromParent();
     this.mixer?.stopAllAction();
     this.tunic?.dispose();
@@ -118,6 +150,52 @@ function makeLabelTexture(text: string): THREE.CanvasTexture {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, w / 2, 33);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** White rounded speech bubble with a tail; wraps to at most 3 lines. */
+function makeBubbleTexture(text: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d')!;
+  const font = '600 34px system-ui, sans-serif';
+  ctx.font = font;
+  const maxW = 520;
+  const words = text.split(' ');
+  const lines: string[] = [];
+  let line = '';
+  for (const w of words) {
+    const next = line ? `${line} ${w}` : w;
+    if (ctx.measureText(next).width > maxW && line) {
+      lines.push(line);
+      line = w;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  if (lines.length > 3) {
+    lines.length = 3;
+    lines[2] = `${lines[2]!.slice(0, -1)}…`;
+  }
+  const width = Math.min(maxW, Math.max(...lines.map((l) => ctx.measureText(l).width))) + 40;
+  const lineH = 42;
+  canvas.width = Math.ceil(width);
+  canvas.height = lines.length * lineH + 24 + 16;
+  ctx.font = font;
+  ctx.fillStyle = 'rgba(255,255,255,0.96)';
+  ctx.beginPath();
+  ctx.roundRect(2, 2, canvas.width - 4, canvas.height - 18, 20);
+  ctx.fill();
+  ctx.beginPath();
+  const cx = canvas.width / 2;
+  ctx.moveTo(cx - 12, canvas.height - 17);
+  ctx.lineTo(cx, canvas.height - 2);
+  ctx.lineTo(cx + 12, canvas.height - 17);
+  ctx.fill();
+  ctx.fillStyle = '#2b2024';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  lines.forEach((l, i) => ctx.fillText(l, cx, 12 + lineH / 2 + i * lineH, maxW));
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;

@@ -6,6 +6,8 @@ import {
   INTERPOLATION_DELAY_MS,
   ROOM,
   S2C,
+  type ChatMessage,
+  type ChatSendMessage,
   type ClaimPlotMessage,
   type CorrectPositionMessage,
   type MoveMessage,
@@ -43,6 +45,9 @@ export interface NetEvents {
   /** The local player's plot index changed (-1 = none). */
   selfPlot(index: number): void;
   notice(msg: NoticeMessage): void;
+  chat(msg: ChatMessage): void;
+  /** Recent lines, once per join (replace what's shown). */
+  chatHistory(lines: ChatMessage[]): void;
 }
 
 const WAKING_AFTER_MS = 3000;
@@ -158,6 +163,8 @@ export class NetClient {
     });
 
     room.onMessage(S2C.NOTICE, (m: NoticeMessage) => this.events.notice(m));
+    room.onMessage(S2C.CHAT, (m: ChatMessage) => this.events.chat(m));
+    room.onMessage(S2C.CHAT_HISTORY, (m: ChatMessage[]) => this.events.chatHistory(m));
 
     room.onMessage(S2C.CORRECT_POSITION, (m: CorrectPositionMessage) => {
       this.lastSent = null;
@@ -197,6 +204,11 @@ export class NetClient {
   claimPlot(index: number): void {
     const msg: ClaimPlotMessage = { plot: index };
     this.room?.send(C2S.CLAIM_PLOT, msg);
+  }
+
+  sendChat(text: string): void {
+    const msg: ChatSendMessage = { text };
+    this.room?.send(C2S.CHAT, msg);
   }
 
   /** Session id of the current room connection, if any. */
