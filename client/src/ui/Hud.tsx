@@ -1,4 +1,3 @@
-import { render } from 'preact';
 import type { ConnectionStatus } from '../net/NetClient';
 import styles from './Hud.module.css';
 
@@ -9,13 +8,13 @@ export interface HudState {
 }
 
 const STATUS_TEXT: Record<ConnectionStatus, string> = {
-  connecting: 'Connecting\u2026',
-  waking: 'Waking the volcano\u2026 (the free server can take up to a minute)',
+  connecting: 'Connecting…',
+  waking: 'Waking the volcano… (the free server can take up to a minute)',
   connected: 'Connected',
-  retrying: 'Disconnected \u2013 retrying',
+  retrying: 'Disconnected – retrying',
 };
 
-function Hud({ status, playerCount, name }: HudState) {
+export function Hud({ status, playerCount, name, onLogout }: HudState & { onLogout(): void }) {
   return (
     <div class={styles.hud}>
       <div class={styles.panel}>
@@ -26,14 +25,11 @@ function Hud({ status, playerCount, name }: HudState) {
         <span>{name}</span>
         <span class={styles.sep}>|</span>
         <span>{playerCount} online</span>
+        <button class={styles.logout} onClick={onLogout} title="Log out">
+          Log out
+        </button>
       </div>
       <div class={styles.hint}>WASD / arrows to move. Drag or Q/E to turn the camera.</div>
     </div>
   );
-}
-
-export function mountHud(root: HTMLElement, initial: HudState): (s: HudState) => void {
-  const update = (s: HudState) => render(<Hud {...s} />, root);
-  update(initial);
-  return update;
 }

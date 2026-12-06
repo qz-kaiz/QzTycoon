@@ -10,13 +10,18 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@qztycoon/shared": "*",
     "@colyseus/schema": "^5.0.0",
+    "@node-rs/argon2": "^2.2.2",
+    "@qztycoon/shared": "*",
     "colyseus": "^0.18.0",
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
     "tsx": "^4.19.0"
   },
   "devDependencies": {
     "@colyseus/testing": "^0.18.0",
-    "@types/node": "^20.0.0"
+    "@types/express": "^5.0.6",
+    "@types/node": "^20.0.0",
+    "@types/pg": "^8.23.1"
   }
 }

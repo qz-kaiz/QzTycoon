@@ -6,3 +6,4 @@
 .retrying { background: #ee4266; }
 .sep { opacity: 0.4; }
 .hint { opacity: 0.85; font-size: 13px; }
+.logout { pointer-events: auto; margin-left: 6px; font: inherit; font-size: 12px; font-weight: 800; color: #fff; background: #ffffff1f; border: 0; border-radius: 8px; padding: 3px 8px; cursor: pointer; }
