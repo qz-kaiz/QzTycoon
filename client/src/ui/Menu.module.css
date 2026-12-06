@@ -1,0 +1,26 @@
+.overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: auto; background: radial-gradient(ellipse at center, rgba(40, 20, 10, 0.15), rgba(30, 14, 8, 0.6)); }
+.column { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(92vw, 380px); }
+.title { margin: 0; font-size: 56px; font-weight: 900; letter-spacing: 1px; color: #fff4e0; text-shadow: 0 4px 0 #8a3b12, 0 8px 18px rgba(0, 0, 0, 0.45); }
+.title span { color: #ff8a2a; }
+.card { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 18px; background: #2b2024f2; border: 3px solid #ffffff22; border-radius: 22px; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.35); color: #fff; }
+.tabs { display: flex; gap: 6px; background: #00000040; border-radius: 14px; padding: 4px; }
+.tab, .tabOn { flex: 1; border: 0; border-radius: 11px; padding: 9px 4px; font: inherit; font-weight: 800; cursor: pointer; color: #fff; background: transparent; opacity: 0.7; }
+.tabOn { background: #ff7a1a; opacity: 1; box-shadow: 0 3px 0 #a64608; }
+.field { display: flex; flex-direction: column; gap: 4px; font-weight: 700; font-size: 14px; }
+.field input { font: inherit; font-size: 17px; padding: 10px 12px; border-radius: 12px; border: 3px solid #ffffff22; background: #1a1316; color: #fff; outline: none; }
+.field input:focus { border-color: #ff9a3c; }
+.field small { font-weight: 600; opacity: 0.85; }
+.name_idle, .name_checking, .name_unknown { color: #e8dcd0; }
+.name_available { color: #6fe3b0; }
+.name_taken, .name_invalid { color: #ff7b8f; }
+.strength { display: flex; align-items: center; gap: 8px; }
+.strengthBar { flex: 1; height: 8px; border-radius: 4px; background: #ffffff1c; overflow: hidden; }
+.strengthBar div { height: 100%; transition: width 0.2s, background 0.2s; }
+.error { background: #ee426633; border: 2px solid #ee4266aa; border-radius: 12px; padding: 8px 10px; font-weight: 700; font-size: 14px; }
+.primary { font: inherit; font-size: 20px; font-weight: 900; color: #fff; background: #ff7a1a; border: 0; border-radius: 16px; padding: 12px; cursor: pointer; box-shadow: 0 5px 0 #a64608; transition: transform 0.08s, box-shadow 0.08s; }
+.primary:active:not(:disabled) { transform: translateY(4px) scale(0.98); box-shadow: 0 1px 0 #a64608; }
+.primary:disabled { opacity: 0.5; cursor: default; }
+.link { font: inherit; font-weight: 700; background: none; border: 0; color: #f3d9c4; cursor: pointer; text-decoration: underline; opacity: 0.8; }
+.note { margin: 0; font-size: 12.5px; line-height: 1.4; opacity: 0.75; }
+.welcome { margin: 0; font-size: 20px; text-align: center; }
+.centered { margin: 0; text-align: center; font-weight: 700; }

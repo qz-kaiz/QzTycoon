@@ -1,16 +1,17 @@
-import { Room, type Client } from 'colyseus';
+import { Room, type AuthContext, type Client } from 'colyseus';
 import {
   C2S,
+  CLOSE_CODE,
   CLIENT_SEND_HZ,
   ISLAND_MAX_PLAYERS,
   PLAYER_COLORS,
   S2C,
   SERVER_TICK_HZ,
   SPAWN_RADIUS,
-  isValidName,
   type CorrectPositionMessage,
-  type IslandJoinOptions,
+  type IslandAuthData,
 } from '@qztycoon/shared';
+import type { AuthService } from '../auth/service.js';
 import { IslandState, PlayerState } from '../schema/IslandState.js';
 import {
   RateLimiter,
@@ -21,8 +22,27 @@ import {
 } from '../systems/movement.js';
 
 interface PlayerRuntime {
+  accountId: string;
   motion: MotionState;
   limiter: RateLimiter;
+}
+
+/**
+ * Binds the room to an auth service: only clients with a valid session token (and, from a browser,
+ * an allowed Origin) get a seat. The resolved account becomes `client.auth`.
+ */
+export function createIslandRoom(auth: AuthService, originOk: (origin: string | null) => boolean) {
+  return class AuthedIslandRoom extends IslandRoom {
+    static override async onAuth(token: string, _options: unknown, context: AuthContext): Promise<IslandAuthData | false> {
+      if (!originOk(context.headers.get('origin'))) return false;
+      try {
+        const me = await auth.authenticate(token);
+        return { accountId: me.account.id, name: me.account.name };
+      } catch {
+        return false;
+      }
+    }
+  };
 }
 
 export class IslandRoom extends Room<{ state: IslandState }> {
@@ -42,10 +62,18 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.onMessage(C2S.MOVE, (client, message: unknown) => this.handleMove(client, message));
   }
 
-  override onJoin(client: Client, options?: IslandJoinOptions): void {
-    const rawName = (options as { name?: unknown } | undefined)?.name;
-    const name =
-      typeof rawName === 'string' && isValidName(rawName) ? rawName : this.randomName();
+  override onJoin(client: Client): void {
+    const authData = client.auth as IslandAuthData | undefined;
+    if (!authData) throw new Error('unauthenticated');
+    const { accountId, name } = authData;
+
+    // One avatar per account: a newer tab/device replaces the older connection.
+    for (const [sessionId, rt] of this.runtime) {
+      if (rt.accountId !== accountId) continue;
+      const old = this.clients.getById(sessionId);
+      this.removePlayer(sessionId);
+      old?.leave(CLOSE_CODE.REPLACED);
+    }
 
     const used = new Set<number>();
     this.state.players.forEach((p) => used.add(p.color));
@@ -64,14 +92,19 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.state.players.set(client.sessionId, player);
 
     this.runtime.set(client.sessionId, {
+      accountId,
       motion: createMotion(spawn.x, spawn.y, spawn.z, 0, Date.now()),
       limiter: new RateLimiter(CLIENT_SEND_HZ * 2),
     });
   }
 
   override onLeave(client: Client): void {
-    this.state.players.delete(client.sessionId);
-    this.runtime.delete(client.sessionId);
+    this.removePlayer(client.sessionId);
+  }
+
+  private removePlayer(sessionId: string): void {
+    this.state.players.delete(sessionId);
+    this.runtime.delete(sessionId);
   }
 
   private handleMove(client: Client, message: unknown): void {
@@ -95,17 +128,5 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     player.y = result.y;
     player.z = result.z;
     player.rotY = result.rotY;
-  }
-
-  private randomName(): string {
-    const taken = new Set<string>();
-    this.state.players.forEach((p) => taken.add(p.name));
-    for (let i = 0; i < 20; i++) {
-      const n = `Dwarf${Math.floor(Math.random() * 10000)
-        .toString()
-        .padStart(4, '0')}`;
-      if (!taken.has(n)) return n;
-    }
-    return `Dwarf${Date.now() % 10000}`;
   }
 }

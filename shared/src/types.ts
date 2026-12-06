@@ -23,8 +23,14 @@ export interface IslandStateShape {
   serverTime: number;
 }
 
-/** Options the client passes to joinOrCreate(ROOM.ISLAND, options). */
-export interface IslandJoinOptions {
-  /** Phase 0 only: a temporary display name. Replaced by account sessions in Phase 1. */
-  name?: string;
+/**
+ * Options the client passes to joinOrCreate(ROOM.ISLAND, options). Identity comes from the
+ * session token (client.auth.token), never from options.
+ */
+export type IslandJoinOptions = Record<string, never>;
+
+/** What the room's onAuth resolves to; available as `client.auth` on the server. */
+export interface IslandAuthData {
+  accountId: string;
+  name: string;
 }

@@ -22,3 +22,9 @@ export interface CorrectPositionMessage {
   y: number;
   z: number;
 }
+
+/** WebSocket close codes the server uses when it removes a player on purpose. */
+export const CLOSE_CODE = {
+  /** The same account joined from another tab or device; this connection should not retry. */
+  REPLACED: 4001,
+} as const;

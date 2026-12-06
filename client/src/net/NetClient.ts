@@ -1,18 +1,18 @@
-import { Callbacks, Client, type Room } from '@colyseus/sdk';
+import { Callbacks, Client, ErrorCode, type Room } from '@colyseus/sdk';
 import {
   C2S,
   CLIENT_SEND_HZ,
-  DEFAULT_SERVER_PORT,
+  CLOSE_CODE,
   INTERPOLATION_DELAY_MS,
   ROOM,
   S2C,
   type CorrectPositionMessage,
-  type IslandJoinOptions,
   type MoveMessage,
   type PlayerStateShape,
 } from '@qztycoon/shared';
 import { backoffMs } from './backoff';
 import { SnapshotBuffer, type Pose } from './interpolation';
+import { SERVER_WS_URL } from './serverUrl';
 
 export type ConnectionStatus = 'connecting' | 'waking' | 'connected' | 'retrying';
 
@@ -31,6 +31,10 @@ export interface NetEvents {
   correctPosition(x: number, y: number, z: number): void;
   remoteAdded(p: RemotePlayer): void;
   remoteRemoved(id: string): void;
+  /** The server refused our session token; the player must log in again. */
+  authFailed(): void;
+  /** The same account joined from somewhere else; this client stopped. */
+  replaced(): void;
 }
 
 const WAKING_AFTER_MS = 3000;
@@ -45,14 +49,11 @@ export class NetClient {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private lastSent: MoveMessage | null = null;
   private lastSendAt = 0;
-  private readonly serverUrl: string;
 
   constructor(
-    private readonly name: string,
+    private readonly token: string,
     private readonly events: NetEvents,
-  ) {
-    this.serverUrl = import.meta.env.VITE_SERVER_URL ?? `ws://localhost:${DEFAULT_SERVER_PORT}`;
-  }
+  ) {}
 
   start(): void {
     void this.connect();
@@ -65,9 +66,9 @@ export class NetClient {
       if (!this.room) this.events.status('waking');
     }, WAKING_AFTER_MS);
     try {
-      const client = new Client(this.serverUrl);
-      const opts: IslandJoinOptions = { name: this.name };
-      const room = await client.joinOrCreate(ROOM.ISLAND, opts);
+      const client = new Client(SERVER_WS_URL);
+      client.auth.token = this.token;
+      const room = await client.joinOrCreate(ROOM.ISLAND, {});
       if (this.stopped) {
         void room.leave();
         return;
@@ -75,8 +76,13 @@ export class NetClient {
       this.clearWake();
       this.attempt = 0;
       this.attachRoom(room);
-    } catch {
+    } catch (err) {
       this.clearWake();
+      if ((err as { code?: number }).code === ErrorCode.AUTH_FAILED) {
+        this.stop();
+        this.events.authFailed();
+        return;
+      }
       this.scheduleRetry();
     }
   }
@@ -140,8 +146,14 @@ export class NetClient {
     room.onError(() => {
       /* followed by onLeave */
     });
-    room.onLeave(() => {
+    room.onLeave((code: number) => {
       if (this.stopped) return;
+      if (code === CLOSE_CODE.REPLACED) {
+        this.stop();
+        this.clearRemotes();
+        this.events.replaced();
+        return;
+      }
       this.scheduleRetry();
     });
   }
