@@ -1,0 +1,24 @@
+/** Client → server and server → client message names and payloads. */
+
+export const C2S = {
+  /** Client movement update, sent at CLIENT_SEND_HZ. */
+  MOVE: 'move',
+} as const;
+
+export const S2C = {
+  /** Server rejected a movement and the client must snap to this position. */
+  CORRECT_POSITION: 'correctPosition',
+} as const;
+
+export interface MoveMessage {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+}
+
+export interface CorrectPositionMessage {
+  x: number;
+  y: number;
+  z: number;
+}
