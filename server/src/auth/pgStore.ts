@@ -9,6 +9,7 @@
 import pg from 'pg';
 import type { SaveData } from '@qztycoon/shared';
 import { sanitizeSave } from '../saves/saveStore.js';
+import { mapLeaderboardRow, type LeaderboardRow, type RawLeaderboardRow } from '../systems/leaderboards.js';
 import type { AccountRecord, AccountStore, SessionRecord } from './store.js';
 
 const MIGRATION = `
@@ -158,6 +159,27 @@ export class PgStore implements AccountStore {
        on conflict (account_id) do update set data = excluded.data, updated_at = now()`,
       [accountId, JSON.stringify(data)],
     );
+  }
+
+  /**
+   * Board inputs for every account, read straight from the save JSON (no whole blobs). Each field is
+   * cast only when it really is a number / array, so a bad save scores 0 instead of failing the query.
+   */
+  async leaderboardRows(): Promise<LeaderboardRow[]> {
+    const num = (path: string) => `case when jsonb_typeof(${path}) = 'number' then (${path})::text::float8 else 0 end`;
+    const res = await this.pool.query<RawLeaderboardRow>(
+      `select a.id::text as account_id, a.name,
+         ${num("s.data->'power'")} as power,
+         ${num("s.data->'bestNetWorth'")} as best_net_worth,
+         ${num("s.data->'earned'")} as earned,
+         case when jsonb_typeof(s.data->'found') = 'array' then jsonb_array_length(s.data->'found') else 0 end as species,
+         case when jsonb_typeof(s.data->'week'->'id') = 'string' then s.data->'week'->>'id' else '' end as week_id,
+         ${num("s.data->'week'->'power'")} as week_power,
+         ${num("s.data->'week'->'species'")} as week_species,
+         ${num("s.data->'week'->'earned'")} as week_earned
+       from dwarfland.saves s join dwarfland.accounts a on a.id = s.account_id`,
+    );
+    return res.rows.map(mapLeaderboardRow);
   }
 
   async close(): Promise<void> {
