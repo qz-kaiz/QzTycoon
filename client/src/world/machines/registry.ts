@@ -4,6 +4,8 @@ import { buildSaddleWorkshop } from './saddleWorkshop';
 import { buildTower } from './tower';
 import { buildWeaponRack } from './weaponRack';
 import { buildAutoCollector } from './autoCollector';
+import { buildGrandForge } from './grandForge';
+import { buildEmberAnvil, buildEmberBellows } from './emberMachines';
 import { buildConveyor } from './conveyor';
 import { buildDropper } from './dropper';
 import { buildFossilLab } from './fossilLab';
@@ -23,6 +25,8 @@ export function chainFor(slot: string): string[] {
 
 /** The upgrade id whose model a slot should show given what is owned (null = nothing built there). */
 export function slotModelId(slot: string, owned: ReadonlySet<string>): string | null {
+  // Ember-shop machines are not upgrades: `owned` carries the player's Ember items for them.
+  if (slot === 'ember_anvil' || slot === 'ember_bellows') return owned.has(slot) ? slot : null;
   let best: string | null = BASE_IDS[slot] ?? null;
   for (const id of chainFor(slot)) if (owned.has(id)) best = id;
   return best;
@@ -56,5 +60,8 @@ export function buildModelFor(id: string): MachineModel | null {
   if (id === 'washer') return buildWasher();
   if (id === 'auto_collector') return buildAutoCollector();
   if (id === 'smelter_line') return buildSmelterLine();
+  if (id === 'grand_forge') return buildGrandForge();
+  if (id === 'ember_anvil') return buildEmberAnvil();
+  if (id === 'ember_bellows') return buildEmberBellows();
   return null;
 }
