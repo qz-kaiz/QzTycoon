@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DINO_SHOP_POS,
+  ISLANDS,
+  ISLAND_CENTERS,
+  ISLAND_RADIUS,
+  ISLAND_REGIONS,
+  ORE_ISLAND,
+  WILD_SPAWNS,
+  WILD_WANDER_RADIUS,
+  travelCheck,
   MOBS,
   MOB_SPAWNS,
   PLOT_COUNT,
@@ -28,12 +37,17 @@ describe('world layout', () => {
     for (let i = 0; i < ROCK_COUNT; i++) {
       const r = rockLayout(i);
       expect(isWalkable(r.region, r.x, r.z), `rock ${i}`).toBe(true);
-      expect(r.region).toBe(i < SURFACE_ROCK_COUNT ? 'volcano' : 'volcano_mine');
+      if (i < SURFACE_ROCK_COUNT) expect(r.region).toBe('volcano');
+      // A rock's ore belongs to the island of its region.
+      expect(ORE_ISLAND[r.ore], `rock ${i} ore`).toBe(REGIONS[r.region].island);
     }
+    // Rock indices of Phase 2 to 4 never move (saves and state keep them).
+    for (let i = SURFACE_ROCK_COUNT; i < SURFACE_ROCK_COUNT + 15; i++) expect(rockLayout(i).region).toBe('volcano_mine');
     for (const s of MOB_SPAWNS) {
       expect(isWalkable(s.region, s.x, s.z), s.id).toBe(true);
-      for (let i = SURFACE_ROCK_COUNT; i < ROCK_COUNT; i++) {
+      for (let i = 0; i < ROCK_COUNT; i++) {
         const r = rockLayout(i);
+        if (r.region !== s.region) continue;
         expect(Math.hypot(r.x - s.x, r.z - s.z), `${s.id} vs rock ${i}`).toBeGreaterThan(2.5);
       }
     }
@@ -49,6 +63,66 @@ describe('world layout', () => {
     }
     for (let p = 0; p < PLOT_COUNT; p++) expect(onPlot(p, cave.x, cave.z)).toBe(false);
     expect(isWalkable('volcano_mine', REGIONS.volcano_mine.spawn.x, REGIONS.volcano_mine.spawn.z)).toBe(true);
+  });
+  it('keeps the outer islands clear around rocks, trees, docks, caves and wild dinos', () => {
+    const d = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+    for (const island of ['jungle', 'swamp'] as const) {
+      const region = REGIONS[ISLAND_REGIONS[island].surface];
+      const c = ISLAND_CENTERS[island];
+      const rocks = Array.from({ length: ROCK_COUNT }, (_, i) => rockLayout(i)).filter((r) => r.region === region.id);
+      const wild = WILD_SPAWNS.filter((w) => w.region === region.id);
+      const cave = PORTALS.find((p) => p.region === region.id)!;
+      const { dock, arrive } = ISLANDS[island];
+      expect(rocks.length).toBeGreaterThanOrEqual(12);
+      expect(wild.length).toBeGreaterThanOrEqual(6);
+      expect(cave).toBeDefined();
+      expect(isWalkable(region.id, dock.x, dock.z), `${island} dock`).toBe(true);
+      expect(isWalkable(region.id, arrive.x, arrive.z), `${island} arrive`).toBe(true);
+      expect(region.spawn).toEqual(arrive);
+      for (const r of rocks) {
+        for (const o of region.obstacles) expect(d(r, o), `${island} rock ${r.index} vs obstacle`).toBeGreaterThan(o.r + 1.8);
+        expect(d(r, arrive), `${island} rock ${r.index} vs arrival`).toBeGreaterThan(6);
+        expect(d(r, cave), `${island} rock ${r.index} vs cave`).toBeGreaterThan(4.5);
+        expect(d(r, c), `${island} rock ${r.index} vs shore`).toBeLessThan(ISLAND_RADIUS - 3);
+      }
+      for (const w of wild) {
+        expect(isWalkable(region.id, w.x, w.z), w.id).toBe(true);
+        for (const o of region.obstacles) expect(d(w, o), `${w.id} vs obstacle`).toBeGreaterThan(o.r + 3);
+        for (const r of rocks) expect(d(w, r), `${w.id} vs rock ${r.index}`).toBeGreaterThan(4);
+        expect(d(w, arrive), `${w.id} vs arrival`).toBeGreaterThan(8);
+        expect(d(w, cave), `${w.id} vs cave`).toBeGreaterThan(8);
+        expect(d(w, c), `${w.id} vs shore`).toBeLessThan(ISLAND_RADIUS - 3 - WILD_WANDER_RADIUS);
+      }
+    }
+    // Volcano Island: wild dinos stay off plots, the dock and the dino shop; the dock is off plots.
+    const volcanoRocks = Array.from({ length: SURFACE_ROCK_COUNT }, (_, i) => rockLayout(i));
+    for (const w of WILD_SPAWNS.filter((s) => s.region === 'volcano')) {
+      for (let p = 0; p < PLOT_COUNT; p++) expect(onPlot(p, w.x, w.z), `${w.id} on plot ${p}`).toBe(false);
+      expect(d(w, ISLANDS.volcano.dock)).toBeGreaterThan(10);
+      expect(d(w, DINO_SHOP_POS)).toBeGreaterThan(10);
+      for (const r of volcanoRocks) expect(d(w, r)).toBeGreaterThan(5);
+    }
+    for (let p = 0; p < PLOT_COUNT; p++) {
+      expect(onPlot(p, ISLANDS.volcano.dock.x, ISLANDS.volcano.dock.z)).toBe(false);
+      expect(onPlot(p, ISLANDS.volcano.arrive.x, ISLANDS.volcano.arrive.z)).toBe(false);
+    }
+    expect(isWalkable('volcano', ISLANDS.volcano.dock.x, ISLANDS.volcano.dock.z)).toBe(true);
+    expect(new Set(WILD_SPAWNS.map((w) => w.id)).size).toBe(WILD_SPAWNS.length);
+  });
+  it('gates boat travel by dock, power and ticket', () => {
+    const vd = ISLANDS.volcano.dock;
+    expect(travelCheck('nope', 'volcano', vd.x, vd.z, [], 1e9, 1e12)).toEqual({ ok: false, reason: 'unknown' });
+    expect(travelCheck('jungle', 'volcano', 0, 30, [], 1e9, 1e12)).toEqual({ ok: false, reason: 'not_at_dock' });
+    expect(travelCheck('jungle', 'volcano_mine', vd.x, vd.z, [], 1e9, 1e12)).toEqual({ ok: false, reason: 'not_at_dock' });
+    expect(travelCheck('volcano', 'volcano', vd.x, vd.z, [], 0, 0)).toEqual({ ok: false, reason: 'same_island' });
+    expect(travelCheck('jungle', 'volcano', vd.x, vd.z, [], 1499, 1e12)).toEqual({ ok: false, reason: 'need_power' });
+    expect(travelCheck('jungle', 'volcano', vd.x, vd.z, [], 1500, 249_999)).toEqual({ ok: false, reason: 'too_poor' });
+    expect(travelCheck('jungle', 'volcano', vd.x, vd.z, [], 1500, 250_000)).toEqual({ ok: true, willUnlock: true });
+    // Already unlocked: free, even if power dropped since (a stolen dino never strands anyone).
+    expect(travelCheck('jungle', 'volcano', vd.x, vd.z, ['jungle'], 0, 0)).toEqual({ ok: true, willUnlock: false });
+    const jd = ISLANDS.jungle.dock;
+    expect(travelCheck('volcano', 'jungle', jd.x, jd.z, ['jungle'], 0, 0)).toEqual({ ok: true, willUnlock: false });
+    expect(travelCheck('swamp', 'jungle', jd.x, jd.z, ['jungle'], 15_000, 25_000_000)).toEqual({ ok: true, willUnlock: true });
   });
   it('collides with mine walls and finds layers', () => {
     const o = REGIONS.volcano_mine.origin;

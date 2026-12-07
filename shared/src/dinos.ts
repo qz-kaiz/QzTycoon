@@ -6,6 +6,7 @@
  */
 import { DINO_DATA } from './dinoData';
 import type { OreId } from './economy';
+import type { IslandId } from './world';
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic';
 export const RARITIES: readonly Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
@@ -24,7 +25,6 @@ export type BodyType =
   | 'swimmer'
   | 'croc';
 
-export type IslandId = 'volcano' | 'jungle' | 'swamp';
 
 export interface DinoDef {
   id: string;
@@ -128,6 +128,13 @@ export const FOSSIL_ODDS: Record<OreId, Partial<Record<Rarity, number>>> = {
   gold: { common: 20, uncommon: 48, rare: 28, epic: 4 },
   obsidian: { common: 10, uncommon: 40, rare: 38, epic: 11, legendary: 1 },
   ruby: { uncommon: 25, rare: 45, epic: 25, legendary: 5 },
+  emerald: { uncommon: 45, rare: 40, epic: 14, legendary: 1 },
+  silver: { uncommon: 30, rare: 45, epic: 22, legendary: 3 },
+  mythril: { rare: 45, epic: 40, legendary: 15 },
+  amber: { rare: 30, epic: 45, legendary: 25 },
+  bogsteel: { rare: 35, epic: 45, legendary: 20 },
+  moonstone: { rare: 20, epic: 50, legendary: 30 },
+  sunstone: { epic: 42, legendary: 50, mythic: 8 },
 };
 
 /** Roll a piece from a weighted rarity table (mob loot uses this too). */
