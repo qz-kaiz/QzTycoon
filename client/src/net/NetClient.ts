@@ -6,14 +6,21 @@ import {
   INTERPOLATION_DELAY_MS,
   ROOM,
   S2C,
+  type BoughtMessage,
+  type BuyMessage,
   type ChatMessage,
   type ChatSendMessage,
+  type CollectedMessage,
+  type MineMessage,
+  type MinedMessage,
+  type OreId,
   type ClaimPlotMessage,
   type CorrectPositionMessage,
   type MoveMessage,
   type NoticeMessage,
   type PlayerStateShape,
   type PlotStateShape,
+  type RockStateShape,
 } from '@qztycoon/shared';
 import { backoffMs } from './backoff';
 import { SnapshotBuffer, type Pose } from './interpolation';
@@ -26,6 +33,15 @@ export interface RemotePlayer {
   name: string;
   color: number;
   buffer: SnapshotBuffer;
+}
+
+export type OreRecord = Partial<Record<OreId, number>>;
+
+/** The local player's own economy state. */
+export interface SelfStats {
+  cash: number;
+  carried: OreRecord;
+  mined: OreRecord;
 }
 
 export interface NetEvents {
@@ -45,6 +61,13 @@ export interface NetEvents {
   /** The local player's plot index changed (-1 = none). */
   selfPlot(index: number): void;
   notice(msg: NoticeMessage): void;
+  /** Own cash / backpack / mined counts changed. */
+  selfStats(stats: SelfStats): void;
+  /** A rock's hp or alive flag changed (also once per rock on join). */
+  rockChanged(rock: RockStateShape): void;
+  mined(msg: MinedMessage): void;
+  bought(msg: BoughtMessage): void;
+  collected(msg: CollectedMessage): void;
   chat(msg: ChatMessage): void;
   /** Recent lines, once per join (replace what's shown). */
   chatHistory(lines: ChatMessage[]): void;
@@ -62,6 +85,9 @@ export class NetClient {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private lastSent: MoveMessage | null = null;
   private lastSendAt = 0;
+  private readonly plotKeys = new Map<number, string>();
+  private readonly rockKeys = new Map<number, string>();
+  private statsKey = '';
 
   constructor(
     private readonly token: string,
@@ -149,20 +175,17 @@ export class NetClient {
       countPlayers();
     });
 
-    const emitPlot = (plot: PlotStateShape) =>
-      this.events.plotChanged({
-        index: plot.index,
-        ownerId: plot.ownerId,
-        ownerName: plot.ownerName,
-        ownerColor: plot.ownerColor,
-        reserved: plot.reserved,
-      });
-    callbacks.onAdd('plots', (plot: PlotStateShape) => {
-      emitPlot(plot);
-      callbacks.onChange(plot, () => emitPlot(plot));
-    });
+    // Plots, rocks and own stats are read from the whole state on every patch and diffed, because
+    // nested collections (owned, furnace, carried) do not trigger their parent's onChange.
+    this.plotKeys.clear();
+    this.rockKeys.clear();
+    this.statsKey = '';
+    room.onStateChange((state) => this.syncState(state as unknown as SyncState, room.sessionId));
 
     room.onMessage(S2C.NOTICE, (m: NoticeMessage) => this.events.notice(m));
+    room.onMessage(S2C.MINED, (m: MinedMessage) => this.events.mined(m));
+    room.onMessage(S2C.BOUGHT, (m: BoughtMessage) => this.events.bought(m));
+    room.onMessage(S2C.COLLECTED, (m: CollectedMessage) => this.events.collected(m));
     room.onMessage(S2C.CHAT, (m: ChatMessage) => this.events.chat(m));
     room.onMessage(S2C.CHAT_HISTORY, (m: ChatMessage[]) => this.events.chatHistory(m));
 
@@ -206,6 +229,65 @@ export class NetClient {
     this.room?.send(C2S.CLAIM_PLOT, msg);
   }
 
+  /** Swing at rock `rock` (the server checks range, tool tier and the swing cooldown). */
+  mine(rock: number): void {
+    const msg: MineMessage = { rock };
+    this.room?.send(C2S.MINE, msg);
+  }
+
+  deposit(): void {
+    this.room?.send(C2S.DEPOSIT);
+  }
+
+  collect(): void {
+    this.room?.send(C2S.COLLECT);
+  }
+
+  buy(id: string): void {
+    const msg: BuyMessage = { id };
+    this.room?.send(C2S.BUY, msg);
+  }
+
+  private syncState(state: SyncState, selfId: string): void {
+    const plots = state.plots;
+    for (let i = 0; plots && i < plots.length; i++) {
+      const p = plots[i]!;
+      const owned = toArray(p.owned);
+      const furnace = toRecord(p.furnace);
+      const key = `${p.ownerId}|${p.ownerName}|${p.ownerColor}|${p.reserved}|${owned.join(',')}|${p.vault}|${recordKey(furnace)}`;
+      if (this.plotKeys.get(i) === key) continue;
+      this.plotKeys.set(i, key);
+      this.events.plotChanged({
+        index: p.index,
+        ownerId: p.ownerId,
+        ownerName: p.ownerName,
+        ownerColor: p.ownerColor,
+        reserved: p.reserved,
+        owned,
+        vault: p.vault ?? 0,
+        furnace: new Map(Object.entries(furnace)) as Map<string, number>,
+      });
+    }
+    const rocks = state.rocks;
+    for (let i = 0; rocks && i < rocks.length; i++) {
+      const r = rocks[i]!;
+      const key = `${r.hp}|${r.alive}`;
+      if (this.rockKeys.get(i) === key) continue;
+      this.rockKeys.set(i, key);
+      this.events.rockChanged({ index: r.index, ore: r.ore, hp: r.hp, alive: r.alive });
+    }
+    const me = state.players?.get(selfId);
+    if (me) {
+      const carried = toRecord(me.carried);
+      const mined = toRecord(me.mined);
+      const key = `${me.cash}|${recordKey(carried)}|${recordKey(mined)}`;
+      if (key !== this.statsKey) {
+        this.statsKey = key;
+        this.events.selfStats({ cash: me.cash ?? 0, carried, mined });
+      }
+    }
+  }
+
   sendChat(text: string): void {
     const msg: ChatSendMessage = { text };
     this.room?.send(C2S.CHAT, msg);
@@ -223,4 +305,31 @@ export class NetClient {
     void this.room?.leave();
     this.room = null;
   }
+}
+
+/** The bits of the synced state this client reads. */
+interface SyncState {
+  players?: { get(id: string): (PlayerStateShape & { carried?: unknown; mined?: unknown }) | undefined };
+  plots?: ArrayLike<PlotStateShape>;
+  rocks?: ArrayLike<RockStateShape>;
+}
+
+function toArray(a: ArrayLike<string> | undefined): string[] {
+  return a ? Array.from(a) : [];
+}
+
+/** A schema MapSchema (or Map) of numbers as a plain record. */
+function toRecord(m: unknown): OreRecord {
+  const out: Record<string, number> = {};
+  (m as { forEach?(cb: (v: number, k: string) => void): void } | undefined)?.forEach?.((v, k) => {
+    out[k] = v;
+  });
+  return out as OreRecord;
+}
+
+function recordKey(r: Record<string, number | undefined>): string {
+  return Object.keys(r)
+    .sort()
+    .map((k) => `${k}:${r[k]}`)
+    .join(',');
 }
