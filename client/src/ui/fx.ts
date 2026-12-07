@@ -60,3 +60,25 @@ export function centerOf(id: string): { x: number; y: number } | null {
   const r = e.getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
+
+/** A burst of falling confetti across the top of the screen (DOM bits, removed when done). */
+export function confetti(count = 70): void {
+  const colors = ['#ffd23f', '#ff6aa8', '#3bceac', '#7be07b', '#7af3ff', '#ff8a2a', '#b072ff'];
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement('div');
+    const w = 7 + Math.random() * 7;
+    el.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:${w * 1.6}px;background:${colors[i % colors.length]};border-radius:2px;pointer-events:none;z-index:40;`;
+    document.body.appendChild(el);
+    const x0 = Math.random() * window.innerWidth;
+    const x1 = x0 + (Math.random() - 0.5) * 240;
+    const spin = (Math.random() - 0.5) * 1440;
+    const anim = el.animate(
+      [
+        { transform: `translate(${x0}px, -30px) rotate(0deg)`, opacity: 1 },
+        { transform: `translate(${x1}px, ${window.innerHeight * (0.7 + Math.random() * 0.35)}px) rotate(${spin}deg)`, opacity: 0.9 },
+      ],
+      { duration: 1800 + Math.random() * 1500, delay: Math.random() * 500, easing: 'cubic-bezier(.3,.5,.6,1)', fill: 'both' },
+    );
+    anim.onfinish = () => el.remove();
+  }
+}

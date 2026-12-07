@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { PORTALS, PORTAL_BY_ID, PORTAL_RANGE, type PortalDef, type RegionId } from '@qztycoon/shared';
+import { ISLAND_CENTERS, PORTALS, PORTAL_BY_ID, PORTAL_RANGE, REGIONS, type PortalDef, type RegionId } from '@qztycoon/shared';
+
+/** True for a cave entrance (goes down into a mine), false for an exit arch. */
+export const isEntrance = (def: PortalDef): boolean => def.to.endsWith('_mine');
 import { block, mat } from './blocks';
 import { HoverButton, type ButtonInfo } from './HoverButton';
 import { signTexture } from './signs';
@@ -127,7 +130,7 @@ export class PortalButtons {
 
   constructor(private readonly ctx: PortalContext) {
     for (const def of PORTALS) {
-      const down = def.to === 'volcano_mine';
+      const down = isEntrance(def);
       const button = new HoverButton({
         icon: down ? '⛏️' : '☀️',
         label: down ? 'ENTER' : 'EXIT',
@@ -138,9 +141,10 @@ export class PortalButtons {
       });
       const holder = new THREE.Group();
       if (down) {
-        // In front of the cave mouth, away from the volcano.
-        const len = Math.hypot(def.x, def.z) || 1;
-        holder.position.set(def.x + (def.x / len) * 1.8, 0, def.z + (def.z / len) * 1.8);
+        // In front of the cave mouth, away from the landmark (or the volcano).
+        const c = ISLAND_CENTERS[REGIONS[def.to as RegionId].island];
+        const len = Math.hypot(def.x - c.x, def.z - c.z) || 1;
+        holder.position.set(def.x + ((def.x - c.x) / len) * 1.8, 0, def.z + ((def.z - c.z) / len) * 1.8);
       } else holder.position.set(def.x, 0, def.z + 0.8);
       holder.add(button.root);
       this.group.add(holder);
@@ -155,11 +159,11 @@ export class PortalButtons {
   }
 
   private info(def: PortalDef): ButtonInfo {
-    const down = def.to === 'volcano_mine';
+    const down = isEntrance(def);
     if (!this.ctx.alive()) return { title: def.name, body: 'You are knocked out.', action: 'Wait to respawn', state: 'locked' };
     const title = down ? 'Enter the mine' : 'Back to the surface';
     const body = down
-      ? 'Monsters, ore and bosses. PvP is on: if a player knocks you out, they take one of your squad dinos.'
+      ? `${def.name}: monsters, ore and a boss. PvP is on: if a player knocks you out, they take one of your squad dinos.`
       : 'Leave the mine and return to the safety of the island.';
     if (!this.near(def)) return { title, body, action: 'Walk closer to the cave', state: 'locked' };
     return { title, body, action: 'Click or press E to go', state: 'ready' };
@@ -173,7 +177,7 @@ export class PortalButtons {
       e.button.enabled = show;
       if (!show) continue;
       e.button.setState(this.ctx.alive() && this.near(e.def) ? 'ready' : 'locked');
-      e.button.update(dt, time, camera, e.def.to === 'volcano_mine' ? 3.4 : 3.6);
+      e.button.update(dt, time, camera, isEntrance(e.def) ? 3.4 : 3.6);
     }
   }
 
