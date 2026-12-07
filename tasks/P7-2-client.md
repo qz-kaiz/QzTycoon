@@ -90,3 +90,35 @@ bundle so the first load is lighter, and fix a few small things from the last pl
 Append "Report (client-dev)" to this file: done items, perf and bundle numbers before/after, tests
 before/after, screenshots, untested parts, proposed shared changes, new dependencies. Commit often in
 your worktree (usage limits may cut you off), don't push.
+
+## Report (client-dev)
+- Done:
+  - Bundle split (item 4): `vendor-three`, `vendor-net`, lazy `SoundBoard` chunk; `chunkSizeWarningLimit` removed. Live `?preview=music` sound board works in production builds (lazy). Pages build checked: `VITE_BASE=/QzTycoon/ npm run build -w client` gives `/QzTycoon/assets/...` URLs for the entry, both vendor modulepreloads and the CSS in `dist/index.html`.
+  - Performance pass (item 3): `?preview=stress[&view=plot]` (+ dev `?lod=off` for "before", `?noglow=1`), perf meter, plot static baking, frozen far dinos/dwarfs/mobs, far plot LOD, following shadow box, per-quality pixel ratio. Numbers below.
+  - Five moments (item 1): revive (bones fly in, snap flash and ring, hold by rarity, then shock rings + confetti in the rarity colour, bigger waves and DOM confetti for Legendary/Mythic, small camera shake); buying (ring and dust puff at the button, coins fly-in and the machine pop-in already existed); first ore of a freshly bought dropper (sparkles, ring, "+1 Ore!" label, once per dropper, `FirstDropTracker`); eruption warning (pulsing orange screen-edge glow, red sky tint layer, falling ash on Volcano Island and its mine, camera impulses on warning/open, "Reduce camera shake" setting silences impulses and the rumble); stolen dino (purple-black puff, streak to the thief and a puff on arrival, for everyone who sees the knockout).
+  - Polish (item 2): hit sparks and damage numbers scaled by damage, star swirl over a knocked-out dwarf, level-up glow ring + flash + sparkles on duplicates, soft glow disc under rare-or-better dinos (Medium/High only), footstep dust while running. All pooled (`world/MomentFx.ts`, `RingPool`) and scaled by the quality's effects density.
+  - Small fixes (item 5): plot chip says "No plot yet" while the tutorial tip is up; the edge arrow is kept above the weapon bar and the bottom-right buttons (`clearArrowOfBars`, tested).
+  - Dev hook (item 7): `window.__dwarfland.perf` (drawCalls, triangles, cpuMs, renderMs, quality, geometries, textures, programs); previews `?preview=revive&rarity=<r>`, `buyfx`, `firstdrop`, `stolen`, `eruption&phase=warning`.
+- Perf, stress scene at 1280x720, headless software GL, averaged over a second. "Before" is the same scene with `?lod=off` (no baking, no LOD, no frozen far meshes), which is the pre-P7-2 behaviour; "after" is the default.
+
+  | view | quality | draw calls before -> after | triangles before -> after | CPU ms before -> after |
+  |---|---|---|---|---|
+  | orbit (all plots in view) | Low | 6882 -> 456 | 2.57M -> 1.47M | 45.8 -> 9.2 |
+  | orbit | Medium | 11443 -> 611 | 3.85M -> 2.24M | 54.1 -> 11.5 |
+  | orbit | High | 11443 -> 1345 | 3.85M -> 3.44M | 73.0 -> 18.1 |
+  | plot (standing at plot 1) | Low | 6004 -> 546 | 2.30M -> 1.59M | 34.8 -> 15.0 |
+  | plot | Medium | 10600 -> 1062 | 3.62M -> 2.45M | 45.0 -> 15.8 |
+  | plot | High | 10593 -> 2226 | 3.60M -> 3.70M | 55.8 -> 19.7 |
+
+  The Medium target (under 350 draw calls, under 8 ms) is NOT met: 611 / 11.5 ms in the orbit view and 1062 / 15.8 ms in the plot view. What is left is mostly live dinos near the camera (about 10 meshes each, drawn again in the shadow pass; one full plot is ~126 dino meshes) plus the animated machine parts of the nearest plots. Ideas not done: fewer shadow-casting dino parts, merging a dino's rigid parts when it stands still, a lower Medium `dinoDetailDist`. Draw calls count the shadow pass. Headless CPU time includes software-GL driver work, so real hardware should be faster, but I could not verify that.
+- Bundle (gzip): before one 1,305.9 kB chunk (375.0 kB gz). After: entry `index` 501.7 kB (164.9 kB gz), `vendor-three` 648.2 kB (162.7 kB gz), `vendor-net` 179.7 kB (56.1 kB gz), `SoundBoard` 1.5 kB (0.8 kB gz), CSS 47.1 kB (9.7 kB gz). Entry is under the 250 kB gz target; the first load totals ~383 kB gz because the vendor chunks are still needed (they cache across deploys).
+- Tests: client 203 passing (was 201 at the start of this resume, 18 files); new tests for momentFx math, `FirstDropTracker`, `clearArrowOfBars`, pool and LOD rules. Typecheck, tests and both builds pass.
+- Headless check against the playtest server (two accounts, medium quality): claimed plots, bought a conveyor then a dropper (first block fired, no console errors), forced an eruption warning (glow, tint, ash), `/grant` teleport into the Volcano Mine, hit and knocked out the other account and won its Tyrannosaurus (banner, puff, streak). Zero console errors in either page. Screenshots in `/mnt/project-files/phase7/` named `p72-*.png` (1280x720): live-buy-conveyor, live-buy-dropper, live-first-ore, live-eruption-warning, live-hit, live-stolen-thief, live-stolen-victim, stress, stress-plot, plus preview shots buyfx, firstdrop, stolen, eruption, r3 (revive).
+- Not done / untested:
+  - The revive moment was NOT driven against the server: `/grant` has no fossil pieces field, so I checked it through `?preview=revive` only (flash and ring visible in the screenshot; I did not capture the confetti frame or the dino popping out). The "skeleton outline" is the flying bones converging plus a snap flash and ring, not a separate outline model.
+  - The live screenshots are single frames at random moments, so several do not clearly show the effect (the first-ore and stolen frames mostly show the surroundings). The victim screenshot is after the respawn.
+  - Medium perf target missed (above). Real-GPU frame rate not measured. The player's footstep dust is own-player only (remote dwarfs do not kick dust).
+  - Eruption glow strength was judged by eye in one screenshot; it may want tuning.
+- How to try it: `npm run dev` then `?preview=revive&rarity=mythic`, `?preview=buyfx`, `?preview=firstdrop`, `?preview=stolen`, `?preview=eruption&phase=warning`, `?preview=stress[&view=plot][&lod=off]`; read `__dwarfland.perf` in the console. Production sound board: `?preview=music`.
+- Proposed shared changes: a `fossils` field on the playtest `/grant` (tools, not `shared/`) would let a headless run drive the revive flow. No shared schema changes needed.
+- New dependencies (and why): none.
