@@ -192,6 +192,18 @@ box that follows the player; software-GL draw calls in the stress view fell from
 (Medium). Bundle: `vendor-three` and `vendor-net` chunks, entry 165 KB gzip (was one 375 KB chunk).
 The sound board (`?preview=music`) also works on the live site. Playtest `/grant` takes `fossils`.
 
+## Phase 7 status: plan audit fixes
+After all phases were built, the live game was checked against every item of the plan doc. Three
+gaps were closed. The Washer now needs the Iron Dropper and the Auto-Collector the Gold Dropper, as
+the plan's unlock order says. Every claimed plot has a Dino Barn (`world/Barn.ts`, `logic/barn.ts`):
+the strongest `PLOT_ROAM_MAX` (20) dinos roam, the rest rest inside and one swaps out every 6 to 11 s;
+its card lists who is napping and a click (or E at its doors) opens the Squad panel for the owner.
+Squad dinos fight in their own style (`SQUAD_STYLE_BY_BODY` in `shared/src/combat.ts`): heavy bodies
+rear up and stomp (1.6 s), raptors and domeheads dart (0.6 s), flyers dive (1.3 s), duckbills and
+swimmers lunge (1.0 s). The server gives each squad dino its own timer (`squadNext`), first hits
+staggered by slot; damage per second is unchanged. Previews: `?preview=barn`, `?preview=squadstyles`.
+The audit itself, with the remaining deviations, is in the thread's Claude Doc.
+
 ## Headless playtest recipe
 `npm run dev`; register with `POST /auth/register` (Origin http://localhost:5173), put the token in
 localStorage `dwarfland.session`, click Play, wait ~2 s, probe S and D (W can be blocked by the gold rock at (17.5, 0)) to learn directions, then drive the game with

@@ -62,7 +62,7 @@ export class Interactor {
     let nearestDist = Infinity;
     for (const b of this.buttons) {
       if (!b.enabled || !b.root.visible) continue;
-      b.root.getWorldPosition(wp);
+      b.anchor.getWorldPosition(wp);
       const d = Math.hypot(wp.x - player.x, wp.z - player.z);
       if (d > BUTTON_RANGE) continue;
       candidates.push(b);

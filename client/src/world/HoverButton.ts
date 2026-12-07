@@ -31,6 +31,8 @@ export interface HoverButtonOptions {
   danger?: boolean;
   /** Calmer glow: for buttons that sit on top of bright lava (the crack during an eruption). */
   toneDown?: boolean;
+  /** Where the player's distance is measured from (auto-target and range), e.g. a door; defaults to the button itself. */
+  anchor?: THREE.Object3D;
 }
 
 const RADIUS = 0.95;
@@ -44,6 +46,11 @@ export class HoverButton {
   /** Invisible, slightly larger sphere used for pointer picking. */
   readonly hitTarget: THREE.Mesh;
   enabled = true;
+
+  /** The point the player's distance is measured from (see HoverButtonOptions.anchor). */
+  get anchor(): THREE.Object3D {
+    return this.opts.anchor ?? this.root;
+  }
   hovered = false;
   private readonly coin = new THREE.Group();
   private readonly rimMat: THREE.MeshStandardMaterial;

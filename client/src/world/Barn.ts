@@ -117,6 +117,10 @@ export class Barn {
     g.add(block(1.0, 0.3, 0.4, wood, 1.8, 0.2, 1.9, 0.05));
     g.add(block(0.86, 0.1, 0.3, hay, 1.8, 0.38, 1.9, 0.03));
 
+    // E targets the barn from just outside its doors, so the furnace in front of it doesn't win.
+    const door = new THREE.Object3D();
+    door.position.set(0, 0, 2.2);
+    g.add(door);
     this.button = new HoverButton({
       icon: '🦖',
       label: 'BARN',
@@ -126,6 +130,7 @@ export class Barn {
       },
       keepIconWhenLocked: true,
       size: 0.9,
+      anchor: door,
     });
     this.button.root.position.set(0, 0, 0);
     g.add(this.button.root);
