@@ -262,3 +262,40 @@ describe('stations', () => {
 });
 
 export type { NumMap };
+
+describe('island-gated purchases and mining (Phase 5)', () => {
+  it('refuses island-gated upgrades until the island is unlocked', () => {
+    const owned = new Set(['pickaxe_2', 'pickaxe_3', 'pickaxe_4', 'pickaxe_5']);
+    expect(checkBuy('pickaxe_6', owned, { emerald: 99 }, 1e9, [])).toEqual({ ok: false, code: 'buy_island_locked' });
+    expect(checkBuy('pickaxe_6', owned, { emerald: 99 }, 1e9, ['jungle'])).toEqual({ ok: true, id: 'pickaxe_6' });
+  });
+  it('a jungle rock needs you to be in the jungle', () => {
+    const idx = firstRock('emerald').index;
+    expect(rockLayout(idx).region).toBe('jungle');
+    const input = { ...mineInput({ rockIdx: idx }), owned: ['pickaxe_2', 'pickaxe_3', 'pickaxe_4', 'pickaxe_5'] };
+    expect(mineRock({ ...input, now: 10_000, lastSwingAt: 0 })).toEqual({ kind: 'ignored' });
+    expect(mineRock({ ...input, region: 'jungle_mine', now: 10_000, lastSwingAt: 0 })).toEqual({ kind: 'ignored' });
+    expect(mineRock({ ...input, region: 'jungle', now: 10_000, lastSwingAt: 0 })).toMatchObject({ kind: 'swing' });
+  });
+  it('amber needs the Emerald Pickaxe and sunstone the Moonstone one', () => {
+    const base = ['pickaxe_2', 'pickaxe_3', 'pickaxe_4', 'pickaxe_5'];
+    const amber = firstRock('amber').index;
+    const a = mineInput({ rockIdx: amber });
+    expect(mineRock({ ...a, owned: base, region: rockLayout(amber).region, now: 10_000, lastSwingAt: 0 })).toEqual({ kind: 'refused', code: 'mine_weak_pickaxe' });
+    expect(mineRock({ ...a, owned: [...base, 'pickaxe_6'], region: rockLayout(amber).region, now: 10_000, lastSwingAt: 0 }).kind).toBe('swing');
+    const sun = firstRock('sunstone').index;
+    const sn = mineInput({ rockIdx: sun });
+    expect(mineRock({ ...sn, owned: [...base, 'pickaxe_6'], region: rockLayout(sun).region, now: 10_000, lastSwingAt: 0 })).toEqual({ kind: 'refused', code: 'mine_weak_pickaxe' });
+    expect(mineRock({ ...sn, owned: [...base, 'pickaxe_6', 'pickaxe_7'], region: rockLayout(sun).region, now: 10_000, lastSwingAt: 0 }).kind).toBe('swing');
+  });
+  it('the new droppers and the Sunforge work through the generic production tick', () => {
+    const plot = { owned: ['dropper_emerald'], vault: 0, furnace: new Map<string, number>() } as PlotEcon;
+    const rt = createPlotRuntime();
+    tickPlot(plot, rt, 20);
+    // Emerald ingots (value 1,500 each) land in the vault; the base furnace smelts only a few per second.
+    expect(plot.vault + (plot.furnace.get('emerald') ?? 0)).toBeGreaterThan(0);
+    const sun = { owned: ['dropper_emerald', 'furnace_5'], vault: 0, furnace: new Map<string, number>([['emerald', 100]]) } as PlotEcon;
+    tickPlot(sun, createPlotRuntime(), 1);
+    expect(sun.furnace.get('emerald')).toBe(71); // +1 dropped, Sunforge smelts 30/s
+  });
+});

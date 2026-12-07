@@ -262,6 +262,7 @@ describe('vault theft and borders (room)', () => {
     // Owner buys borders: the thief standing on the plot is pushed to its spawn point.
     plot.owned.push('dropper_gold');
     so.cash = 50_000;
+    so.islands.push('jungle'); // borders need the Jungle (island-gated)
     inner(room).placePlayer(owner.sessionId, 'volcano', l.spawnX, l.spawnZ);
     await wait(100);
     owner.send(C2S.BUY, { id: 'borders' });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryStore } from '../auth/store.js';
 import { SaveQueue, hasPlotData, sanitizeSave, type SaveStore } from './saveStore.js';
-import { DINOS, DINO_MAX_LEVEL, SQUAD_SIZE, type SaveData } from '@qztycoon/shared';
+import { BOMB_MAX, DINOS, DINO_MAX_LEVEL, SQUAD_SIZE, type SaveData } from '@qztycoon/shared';
 
 const good: SaveData = { v: 4, islands: ['jungle'], weapon: 'hammer', bombs: 3, squad: ['stegosaurus'], cash: 12.5, owned: ['conveyor'], mined: { stone: 30 }, carried: { copper: 2 }, vault: 3, furnace: { stone: 4 }, plot: 2, dinos: { stegosaurus: 2 }, fossils: { allosaurus: 3 }, boneDust: 9, sinceFossil: 4, shopDay: '2026-12-07', shopBought: ['stegosaurus'] };
 
@@ -109,5 +109,28 @@ describe('SaveQueue', () => {
     await q.flush();
     expect(log.error).toHaveBeenCalled();
     expect(JSON.stringify(log.error.mock.calls)).not.toContain('"cash"');
+  });
+});
+
+describe('sanitizeSave v4 (islands, weapon, bombs)', () => {
+  it('upgrades v1 to v3 saves with no islands, a pickaxe and no bombs', () => {
+    for (const v of [1, 2, 3]) {
+      const s = sanitizeSave({ ...good, v, islands: ['swamp'], weapon: 'hammer', bombs: 4 }, '2026-12-07')!;
+      expect(s.v).toBe(4);
+    }
+    const old = { ...good } as Record<string, unknown>;
+    delete old.islands;
+    delete old.weapon;
+    delete old.bombs;
+    old.v = 3;
+    expect(sanitizeSave(old, '2026-12-07')).toMatchObject({ v: 4, islands: [], weapon: 'pickaxe', bombs: 0 });
+  });
+  it('keeps only distinct valid islands (never the volcano), a valid weapon and clamped bombs', () => {
+    const s = sanitizeSave({ islands: ['jungle', 'jungle', 'volcano', 'moon', 5, 'swamp'], weapon: 'laser', bombs: 999 })!;
+    expect(s.islands).toEqual(['jungle', 'swamp']);
+    expect(s.weapon).toBe('pickaxe');
+    expect(s.bombs).toBe(BOMB_MAX);
+    expect(sanitizeSave({ weapon: 'crossbow', bombs: 2.7 })).toMatchObject({ weapon: 'crossbow', bombs: 2 });
+    expect(sanitizeSave({ bombs: -3 })!.bombs).toBe(0);
   });
 });
