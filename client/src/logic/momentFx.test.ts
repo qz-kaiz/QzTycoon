@@ -65,3 +65,20 @@ describe('momentFx', () => {
     expect(rarityGlow('mythic')).toBeGreaterThan(rarityGlow('legendary'));
   });
 });
+
+import { FirstDropTracker } from './momentFx';
+describe('FirstDropTracker', () => {
+  it('fires once per freshly bought dropper', () => {
+    const t = new FirstDropTracker();
+    expect(t.take('dropper_copper')).toBe(false);
+    t.bought('dropper_copper');
+    expect(t.take('dropper_copper')).toBe(true);
+    expect(t.take('dropper_copper')).toBe(false);
+  });
+  it('clears on reset', () => {
+    const t = new FirstDropTracker();
+    t.bought('a');
+    t.clear();
+    expect(t.pending).toBe(0);
+  });
+});

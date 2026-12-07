@@ -51,7 +51,7 @@ export class MomentFx {
   // Ash flakes falling around the camera (one Points draw call).
   private readonly ashPos = new Float32Array(ASH * 3);
   private readonly ashGeo = new THREE.BufferGeometry();
-  private readonly ashMat = new THREE.PointsMaterial({ color: 0x4a403c, size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, fog: true });
+  private readonly ashMat = new THREE.PointsMaterial({ color: 0x4a403c, size: 0.3, transparent: true, opacity: 0.85, depthWrite: false, fog: true });
   private readonly ash: THREE.Points;
   private ashSeeded = false;
 

@@ -295,7 +295,7 @@ function applySettings(): void {
   fx.density = q.density;
   eruptionFx.density = q.density;
   moments.density = q.density;
-  PlotDinos.glowOn = q.density >= 0.5;
+  PlotDinos.glowOn = q.density >= 0.5 && !(import.meta.env.DEV && location.search.includes('noglow'));
   shadowRange = q.shadowRange;
   lod.dinoDist = q.dinoDetailDist;
   lod.dwarfDist = q.dwarfDetailDist;
@@ -3274,9 +3274,9 @@ function createMomentPreview(kind: 'revive' | 'buyfx' | 'firstdrop' | 'stolen', 
         cam.position.set(lay.x + 1, 6, lay.z + 15);
         cam.lookAt(lay.x + 1, 1.8, lay.z + 4);
       } else {
-        view.group.localToWorld(pos.set(kind === 'revive' ? 10 : -2, 8, kind === 'revive' ? -20 : -17));
+        view.group.localToWorld(pos.set(kind === 'revive' ? 11 : -2, kind === 'revive' ? 6 : 8, kind === 'revive' ? -15 : -17));
         cam.position.copy(pos);
-        view.group.localToWorld(look.set(kind === 'revive' ? 7 : -4, 1.6, kind === 'revive' ? -6 : 3));
+        view.group.localToWorld(look.set(kind === 'revive' ? 6 : -4, kind === 'revive' ? 1.2 : 1.6, kind === 'revive' ? -4 : 3));
         cam.lookAt(look);
       }
     },
