@@ -1,0 +1,431 @@
+import * as THREE from 'three';
+import {
+  PLOT_SLOTS,
+  UPGRADE_BY_ID,
+  buyRefusal,
+  formatCash,
+  type OreId,
+  type PlotStateShape,
+  type UpgradeDef,
+  visibleUpgrades,
+  ORES,
+  ORE_IDS,
+  PLOT_BUTTON_HEIGHT,
+} from '@qztycoon/shared';
+import { MAX_INGOTS, describeCarried, carriedTotal, ingotPileCount, pileOre, pileSlot, upgradeButtonView, type OreCounts } from '../logic/econ';
+import { boxGeo, C, mat, toGhost } from './blocks';
+import { HoverButton, type ButtonInfo } from './HoverButton';
+import { BELT_LENGTH, BELT_Y, beltPointAt, beltStartFor } from './machines/belt';
+import { buildModelFor, slotModelId } from './machines/registry';
+import type { MachineModel } from './machines/types';
+import { buildVault } from './machines/vault';
+
+export interface StationsContext {
+  /** True while the local player owns this plot. */
+  isMine(): boolean;
+  stats(): { cash: number; carried: OreCounts; mined: OreCounts; capacity: number };
+  deposit(): void;
+  collect(): void;
+  buy(id: string): void;
+  addButton(b: HoverButton): void;
+  removeButton(b: HoverButton): void;
+}
+
+const UPGRADE_ICONS: Record<string, string> = {
+  pickaxe: '⛏️',
+  backpack: '🎒',
+  furnace: '🔥',
+  conveyor: '➡️',
+  washer: '💧',
+  auto_collector: '🤖',
+  smelter_line: '🏭',
+};
+const BUTTON_HEIGHTS: Record<string, number> = { furnace: 6.4, dropper_stone: 5.6, dropper_copper: 5.6, dropper_iron: 5.6, dropper_gold: 5.6 };
+const MAX_BLOCKS = 48;
+const BLOCK_SIZE = 0.34;
+const POP_S = 0.35;
+
+interface SlotEntry {
+  id: string;
+  model: MachineModel;
+  pop: { t: number; children: THREE.Object3D[]; delay: number[] } | null;
+}
+
+interface UpgradeButton {
+  def: UpgradeDef;
+  button: HoverButton;
+  ghost: MachineModel | null;
+  ghostOn: boolean;
+}
+
+/**
+ * Everything on a claimed plot beyond the floor: furnace, vault with its ingot pile, tool benches,
+ * bought machines, the deposit / collect / upgrade buttons (owner only) and the cosmetic ore blocks
+ * that ride the conveyor.
+ */
+export class PlotStations {
+  private readonly slots = new Map<string, SlotEntry>();
+  private owned = new Set<string>();
+  private claimed = false;
+  private initialised = false;
+  private smelting = false;
+  private vaultValue = 0;
+  private pileShown = 0;
+  private readonly vaultModel: MachineModel;
+  private readonly pile: THREE.InstancedMesh;
+  private readonly depositBtn: HoverButton;
+  private readonly collectBtn: HoverButton;
+  private readonly upgradeBtns = new Map<string, UpgradeButton>();
+  private buttonsAdded = false;
+  private readonly depositSpot = new THREE.Group();
+  private readonly collectSpot = new THREE.Group();
+  // Cosmetic ore blocks on the belt.
+  private readonly blocks: THREE.InstancedMesh;
+  private readonly blockS = new Float32Array(MAX_BLOCKS);
+  private readonly blockOre = new Uint8Array(MAX_BLOCKS);
+  private blockCount = 0;
+  private readonly dropTimers = new Map<string, number>();
+  private readonly m = new THREE.Matrix4();
+  private readonly tmp = { x: 0, z: 0 };
+  private readonly col = new THREE.Color();
+
+  constructor(
+    private readonly group: THREE.Group,
+    private readonly index: number,
+    private readonly ctx: StationsContext,
+  ) {
+    this.vaultModel = buildVault();
+    this.vaultModel.group.position.set(PLOT_SLOTS.vault!.x, 0, PLOT_SLOTS.vault!.z);
+    this.vaultModel.group.visible = false;
+    group.add(this.vaultModel.group);
+
+    // Ingot pile in front of the vault door.
+    this.pile = new THREE.InstancedMesh(boxGeo(0.8, 0.3, 0.45, 0.07), mat(0xffffff), MAX_INGOTS);
+    this.pile.castShadow = true;
+    this.pile.count = 0;
+    this.pile.position.set(PLOT_SLOTS.vault!.x, 0.12, PLOT_SLOTS.vault!.z - 2.5);
+    group.add(this.pile);
+
+    this.blocks = new THREE.InstancedMesh(boxGeo(BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE, 0.05), mat(0xffffff), MAX_BLOCKS);
+    this.blocks.count = 0;
+    this.blocks.frustumCulled = false;
+    group.add(this.blocks);
+
+    this.depositBtn = new HoverButton({
+      icon: '⬇️',
+      label: 'DEPOSIT',
+      info: () => this.depositInfo(),
+      onActivate: () => this.ctx.deposit(),
+    });
+    this.collectBtn = new HoverButton({
+      icon: '💰',
+      label: 'COLLECT',
+      info: () => this.collectInfo(),
+      onActivate: () => this.ctx.collect(),
+    });
+    this.depositSpot.position.set(PLOT_SLOTS.furnace!.x, 0, PLOT_SLOTS.furnace!.z - 3.4);
+    this.collectSpot.position.set(PLOT_SLOTS.vault!.x, 0, PLOT_SLOTS.vault!.z - 3.9);
+    this.depositSpot.add(this.depositBtn.root);
+    this.collectSpot.add(this.collectBtn.root);
+    group.add(this.depositSpot, this.collectSpot);
+    this.depositBtn.root.visible = this.collectBtn.root.visible = false;
+  }
+
+  private depositInfo(): ButtonInfo {
+    const { carried, capacity } = this.ctx.stats();
+    const total = carriedTotal(carried);
+    if (total === 0) return { title: 'Furnace', body: `Your backpack is empty (0 / ${capacity}). Mine some rocks first.`, action: 'Nothing to deposit', state: 'locked' };
+    return { title: 'Deposit ore', body: `Backpack ${total} / ${capacity}: ${describeCarried(carried)}. The furnace smelts it into ingots.`, action: 'Click or press E to deposit', state: 'ready' };
+  }
+
+  private collectInfo(): ButtonInfo {
+    if (this.vaultValue < 1) return { title: 'Vault', body: 'No ingots yet. Deposit ore and wait for the furnace.', action: 'Nothing to collect', state: 'locked' };
+    return { title: 'Collect cash', body: `Your vault holds ${formatCash(this.vaultValue)} of ingots.`, action: 'Click or press E to collect', state: 'ready' };
+  }
+
+  /** World position of a plot-local point (for coin fly effects). */
+  worldPos(localX: number, y: number, localZ: number, out: THREE.Vector3): THREE.Vector3 {
+    return this.group.localToWorld(out.set(localX, y, localZ));
+  }
+
+  slotWorld(slot: string, y: number, out: THREE.Vector3): THREE.Vector3 {
+    const s = PLOT_SLOTS[slot];
+    return this.worldPos(s?.x ?? 0, y, s?.z ?? 0, out);
+  }
+
+  vaultWorld(out: THREE.Vector3): THREE.Vector3 {
+    return this.worldPos(PLOT_SLOTS.vault!.x, 1.5, PLOT_SLOTS.vault!.z, out);
+  }
+
+  buttonWorld(id: string, out: THREE.Vector3): THREE.Vector3 | null {
+    const b = this.upgradeBtns.get(id);
+    return b ? b.button.root.getWorldPosition(out) : null;
+  }
+
+  setState(plot: PlotStateShape): void {
+    const claimed = !!plot.ownerId || plot.reserved;
+    const nextOwned = new Set(Array.from(plot.owned ?? []));
+    const animate = this.initialised;
+    this.vaultValue = plot.vault ?? 0;
+    let queued = 0;
+    plot.furnace?.forEach((v) => (queued += v));
+    this.smelting = queued > 0;
+    this.owned = nextOwned;
+    if (claimed !== this.claimed) {
+      this.claimed = claimed;
+      if (!claimed) this.clearSlots();
+    }
+    this.initialised = true;
+    this.vaultModel.group.visible = claimed;
+    if (claimed) this.syncSlots(animate);
+    this.syncPile();
+    this.syncButtons();
+  }
+
+  private clearSlots(): void {
+    for (const e of this.slots.values()) this.removeEntry(e);
+    this.slots.clear();
+    this.blockCount = 0;
+    this.blocks.count = 0;
+    this.dropTimers.clear();
+  }
+
+  private removeEntry(e: SlotEntry): void {
+    e.model.group.removeFromParent();
+    e.model.dispose?.();
+  }
+
+  private syncSlots(animate: boolean): void {
+    for (const slot of Object.keys(PLOT_SLOTS)) {
+      if (slot === 'vault') continue;
+      const id = slotModelId(slot, this.owned);
+      const cur = this.slots.get(slot);
+      if (!id) continue;
+      if (cur?.id === id) continue;
+      const model = buildModelFor(id);
+      if (!model) continue;
+      if (cur) this.removeEntry(cur);
+      const at = PLOT_SLOTS[slot]!;
+      model.group.position.set(at.x, 0, at.z);
+      this.group.add(model.group);
+      const entry: SlotEntry = { id, model, pop: null };
+      if (animate) {
+        const children = model.group.children.slice();
+        const base = children.map((c) => c.scale.clone());
+        void base;
+        entry.pop = { t: 0, children, delay: children.map((c, i) => (c.position.y * 0.05 + i * 0.012) % 0.5) };
+        for (const c of children) c.scale.setScalar(0.001);
+      }
+      this.slots.set(slot, entry);
+    }
+  }
+
+  private syncPile(): void {
+    const n = ingotPileCount(this.vaultValue);
+    if (n === this.pileShown) return;
+    for (let i = 0; i < n; i++) {
+      const p = pileSlot(i);
+      this.m.makeTranslation(p.x * 0.9, p.layer * 0.3 + 0.15, p.z * 0.55);
+      this.pile.setMatrixAt(i, this.m);
+      this.pile.setColorAt(i, this.col.setHex(ORES[pileOre(this.vaultValue, i)].color));
+    }
+    this.pile.count = n;
+    this.pile.instanceMatrix.needsUpdate = true;
+    if (this.pile.instanceColor) this.pile.instanceColor.needsUpdate = true;
+    this.pileShown = n;
+  }
+
+  /** Show/hide and (re)build owner-only buttons. */
+  private syncButtons(): void {
+    const mine = this.claimed && this.ctx.isMine();
+    this.depositBtn.root.visible = this.collectBtn.root.visible = mine;
+    this.depositBtn.enabled = this.collectBtn.enabled = mine;
+    if (mine && !this.buttonsAdded) {
+      this.ctx.addButton(this.depositBtn);
+      this.ctx.addButton(this.collectBtn);
+      this.buttonsAdded = true;
+    } else if (!mine && this.buttonsAdded) {
+      this.ctx.removeButton(this.depositBtn);
+      this.ctx.removeButton(this.collectBtn);
+      this.buttonsAdded = false;
+    }
+    const want = mine ? visibleUpgrades(this.owned) : [];
+    const wantIds = new Set(want.map((u) => u.id));
+    for (const [id, ub] of this.upgradeBtns) {
+      if (wantIds.has(id)) continue;
+      this.ctx.removeButton(ub.button);
+      ub.button.dispose();
+      if (ub.ghost) {
+        ub.ghost.group.removeFromParent();
+        ub.ghost.dispose?.();
+      }
+      this.upgradeBtns.delete(id);
+    }
+    for (const def of want) {
+      if (this.upgradeBtns.has(def.id)) continue;
+      const slot = PLOT_SLOTS[def.slot]!;
+      const ub: UpgradeButton = {
+        def,
+        ghost: null,
+        ghostOn: false,
+        button: new HoverButton({
+          icon: iconFor(def),
+          label: formatCash(def.price),
+          info: () => this.upgradeInfo(def),
+          onActivate: () => this.ctx.buy(def.id),
+          onHoverChange: (h) => this.setGhost(ub, h),
+        }),
+      };
+      const holder = new THREE.Group();
+      holder.position.set(slot.x, 0, slot.z);
+      holder.add(ub.button.root);
+      this.group.add(holder);
+      this.ctx.addButton(ub.button);
+      this.upgradeBtns.set(def.id, ub);
+    }
+  }
+
+  private setGhost(ub: UpgradeButton, on: boolean): void {
+    ub.ghostOn = on;
+    if (on && !ub.ghost) {
+      const model = buildModelFor(ub.def.id);
+      if (model) {
+        toGhost(model.group);
+        const at = PLOT_SLOTS[ub.def.slot]!;
+        model.group.position.set(at.x, 0, at.z);
+        this.group.add(model.group);
+        ub.ghost = model;
+      }
+    }
+    if (ub.ghost) ub.ghost.group.visible = on;
+  }
+
+  private upgradeInfo(def: UpgradeDef): ButtonInfo {
+    const st = this.ctx.stats();
+    const view = upgradeButtonView(def, buyRefusal(def.id, this.owned, st.mined, st.cash), st.mined);
+    return {
+      title: `${def.name}  ${formatCash(def.price)}`,
+      body: `${def.description} (${def.effect})`,
+      action: view.action,
+      state: view.state,
+    };
+  }
+
+  /** Called when the server confirms a purchase on this plot: a little coin-square hop on the button. */
+  onBought(id: string): void {
+    const ub = this.upgradeBtns.get(id);
+    if (ub) ub.button.hovered = false;
+  }
+
+  update(dt: number, time: number, camera: THREE.Camera): void {
+    if (!this.claimed) return;
+    const mine = this.ctx.isMine();
+    for (const [slot, e] of this.slots) {
+      e.model.update?.(dt, time);
+      if (slot === 'furnace') e.model.setActive?.(this.smelting);
+      const p = e.pop;
+      if (p) {
+        p.t += dt;
+        let done = true;
+        for (let i = 0; i < p.children.length; i++) {
+          const k = Math.min(1, Math.max(0, (p.t - p.delay[i]!) / POP_S));
+          if (k < 1) done = false;
+          const s = k <= 0 ? 0.001 : 1 + 2.2 * Math.pow(k - 1, 3) + 1.4 * Math.pow(k - 1, 2);
+          p.children[i]!.scale.setScalar(Math.max(0.001, s));
+        }
+        if (done) {
+          for (const c of p.children) c.scale.setScalar(1);
+          e.pop = null;
+        }
+      }
+    }
+    this.updateBlocks(dt);
+    if (!mine) return;
+    const st = this.ctx.stats();
+    this.depositBtn.setState(carriedTotal(st.carried) > 0 ? 'ready' : 'locked');
+    this.collectBtn.setState(this.vaultValue >= 1 ? 'ready' : 'locked');
+    this.depositBtn.update(dt, time, camera, 3.2);
+    this.collectBtn.update(dt, time, camera, 3.2);
+    for (const ub of this.upgradeBtns.values()) {
+      const view = upgradeButtonView(ub.def, buyRefusal(ub.def.id, this.owned, st.mined, st.cash), st.mined);
+      ub.button.setState(view.state, view.label);
+      ub.button.update(dt, time, camera, BUTTON_HEIGHTS[ub.def.slot] ?? PLOT_BUTTON_HEIGHT);
+      if (ub.ghost && ub.ghostOn) {
+        // Ghost gently pulses so it reads as a preview.
+        ub.ghost.group.scale.setScalar(1 + Math.sin(time * 5) * 0.015);
+      }
+    }
+  }
+
+  private updateBlocks(dt: number): void {
+    if (this.owned.has('conveyor')) {
+      for (const id of this.owned) {
+        const def = UPGRADE_BY_ID.get(id);
+        if (!def?.dropperOre || !def.dropperRate) continue;
+        const slot = PLOT_SLOTS[def.slot]!;
+        const period = 1 / def.dropperRate;
+        let t = (this.dropTimers.get(id) ?? Math.random() * period) + dt;
+        while (t >= period) {
+          t -= period;
+          if (this.blockCount < MAX_BLOCKS) {
+            this.blockS[this.blockCount] = beltStartFor(slot.x);
+            this.blockOre[this.blockCount] = ORE_IDS.indexOf(def.dropperOre as OreId);
+            this.blocks.setColorAt(this.blockCount, this.col.setHex(ORES[def.dropperOre as OreId].color));
+            this.blockCount++;
+            if (this.blocks.instanceColor) this.blocks.instanceColor.needsUpdate = true;
+          }
+        }
+        this.dropTimers.set(id, t);
+      }
+    }
+    if (this.blockCount === 0) {
+      this.blocks.count = 0;
+      return;
+    }
+    const speed = 2.4;
+    for (let i = 0; i < this.blockCount; i++) {
+      this.blockS[i]! += speed * dt;
+      if (this.blockS[i]! >= BELT_LENGTH) {
+        const last = this.blockCount - 1;
+        this.blockS[i] = this.blockS[last]!;
+        this.blockOre[i] = this.blockOre[last]!;
+        this.blocks.setColorAt(i, this.col.setHex(ORES[ORE_IDS[this.blockOre[i]!]!].color));
+        this.blockCount--;
+        i--;
+        if (this.blocks.instanceColor) this.blocks.instanceColor.needsUpdate = true;
+        continue;
+      }
+      beltPointAt(this.blockS[i]!, this.tmp);
+      this.m.makeTranslation(this.tmp.x, BELT_Y + BLOCK_SIZE / 2 + 0.02, this.tmp.z);
+      this.blocks.setMatrixAt(i, this.m);
+    }
+    this.blocks.count = this.blockCount;
+    this.blocks.instanceMatrix.needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.clearSlots();
+    if (this.buttonsAdded) {
+      this.ctx.removeButton(this.depositBtn);
+      this.ctx.removeButton(this.collectBtn);
+    }
+    for (const ub of this.upgradeBtns.values()) {
+      this.ctx.removeButton(ub.button);
+      ub.button.dispose();
+      ub.ghost?.dispose?.();
+    }
+    this.upgradeBtns.clear();
+    this.depositBtn.dispose();
+    this.collectBtn.dispose();
+    this.vaultModel.group.removeFromParent();
+    this.pile.dispose();
+    this.blocks.dispose();
+  }
+}
+
+function iconFor(def: UpgradeDef): string {
+  if (def.dropperOre) return '⬇️';
+  return UPGRADE_ICONS[def.slot] ?? '⭐';
+}
+
+void C;

@@ -76,11 +76,33 @@ export class PlotRegistry {
     return -1;
   }
 
-  /** Free plots whose reservation ran out. Returns the freed indices. */
-  expire(now: number): number[] {
+  /** Account a plot is being held for, if any. */
+  reservedFor(index: number): string | undefined {
+    return this.reservations.get(index)?.accountId;
+  }
+
+  /**
+   * Gives `p` a free plot without a position check (progress restore): `preferred` if it is free,
+   * else the first free one. Returns the plot index, or -1 if every plot is taken.
+   */
+  autoAssign(p: Claimant, preferred: number): number {
+    const free = (i: number) => !this.slots[i]!.ownerId && !this.slots[i]!.reserved;
+    let index = isPlotIndex(preferred) && free(preferred) ? preferred : -1;
+    if (index < 0) index = this.slots.findIndex((_, i) => free(i));
+    if (index < 0) return -1;
+    this.assign(index, p);
+    return index;
+  }
+
+  /**
+   * Free plots whose reservation ran out. Returns the freed indices. `beforeFree` runs for each one
+   * while the slot still holds its owner's data, so callers can save it first.
+   */
+  expire(now: number, beforeFree?: (index: number, accountId: string) => void): number[] {
     const freed: number[] = [];
-    for (const [index, r] of this.reservations) {
+    for (const [index, r] of [...this.reservations]) {
       if (r.until > now) continue;
+      beforeFree?.(index, r.accountId);
       this.reservations.delete(index);
       const slot = this.slots[index]!;
       slot.reserved = false;

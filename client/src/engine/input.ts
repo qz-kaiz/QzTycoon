@@ -11,6 +11,8 @@ export class Input {
   zoomFactor = 1;
   /** Set when jump is pressed; cleared by consumeJump(). */
   private jumpQueued = false;
+  /** Return true to stop a pointer press from starting a camera drag (e.g. it began on a rock). */
+  dragFilter: ((e: PointerEvent) => boolean) | null = null;
 
   constructor(private readonly canvas: HTMLElement) {
     window.addEventListener('keydown', this.onKeyDown);
@@ -37,6 +39,7 @@ export class Input {
     this.jumpQueued = false;
   };
   private onPointerDown = (e: PointerEvent) => {
+    if (this.dragFilter?.(e)) return;
     this.dragging = true;
     this.canvas.setPointerCapture?.(e.pointerId);
   };

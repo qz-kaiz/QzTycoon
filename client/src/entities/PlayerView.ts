@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CHAT_BUBBLE_MS, PLAYER_WALK_SPEED } from '@qztycoon/shared';
+import { pickaxeMesh } from '../world/machines/tools';
 import { instantiateDwarf, loadDwarf } from './dwarfModel';
 
 type Anim = 'Idle' | 'Walk' | 'Jump';
@@ -26,6 +27,10 @@ export class PlayerView {
   private snapYaw = true;
   private bubble: { sprite: THREE.Sprite; tex: THREE.CanvasTexture; until: number } | null = null;
   private readonly showLabel: boolean;
+  private readonly tool = new THREE.Group();
+  private toolMesh: THREE.Object3D | null = null;
+  private toolTier = 0;
+  private swingT = 0;
 
   /** `showLabel` is off for the local player: you know your own name. */
   constructor(name: string, color: number, showLabel = true) {
@@ -39,6 +44,10 @@ export class PlayerView {
     this.label.visible = showLabel;
     this.showLabel = showLabel;
     this.root.add(this.label);
+    // Pickaxe held at the right hand; swung procedurally (the dwarf clips have no mining motion).
+    this.tool.position.set(-0.55, 1.05, 0.25);
+    this.root.add(this.tool);
+    this.setPickaxe(1);
 
     void loadDwarf().then((t) => {
       if (this.disposed) return;
@@ -77,6 +86,25 @@ export class PlayerView {
     this.yaw += d * (1 - Math.exp(-TURN_RATE * dt));
     this.root.rotation.y = this.yaw;
 
+    if (this.swingT > 0) this.swingT = Math.max(0, this.swingT - dt / 0.32);
+    // Wind up (raise), then chop forward and down; rests tilted back.
+    let ang = -0.5;
+    let lift = 0;
+    if (this.swingT > 0) {
+      const t = 1 - this.swingT;
+      if (t < 0.35) {
+        const u = t / 0.35;
+        ang = -0.5 - 0.9 * u;
+        lift = 0.3 * u;
+      } else {
+        const u = Math.min(1, (t - 0.35) / 0.4);
+        const e = u * u;
+        ang = -1.4 + 2.6 * e - (t > 0.75 ? ((t - 0.75) / 0.25) * 0.5 : 0);
+        lift = 0.3 * (1 - e);
+      }
+    }
+    this.tool.rotation.x = ang;
+    this.tool.position.y = 1.05 + lift;
     if (this.bubble) {
       const left = this.bubble.until - performance.now();
       if (left <= 0) this.clearBubble();
@@ -89,6 +117,20 @@ export class PlayerView {
     const walk = this.actions.get('Walk');
     if (walk) walk.timeScale = THREE.MathUtils.clamp(speed / PLAYER_WALK_SPEED, 0.5, 1.3) * WALK_RATE_AT_FULL_SPEED;
     this.mixer.update(dt);
+  }
+
+  /** Show the pickaxe of this tier (1..4) in the hand. */
+  setPickaxe(tier: number): void {
+    if (tier === this.toolTier) return;
+    this.toolTier = tier;
+    if (this.toolMesh) this.tool.remove(this.toolMesh);
+    this.toolMesh = pickaxeMesh(tier, 0.75);
+    this.tool.add(this.toolMesh);
+  }
+
+  /** Start a pickaxe swing. */
+  swing(): void {
+    this.swingT = 1;
   }
 
   /** Show a speech bubble above the dwarf for CHAT_BUBBLE_MS. */

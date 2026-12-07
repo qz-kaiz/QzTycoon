@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
-import { AUTH_ROUTES, C2S, CLOSE_CODE, PLAYER_COLORS, ROOM, S2C, plotLayout, type ChatMessage, type NoticeMessage } from '@qztycoon/shared';
+import { AUTH_ROUTES, C2S, CLOSE_CODE, PLAYER_COLORS, PLOT_RESERVE_MS, rockLayout, ROOM, S2C, plotLayout, type ChatMessage, type NoticeMessage } from '@qztycoon/shared';
+import { slotWorld } from '../systems/stations.js';
 import { createGameServer } from '../app.js';
 import { AuthService } from '../auth/service.js';
 import { MemoryStore } from '../auth/store.js';
@@ -227,5 +228,128 @@ describe('HTTP auth + origin checks', () => {
       };
     });
     expect(status).toBe(403);
+  });
+});
+
+type Rt = { motion: { x: number; z: number }; lastSwingAt: number; accountId: string };
+function runtime(room: unknown, sessionId: string): Rt {
+  return (room as { runtime: Map<string, Rt> }).runtime.get(sessionId)!;
+}
+function teleport(room: unknown, sessionId: string, x: number, z: number) {
+  const rt = runtime(room, sessionId);
+  rt.motion.x = x;
+  rt.motion.z = z;
+}
+
+describe('money loop (room)', () => {
+  it('mines, deposits, collects, buys, leaves and gets the same plot contents back', async () => {
+    const room = await t.createRoom(ROOM.ISLAND);
+    room.autoDispose = false;
+    const reg = await auth.register('Loop_Miner', 'correcthorse', 'ip-loop');
+    const a = await joinAs(room.roomId, reg.token);
+    const notices: NoticeMessage[] = [];
+    a.onMessage(S2C.NOTICE, (m: NoticeMessage) => notices.push(m));
+    const me = () => room.state.players.get(a.sessionId)!;
+
+    // Claim plot 3.
+    const p3 = plotLayout(3);
+    teleport(room, a.sessionId, p3.spawnX, p3.spawnZ);
+    a.send(C2S.CLAIM_PLOT, { plot: 3 });
+    await wait(100);
+    expect(me().plot).toBe(3);
+
+    const furnace = slotWorld(3, 'furnace')!;
+    const vault = slotWorld(3, 'vault')!;
+    const rock = 1; // a stone rock (3 hp, 2 ore)
+    expect(rockLayout(rock).ore).toBe('stone');
+    const rl = rockLayout(rock);
+
+    // Mine 26 stone (13 rocks), emptying the backpack into the furnace when full.
+    let mined = 0;
+    while (mined < 26) {
+      teleport(room, a.sessionId, rl.x, rl.z);
+      for (let i = 0; i < 3; i++) {
+        runtime(room, a.sessionId).lastSwingAt = 0;
+        a.send(C2S.MINE, { rock });
+        await wait(30);
+      }
+      mined += 2;
+      // Test-only: respawn the rock immediately so we can keep swinging at it.
+      const r = room.state.rocks[rock]!;
+      r.alive = true;
+      r.hp = 3;
+      if (mined % 10 === 0) {
+        teleport(room, a.sessionId, furnace.x, furnace.z);
+        a.send(C2S.DEPOSIT, {});
+        await wait(60);
+      }
+    }
+    teleport(room, a.sessionId, furnace.x, furnace.z);
+    a.send(C2S.DEPOSIT, {});
+    await wait(60);
+    expect(me().mined.get('stone')).toBe(26);
+    expect(me().carried.get('stone') ?? 0).toBe(0);
+
+    // Let the furnace run a bit, then collect.
+    await wait(1500);
+    const plot = room.state.plots[3]!;
+    expect(plot.vault).toBeGreaterThan(0);
+    teleport(room, a.sessionId, vault.x, vault.z);
+    a.send(C2S.COLLECT, {});
+    await wait(100);
+    expect(me().cash).toBeGreaterThan(0);
+    expect(plot.vault).toBeLessThan(2); // furnace keeps smelting
+
+    // Buy: top up cash (test-only) since 26 stone does not pay for the machines.
+    me().cash = 1000;
+    for (const id of ['conveyor', 'dropper_stone']) {
+      const s = slotWorld(3, id === 'conveyor' ? 'conveyor' : 'dropper_stone')!;
+      teleport(room, a.sessionId, s.x, s.z);
+      a.send(C2S.BUY, { id });
+      await wait(100);
+    }
+    expect([...plot.owned]).toEqual(['conveyor', 'dropper_stone']);
+    expect(me().cash).toBe(1000 - 250);
+
+    const cashBefore = me().cash;
+    await a.leave();
+    await wait(150);
+    expect(room.state.plots[3]!.reserved).toBe(true);
+
+    const again = await joinAs(room.roomId, reg.token);
+    await wait(150);
+    const me2 = room.state.players.get(again.sessionId)!;
+    expect(me2.plot).toBe(3);
+    expect([...room.state.plots[3]!.owned]).toEqual(['conveyor', 'dropper_stone']);
+    expect(me2.cash).toBeCloseTo(cashBefore, 0);
+    expect(me2.mined.get('stone')).toBe(26);
+    await again.leave();
+  });
+
+  it('saves a reserved plot to the store before its reservation expires', async () => {
+    const room = await t.createRoom(ROOM.ISLAND);
+    room.autoDispose = false;
+    const reg = await auth.register('Expiry_Owner', 'correcthorse', 'ip-exp');
+    const a = await joinAs(room.roomId, reg.token);
+    const p5 = plotLayout(5);
+    teleport(room, a.sessionId, p5.spawnX, p5.spawnZ);
+    a.send(C2S.CLAIM_PLOT, { plot: 5 });
+    await wait(100);
+    room.state.players.get(a.sessionId)!.cash = 777;
+    const plot = room.state.plots[5]!;
+    plot.owned.push('furnace_2');
+    plot.vault = 12;
+    await a.leave();
+    await wait(150);
+    const accountId = reg.account.id;
+    // Wipe the leave-time save, then force expiry: the expiry hook must save again.
+    await auth.store.save(accountId, { version: 1, cash: 0, plot: -1, owned: [], vault: 0, furnace: {}, mined: {}, carried: {} } as never);
+    const roomAny = room as unknown as { plots: { expire: (now: number, cb: (i: number, id: string) => void) => unknown }; saveDetached: (i: number, id: string) => void; saveQueue: { flush(): Promise<void> } };
+    roomAny.plots.expire(Date.now() + PLOT_RESERVE_MS + 1000, (i, id) => roomAny.saveDetached(i, id));
+    await roomAny.saveQueue.flush();
+    const saved = await auth.store.load(accountId);
+    expect(saved?.cash).toBe(777);
+    expect(saved?.owned).toEqual(['furnace_2']);
+    expect(saved?.vault).toBe(12);
   });
 });

@@ -16,6 +16,22 @@ export interface PlayerStateShape {
   rotY: number;
   /** Index of the plot this player owns, or -1. */
   plot: number;
+  /** Cash (float64; the client floors it for display). */
+  cash: number;
+  /** Ore in the backpack, by OreId. */
+  carried: Map<string, number>;
+  /** Ore mined by hand so far, by OreId (DISCOVER_COUNT discovers it). */
+  mined: Map<string, number>;
+}
+
+export interface RockStateShape {
+  index: number;
+  /** OreId of this rock (fixed, from rockLayout). */
+  ore: string;
+  /** Damage left before it breaks. 0 while broken. */
+  hp: number;
+  /** False while broken and waiting to respawn. */
+  alive: boolean;
 }
 
 export interface PlotStateShape {
@@ -28,6 +44,12 @@ export interface PlotStateShape {
   ownerColor: number;
   /** True while the owner is disconnected and the plot is held for them (PLOT_RESERVE_MS). */
   reserved: boolean;
+  /** Upgrade ids bought on this plot (machines and tools). Order = purchase order. */
+  owned: ArrayLike<string>;
+  /** Cash value of ingots waiting in the vault (float64). */
+  vault: number;
+  /** Ore waiting in the furnace queue, by OreId. */
+  furnace: Map<string, number>;
 }
 
 export interface IslandStateShape {
@@ -35,6 +57,8 @@ export interface IslandStateShape {
   players: Map<string, PlayerStateShape>;
   /** PLOT_COUNT entries, index = plot index. */
   plots: ArrayLike<PlotStateShape>;
+  /** ROCK_COUNT entries, index = rock index (positions from rockLayout). */
+  rocks: ArrayLike<RockStateShape>;
   /** Server time in ms since room creation; advanced every tick. */
   serverTime: number;
 }

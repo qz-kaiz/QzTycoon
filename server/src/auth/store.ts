@@ -1,5 +1,7 @@
 /** Storage interface for accounts and sessions, with an in-memory implementation for dev/tests. */
 import { randomUUID } from 'node:crypto';
+import type { SaveDataV1 } from '@qztycoon/shared';
+import { sanitizeSave, type SaveStore } from '../saves/saveStore.js';
 
 export interface AccountRecord {
   id: string;
@@ -15,7 +17,7 @@ export interface SessionRecord {
   expiresAt: number;
 }
 
-export interface AccountStore {
+export interface AccountStore extends SaveStore {
   /** Human-readable name for logs ("memory", "postgres"). */
   readonly kind: string;
   init(): Promise<void>;
@@ -36,6 +38,7 @@ export interface AccountStore {
  * Accounts disappear when the server restarts.
  */
 export class MemoryStore implements AccountStore {
+  private saves = new Map<string, string>();
   readonly kind = 'memory';
   private accounts = new Map<string, AccountRecord>();
   private byKey = new Map<string, string>();
@@ -80,6 +83,15 @@ export class MemoryStore implements AccountStore {
 
   async deleteSessionsForAccount(accountId: string): Promise<void> {
     for (const [k, s] of this.sessions) if (s.accountId === accountId) this.sessions.delete(k);
+  }
+
+  async load(accountId: string): Promise<SaveDataV1 | null> {
+    const raw = this.saves.get(accountId);
+    return raw === undefined ? null : sanitizeSave(JSON.parse(raw));
+  }
+
+  async save(accountId: string, data: SaveDataV1): Promise<void> {
+    this.saves.set(accountId, JSON.stringify(data));
   }
 
   async close(): Promise<void> {}

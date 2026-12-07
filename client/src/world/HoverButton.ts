@@ -28,6 +28,7 @@ export interface HoverButtonOptions {
 const RADIUS = 0.95;
 const READY_RIM = new THREE.Color(PALETTE.gold);
 const LOCKED_RIM = new THREE.Color(0x8d8d8d);
+const FLASH_RIM = new THREE.Color(0xff2a3a);
 
 export class HoverButton {
   readonly root = new THREE.Group();
@@ -45,6 +46,7 @@ export class HoverButton {
   private scale = 1;
   private squashT = 0;
   private shakeT = 0;
+  private flashT = 0;
   private state: ButtonState = 'ready';
   private label: string;
 
@@ -98,11 +100,17 @@ export class HoverButton {
   /** Click / E. Squashes and runs the action, or shakes if locked. */
   activate(): void {
     if (this.state === 'locked') {
-      this.shakeT = 0.45;
+      this.flash();
       return;
     }
     this.squashT = 0.22;
     this.opts.onActivate();
+  }
+
+  /** Brief red flash on the rim and face (a refused purchase). */
+  flash(): void {
+    this.flashT = 0.5;
+    this.shakeT = 0.45;
   }
 
   /** Per frame. `baseY` is the resting height above the button's parent. */
@@ -136,6 +144,12 @@ export class HoverButton {
 
     const pulse = this.state === 'ready' ? 0.35 + (Math.sin(time * 4 + this.phase) * 0.5 + 0.5) * 0.35 : 0.08;
     this.rimMat.emissiveIntensity = this.hovered ? pulse + 0.3 : pulse;
+    if (this.flashT > 0) {
+      this.flashT = Math.max(0, this.flashT - dt);
+      const k = this.flashT / 0.5;
+      this.rimMat.emissive.copy(this.state === 'ready' ? READY_RIM : LOCKED_RIM).lerp(FLASH_RIM, k);
+      this.rimMat.emissiveIntensity = Math.max(this.rimMat.emissiveIntensity, k * 1.4);
+    }
     // Beam from the ground (local y = -y) to the coin.
     const beam = this.root.getObjectByName('beam')!;
     beam.scale.set(1, Math.max(0.01, y - 0.9), 1);
