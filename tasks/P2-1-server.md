@@ -89,3 +89,11 @@ Postgres, run the store against it; otherwise say so in the report.
 ## Report
 Append the standard "Report (server-dev)" section to this file, including "Proposed shared changes"
 (e.g. `plotLocalToWorld`). Commit on your branch with clear messages. Do not push.
+
+## Report (server-dev)
+- Done: schema fields; mining (range, cooldown, tier, backpack cap, respawn, `MINED`, rate-limited `backpack_full`); deposit; time-based production tick (droppers, smelt order/rate, multipliers, auto-collect); collect; buy with refusal-to-notice mapping; `SaveStore` (Memory + Postgres, `dwarfland.saves`, RLS), defensive sanitizing, per-account non-overlapping `SaveQueue`; load on join with plot restore (reserved, saved index, first free, or pending), periodic/leave/reservation-expiry saves, read-only mode after load failure. Tests: 63 passing, including a room-level loop test (mine 26 stone, deposit, collect, buy conveyor + dropper_stone, leave, rejoin, same contents) and a save-on-reservation-expiry test. `npm run typecheck -w shared -w server` clean; dev server starts.
+- Not done / untested: Postgres saves store not run against a real Postgres (none available). The room test tops up cash directly because 26 stone cannot pay 250 for the machines. Fixed a float-flooring bug in `tickPlot` (epsilon in floor).
+- How to try it: `npm test -w server`; `npm run dev -w server`.
+- Proposed shared changes: move `plotLocalToWorld(plot, x, z)` (server/src/systems/stations.ts) into shared/logic.ts; consider the `slotWorld`/`nearSlot` helpers too.
+- New dependencies (and why): none.
+- New env vars: none.
