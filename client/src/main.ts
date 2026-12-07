@@ -540,6 +540,10 @@ function frame(): void {
 if (import.meta.env.DEV) {
   Object.assign(window, {
     __dwarfland: {
+      /** Dev-only: lets headless playtests send game messages directly. */
+      get net() {
+        return net;
+      },
       get pos() {
         return { x: myPos.x, y: myPos.y, z: myPos.z };
       },
