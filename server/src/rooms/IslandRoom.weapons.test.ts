@@ -16,6 +16,12 @@ import type { IslandRoom } from './IslandRoom.js';
 let t: ColyseusTestServer;
 const auth = new AuthService(new MemoryStore());
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Notices travel over the socket after the state change: poll for the expected one (slow CI). */
+async function expectNoticeCode(log: { notices: NoticeMessage[] }, code: string, timeoutMs = 2000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (log.notices.at(-1)?.code !== code && Date.now() < end) await wait(10);
+  expect(log.notices.at(-1)?.code).toBe(code);
+}
 
 beforeAll(async () => {
   t = await boot(createGameServer({ auth, allowedOrigins: ['https://good.example'] }));
@@ -100,12 +106,13 @@ describe('equip and weapon attacks (room)', () => {
     const { c, log, st } = await player(room, 'Equipper', 0, ['war_hammer']);
     c.send(C2S.EQUIP, { weapon: 'crossbow' });
     await wait(80);
-    expect(log.notices.at(-1)?.code).toBe('weapon_not_owned');
+    await expectNoticeCode(log, 'weapon_not_owned');
     expect(st.weapon).toBe('pickaxe');
     clock.now += 500;
     c.send(C2S.EQUIP, { weapon: 'hammer' });
     await wait(80);
     expect(st.weapon).toBe('hammer');
+    await expectNoticeCode(log, 'weapon_equipped');
     expect(log.notices.at(-1)).toMatchObject({ code: 'weapon_equipped', text: 'War Hammer ready.' });
     clock.now += 500;
     c.send(C2S.EQUIP, { weapon: 'spoon' });
@@ -165,7 +172,7 @@ describe('equip and weapon attacks (room)', () => {
     park(room, sp.id, st.x + WEAPONS.hammer.range + 0.8 + 0.5 + 1.2, st.z);
     c.send(C2S.ATTACK, { target: sp.id });
     await wait(60);
-    expect(log.notices.at(-1)?.code).toBe('attack_too_far');
+    await expectNoticeCode(log, 'attack_too_far');
     await c.leave();
   });
 
@@ -181,7 +188,7 @@ describe('equip and weapon attacks (room)', () => {
     c.send(C2S.ATTACK, { target: sp.id });
     await wait(80);
     expect(log.hits.filter((h) => h.kind === 'player').length).toBe(0);
-    expect(log.notices.at(-1)?.code).toBe('target_blocked');
+    await expectNoticeCode(log, 'target_blocked');
     // Clear line (target off to the side of the pillar), same distance band.
     clock.now += 1000;
     park(room, sp.id, pillar.x + pillar.r + 4, pillar.z + 2 * pillar.r + 3);
@@ -230,7 +237,7 @@ describe('lava bombs (room)', () => {
     st.cash = BOMB_PRICE * 20;
     c.send(C2S.BUY_BOMBS, { count: 2 });
     await wait(80);
-    expect(log.notices.at(-1)?.code).toBe('bombs_locked');
+    await expectNoticeCode(log, 'bombs_locked');
     room.state.plots[3]!.owned.push('war_hammer');
     clock.now += 1000;
     const l = plotLayout(3);
@@ -240,7 +247,7 @@ describe('lava bombs (room)', () => {
     await wait(80);
     c.send(C2S.BUY_BOMBS, { count: 2 });
     await wait(80);
-    expect(log.notices.at(-1)?.code).toBe('station_too_far');
+    await expectNoticeCode(log, 'station_too_far');
     expect(st.bombs).toBe(0);
 
     inner(room).placePlayer(c.sessionId, 'volcano', rack.x, rack.z);
@@ -250,6 +257,7 @@ describe('lava bombs (room)', () => {
     await wait(80);
     expect(st.bombs).toBe(3);
     expect(st.cash).toBe(BOMB_PRICE * 17);
+    await expectNoticeCode(log, 'bombs_bought');
     expect(log.notices.at(-1)).toMatchObject({ code: 'bombs_bought', text: expect.stringContaining('Forged 3 lava bombs') });
     clock.now += 1000;
     c.send(C2S.BUY_BOMBS, { count: 99 });
@@ -259,13 +267,13 @@ describe('lava bombs (room)', () => {
     clock.now += 1000;
     c.send(C2S.BUY_BOMBS, { count: 1 });
     await wait(80);
-    expect(log.notices.at(-1)?.code).toBe('bombs_full');
+    await expectNoticeCode(log, 'bombs_full');
     st.bombs = 0;
     st.cash = BOMB_PRICE - 1;
     clock.now += 1000;
     c.send(C2S.BUY_BOMBS, { count: 1 });
     await wait(80);
-    expect(log.notices.at(-1)?.code).toBe('bombs_too_poor');
+    await expectNoticeCode(log, 'bombs_too_poor');
     st.cash = BOMB_PRICE * 2 + 5;
     clock.now += 1000;
     c.send(C2S.BUY_BOMBS, { count: 5 });
@@ -290,14 +298,14 @@ describe('lava bombs (room)', () => {
     await wait(80);
     c.send(C2S.THROW_BOMB, { x: a.x, z: a.z });
     await wait(80);
-    expect(log.notices.at(-1)?.code).toBe('bomb_none');
+    await expectNoticeCode(log, 'bomb_none');
     st.bombs = 3;
     const hp0 = st.hp;
     c.send(C2S.THROW_BOMB, { x: st.x + BOMB_RANGE + 5, z: st.z });
     c.send(C2S.THROW_BOMB, { x: NaN, z: 1 });
     c.send(C2S.THROW_BOMB, { x: 'a' });
     await wait(80);
-    expect(log.notices.at(-1)?.code).toBe('bomb_too_far');
+    await expectNoticeCode(log, 'bomb_too_far');
     expect(st.bombs).toBe(3);
 
     const ma = park(room, a.id, a.x, a.z, 1_000_000);
@@ -366,15 +374,20 @@ describe('riding (room)', () => {
   it('mount matrix, dismount, and auto-dismount on portal and knockout', async () => {
     const { room, clock } = await newRoom();
     const { c, log, st } = await player(room, 'Rider', 7);
+    // Wait for the next notice (it arrives over the socket after the state change; CI can be slow).
+    let seen = 0;
     const code = async () => {
       clock.now += 1100;
-      await wait(70);
+      const end = Date.now() + 2000;
+      while (log.notices.length <= seen && Date.now() < end) await wait(10);
+      seen = log.notices.length;
       return log.notices.at(-1)?.code;
     };
     clock.now += 1100;
     c.send(C2S.MOUNT, { id: 'not_a_dino' });
     await wait(70);
     expect(st.mount).toBe('');
+    seen = log.notices.length;
     c.send(C2S.MOUNT, { id: rideable });
     expect(await code()).toBe('mount_not_owned');
     st.dinos.set(smallDino, 1);
