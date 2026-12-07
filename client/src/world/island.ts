@@ -13,6 +13,8 @@ import { createSky } from './sky';
 import { createVolcano } from './volcano';
 
 export interface Island {
+  /** Everything of the island (sea, ground, plots' surroundings, sky dome); hidden while in the mine. */
+  group: THREE.Group;
   /** Meshes the camera may not pass through. */
   colliders: THREE.Object3D[];
   update(time: number, camera: THREE.Camera): void;
@@ -41,8 +43,10 @@ function nearAnyPlot(x: number, z: number, pad = 1.5): boolean {
 
 /** The volcano island: sea, beach, basalt ground, paths, trees and the volcano. */
 export function createIsland(scene: THREE.Scene): Island {
+  const root = new THREE.Group();
+  scene.add(root);
   const rand = rng(1337);
-  const updateSky = createSky(scene);
+  const updateSky = createSky(root);
   scene.background = new THREE.Color(PALETTE.fog);
   scene.fog = new THREE.Fog(PALETTE.fog, 140, 330);
 
@@ -60,19 +64,19 @@ export function createIsland(scene: THREE.Scene): Island {
   sea.rotation.x = -Math.PI / 2;
   sea.position.y = -1.1;
   sea.receiveShadow = true;
-  scene.add(sea);
+  root.add(sea);
   const shallows = new THREE.Mesh(
     new THREE.RingGeometry(60, 92, 64),
     new THREE.MeshStandardMaterial({ color: PALETTE.seaShallow, transparent: true, opacity: 0.55, roughness: 0.3 }),
   );
   shallows.rotation.x = -Math.PI / 2;
   shallows.position.y = -1.05;
-  scene.add(shallows);
+  root.add(shallows);
   const foamMat = new THREE.MeshBasicMaterial({ color: PALETTE.foam, transparent: true, opacity: 0.6 });
   const foam = new THREE.Mesh(new THREE.RingGeometry(66.2, 67.6, 72), foamMat);
   foam.rotation.x = -Math.PI / 2;
   foam.position.y = -1.0;
-  scene.add(foam);
+  root.add(foam);
 
   // ---- Beach and basalt ground (walkable top is y = 0)
   const beach = new THREE.Mesh(
@@ -81,14 +85,14 @@ export function createIsland(scene: THREE.Scene): Island {
   );
   beach.position.y = -0.35 - 0.8;
   beach.receiveShadow = true;
-  scene.add(beach);
+  root.add(beach);
   const ground = new THREE.Mesh(
     new THREE.CylinderGeometry(59, 60.5, 2, 72),
     new THREE.MeshStandardMaterial({ color: PALETTE.ground, flatShading: true, roughness: 1 }),
   );
   ground.position.y = -1;
   ground.receiveShadow = true;
-  scene.add(ground);
+  root.add(ground);
 
   // Patches of moss, ash and dark basalt break up the ground.
   const patchGeo = new THREE.CylinderGeometry(1, 1, 0.04, 6);
@@ -113,7 +117,7 @@ export function createIsland(scene: THREE.Scene): Island {
   }
   patches.count = n;
   patches.receiveShadow = true;
-  scene.add(patches);
+  root.add(patches);
 
   // ---- Stone paths from the spawn ring to each plot's front
   const tileGeo = new THREE.BoxGeometry(1.5, 0.1, 1.5);
@@ -149,7 +153,7 @@ export function createIsland(scene: THREE.Scene): Island {
   }
   tiles.count = n;
   tiles.receiveShadow = true;
-  scene.add(tiles);
+  root.add(tiles);
 
   // ---- Trees and rocks on the rim, between plots, outside the walkable circle
   const trunkGeo = new THREE.CylinderGeometry(0.25, 0.35, 1.6, 6);
@@ -183,7 +187,7 @@ export function createIsland(scene: THREE.Scene): Island {
     }
   }
   trunks.castShadow = leaves.castShadow = true;
-  scene.add(trunks, leaves);
+  root.add(trunks, leaves);
 
   const rockGeo = new THREE.DodecahedronGeometry(1, 0);
   const rockMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.95 });
@@ -208,13 +212,14 @@ export function createIsland(scene: THREE.Scene): Island {
   }
   rocks.castShadow = true;
   rocks.receiveShadow = true;
-  scene.add(rocks);
+  root.add(rocks);
 
   // ---- Volcano
   const volcano = createVolcano();
-  scene.add(volcano.group);
+  root.add(volcano.group);
 
   return {
+    group: root,
     colliders: volcano.colliders,
     update(time, camera) {
       updateSky(camera);

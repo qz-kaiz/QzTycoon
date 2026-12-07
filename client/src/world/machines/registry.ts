@@ -37,7 +37,7 @@ export function buildModelFor(id: string): MachineModel | null {
   if (id.startsWith('pickaxe_')) return buildPickaxeBench(tierOf(id));
   if (id.startsWith('backpack_')) return buildBackpackBench(tierOf(id));
   if (id === 'conveyor') return at ? buildConveyor(at.x, at.z) : null;
-  if (def?.dropperOre) return buildDropper(def.dropperOre as OreId, def.dropperRate ?? 1);
+  if (def?.dropperOre) return buildDropper(def.dropperOre as OreId, def.dropperRate ?? 1, (at?.z ?? 0) > 6 ? 3.6 : 1.1);
   if (id === 'fossil_lab') return buildFossilLab();
   if (id === 'washer') return buildWasher();
   if (id === 'auto_collector') return buildAutoCollector();

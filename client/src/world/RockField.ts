@@ -4,6 +4,11 @@ import type { Circle } from '../logic/econ';
 import type { Fx } from './Fx';
 
 const CRYSTALS_PER_ROCK = 3;
+/** Boulder body colour per ore: the mine ores sit in dark glassy rock. */
+function baseColor(ore: OreId): number {
+  return ore === 'obsidian' ? 0x2a2036 : ore === 'ruby' ? 0x4a2c34 : 0x8b857f;
+}
+const DARK = new THREE.Color();
 const SHRINK_S = 0.25;
 const GROW_S = 0.5;
 const BAR_W = 1.3;
@@ -38,7 +43,7 @@ export class RockField {
   private readonly boulderGeo = new THREE.IcosahedronGeometry(1, 0);
   private readonly crystalGeo = new THREE.OctahedronGeometry(0.4, 0);
   private readonly mat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 });
-  private readonly crystalMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.35, metalness: 0.2, emissive: 0x333333 });
+  private readonly crystalMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.35, metalness: 0.2, emissive: 0x444444 });
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
@@ -60,7 +65,7 @@ export class RockField {
     for (let i = 0; i < ROCK_COUNT; i++) {
       const l = rockLayout(i);
       const rnd = mulberry(i * 977 + 13);
-      const size = l.ore === 'gold' ? 1.55 : l.ore === 'iron' ? 1.45 : 1.35;
+      const size = l.ore === 'ruby' ? 1.6 : l.ore === 'obsidian' ? 1.5 : l.ore === 'gold' ? 1.55 : l.ore === 'iron' ? 1.45 : 1.35;
       this.slots.push({
         ore: l.ore,
         x: l.x,
@@ -83,7 +88,7 @@ export class RockField {
         offs.push({ x: Math.cos(a) * r * size, y: 0.55 + rnd() * 0.5, z: Math.sin(a) * r * size, tilt: (rnd() - 0.5) * 0.7, s: 0.8 + rnd() * 0.7 });
       }
       this.crystalOffsets.push(offs);
-      const base = this.col.setHex(0x8b857f).lerp(new THREE.Color(ORES[l.ore].color), 0.18);
+      const base = this.col.setHex(baseColor(l.ore)).lerp(DARK.setHex(ORES[l.ore].color), l.ore === 'obsidian' || l.ore === 'ruby' ? 0.1 : 0.18);
       this.boulders.setColorAt(i, base);
       for (let k = 0; k < CRYSTALS_PER_ROCK; k++) this.crystals.setColorAt(i * CRYSTALS_PER_ROCK + k, this.col.setHex(ORES[l.ore].color));
 
@@ -227,7 +232,7 @@ export class RockField {
     this.m.compose(this.p, this.q, this.s);
     this.boulders.setMatrixAt(i, this.m);
     // Tint: red while rejected.
-    const base = this.col.setHex(0x8b857f).lerp(CRACK, dmg * 0.45);
+    const base = this.col.setHex(baseColor(s.ore)).lerp(CRACK, dmg * 0.45);
     if (s.reject > 0) base.lerp(RED, s.reject / 0.45);
     this.boulders.setColorAt(i, base);
     const offs = this.crystalOffsets[i]!;

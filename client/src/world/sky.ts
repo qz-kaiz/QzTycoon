@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PALETTE } from './palette';
 
 /** Gradient sky dome that follows the camera (so it never hits the far plane). */
-export function createSky(scene: THREE.Scene): (camera: THREE.Camera) => void {
+export function createSky(scene: THREE.Object3D): (camera: THREE.Camera) => void {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CHAT_BUBBLE_MS, PLAYER_WALK_SPEED } from '@qztycoon/shared';
 import { pickaxeMesh } from '../world/machines/tools';
+import { hpColor } from '../logic/combat';
 import { instantiateDwarf, loadDwarf } from './dwarfModel';
 
 type Anim = 'Idle' | 'Walk' | 'Jump';
@@ -31,6 +32,8 @@ export class PlayerView {
   private toolMesh: THREE.Object3D | null = null;
   private toolTier = 0;
   private swingT = 0;
+  private hpBg: THREE.Sprite | null = null;
+  private hpFg: THREE.Sprite | null = null;
 
   /** `showLabel` is off for the local player: you know your own name. */
   constructor(name: string, color: number, showLabel = true) {
@@ -128,6 +131,36 @@ export class PlayerView {
     this.tool.add(this.toolMesh);
   }
 
+  /** Show an HP bar over the head (0..1), or hide it with null. */
+  setHp(frac: number | null): void {
+    if (frac === null) {
+      if (this.hpBg) this.hpBg.visible = this.hpFg!.visible = false;
+      return;
+    }
+    if (!this.hpBg) {
+      const bgM = new THREE.SpriteMaterial({ color: 0x2b2024, transparent: true, depthTest: false });
+      const fgM = new THREE.SpriteMaterial({ color: 0x7be07b, transparent: true, depthTest: false });
+      this.hpBg = new THREE.Sprite(bgM);
+      this.hpFg = new THREE.Sprite(fgM);
+      this.hpBg.scale.set(1.34, 0.24, 1);
+      this.hpFg.center.set(0, 0.5);
+      this.hpBg.position.y = this.hpFg.position.y = LABEL_Y + (this.showLabel ? 0.45 : 0.1);
+      this.hpFg.position.x = -0.6;
+      this.hpBg.renderOrder = 8;
+      this.hpFg.renderOrder = 9;
+      this.root.add(this.hpBg, this.hpFg);
+    }
+    const f = Math.max(0, Math.min(1, frac));
+    this.hpBg.visible = this.hpFg!.visible = true;
+    this.hpFg!.scale.set(Math.max(0.001, 1.2 * f), 0.14, 1);
+    (this.hpFg!.material as THREE.SpriteMaterial).color.setHex(hpColor(f));
+  }
+
+  /** Face a point while swinging (world x, z). */
+  faceToward(x: number, z: number): void {
+    this.targetYaw = Math.atan2(x - this.root.position.x, z - this.root.position.z);
+  }
+
   /** Start a pickaxe swing. */
   swing(): void {
     this.swingT = 1;
@@ -172,6 +205,8 @@ export class PlayerView {
     this.tunic?.dispose();
     this.labelMat.dispose();
     this.labelTex.dispose();
+    (this.hpBg?.material as THREE.SpriteMaterial | undefined)?.dispose();
+    (this.hpFg?.material as THREE.SpriteMaterial | undefined)?.dispose();
   }
 }
 

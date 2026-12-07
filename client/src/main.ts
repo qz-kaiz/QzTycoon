@@ -9,6 +9,7 @@ import {
   MINE_SWING_MS,
   ORES,
   PLOT_COUNT,
+  PLOT_SIZE,
   backpackCapacity,
   DINOS,
   DINO_BY_ID,
@@ -20,7 +21,20 @@ import {
   piecesNeeded,
   shopDay,
   pickaxeTier,
-  pushOutOfVolcano,
+  collideRegion,
+  isMobKind,
+  MOBS,
+  MOB_SPAWNS,
+  PORTALS,
+  PORTAL_RANGE,
+  REGIONS,
+  RESPAWN_MS,
+  VAULT_THEFT_SHARE,
+  maxHp as maxHpFor,
+  mineLayer,
+  strength as strengthFor,
+  dinoLevel,
+  type RegionId,
   type AccountInfo,
   type ChatMessage,
   type PlotStateShape,
@@ -33,10 +47,11 @@ import { loadDwarf } from './entities/dwarfModel';
 import { PlayerView } from './entities/PlayerView';
 import { AuthApiError, authApi, loadToken, saveToken } from './net/auth';
 import { backoffMs } from './net/backoff';
-import { NetClient } from './net/NetClient';
+import { NetClient, type CombatState, type MobTrack } from './net/NetClient';
+import { SnapshotBuffer } from './net/interpolation';
 import type { Pose } from './net/interpolation';
 import { Chat, type ChatLine } from './ui/Chat';
-import { Hud, type HudState } from './ui/Hud';
+import { Hud, defaultCombat, type CombatHud, type HudState, type PanelId } from './ui/Hud';
 import { DinoTag } from './ui/DinoTag';
 import { fossilToast, gainBanner, topDinos } from './logic/dinos';
 import { BoneFx } from './world/BoneFx';
@@ -53,14 +68,37 @@ import { RockField } from './world/RockField';
 import { createIsland } from './world/island';
 import { PlotView } from './world/PlotView';
 import { createShowcase, type Showcase } from './dev/showcase';
+import { createMine } from './world/mine';
+import { MobField } from './world/mobs';
+import { Squads } from './world/Squads';
+import { PortalButtons, createCaveEntrance } from './world/portals';
+import { HoverButton } from './world/HoverButton';
+import { FENCE_HALF } from './world/borders';
+import {
+  canSwing,
+  classifyHit,
+  damageText,
+  decideAttack,
+  isMineRegion,
+  lowHpVignette,
+  plotAt,
+  pushOutOfPlotSquare,
+  pvpStatus,
+  type HitCandidate,
+} from './logic/combat';
+import { PALETTE } from './world/palette';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const renderer = createRenderer(canvas);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 400);
 handleResize(renderer, camera);
-addLights(scene);
+const lights = addLights(scene);
 const island = createIsland(scene);
+const islandBackground = scene.background;
+const islandFog = scene.fog;
+const mineFog = new THREE.Fog(0x140b12, 22, 100);
+const mineBackground = new THREE.Color(0x140b12);
 
 const followCam = new FollowCamera(camera);
 followCam.colliders = island.colliders;
@@ -78,6 +116,18 @@ const edgeArrowEl = new EdgeArrowEl(document.body);
 const boneFx = new BoneFx();
 scene.add(boneFx.group);
 const dinoTag = new DinoTag(cardLayer, new THREE.Vector3());
+// Phase 4: the mine, its mobs, squad dinos and the cave entrance.
+const mine = createMine();
+scene.add(mine.group);
+const mobField = new MobField(fx);
+scene.add(mobField.group);
+const squads = new Squads();
+scene.add(squads.group);
+const cave = createCaveEntrance(PORTALS[0]!);
+island.group.add(cave.group);
+const fadeEl = document.createElement('div');
+fadeEl.style.cssText = 'position:fixed;inset:0;z-index:30;background:#000;opacity:0;pointer-events:none;';
+document.body.appendChild(fadeEl);
 
 // The local player's economy (server-authoritative; we only display it).
 let myCash = 0;
@@ -96,7 +146,7 @@ const dinosByPlayer = new Map<string, [string, number][]>();
 const dinoSeenAt = new Map<string, number>();
 const plotOwner: string[] = [];
 const plotReserved: boolean[] = [];
-type Panel = 'none' | 'lab' | 'dex';
+type Panel = PanelId;
 let panel: Panel = 'none';
 function labSummary(): { pieces: number; sets: number; dust: number } {
   let pieces = 0;
@@ -119,6 +169,11 @@ for (let i = 0; i < PLOT_COUNT; i++) {
     claim: (index) => net?.claimPlot(index),
     stats: () => ({ cash: myCash, carried: myCarried, mined: myMined, capacity: capacity(), lab: labSummary() }),
     openLab: () => openPanel('lab'),
+    steal: (plot) => {
+      noteEngaged(net?.sessionId ?? '');
+      net?.stealVault(plot);
+    },
+    canSteal: () => !myKo && !isMineRegion(myRegion),
     fx,
     deposit: () => net?.deposit(),
     collect: () => net?.collect(),
@@ -161,6 +216,94 @@ function resetPlots(): void {
   myCarried = {};
   myMined = {};
 }
+const portalButtons = new PortalButtons({
+  region: () => myRegion,
+  pos: () => myPos,
+  alive: () => !myKo,
+  enter: (id) => net?.enterPortal(id),
+  addButton: (b: HoverButton) => interactor.add(b),
+});
+scene.add(portalButtons.group);
+
+// ---------- Combat state (server-authoritative; we display it) ----------
+let myRegion: RegionId = 'volcano';
+let myKo = false;
+let mySquad: string[] = [];
+const combatHud: CombatHud = defaultCombat();
+let combatKey = '';
+const combatOf = new Map<string, CombatState>();
+/** Players recently in a fight on the surface: their squads show until this time (ms). */
+const engagedUntil = new Map<string, number>();
+const ENGAGE_MS = 8000;
+let hitPulse = 0;
+function noteEngaged(id: string): void {
+  if (id) engagedUntil.set(id, performance.now() + ENGAGE_MS);
+}
+function regionOfPlayer(id: string): string {
+  return combatOf.get(id)?.region ?? 'volcano';
+}
+/** Switch what is drawn: the island group and its plots, or the mine. */
+function applyRegion(r: RegionId): void {
+  myRegion = r;
+  const inMine = REGIONS[r].kind === 'mine';
+  island.group.visible = !inMine;
+  for (const v of plotViews) v.group.visible = !inMine;
+  dinoShop.group.visible = !inMine;
+  mine.group.visible = inMine;
+  lights.sun.visible = lights.hemi.visible = !inMine;
+  scene.background = inMine ? mineBackground : islandBackground;
+  scene.fog = inMine ? mineFog : islandFog;
+  followCam.colliders = inMine ? mine.colliders : island.colliders;
+  mobField.setRegion(r);
+  combatHud.inMine = inMine;
+  pushCombat(true);
+}
+function pushCombat(force = false): void {
+  const key = `${combatHud.hp}|${combatHud.maxHp}|${combatHud.squadPower}|${combatHud.squad.join(',')}|${combatHud.inMine}|${combatHud.pvp}|${Math.round(combatHud.vignette * 20)}|${combatHud.boss ? `${combatHud.boss.hp}/${combatHud.boss.maxHp}` : ''}|${combatHud.ko ? combatHud.ko.until : ''}`;
+  if (!force && key === combatKey) return;
+  combatKey = key;
+  if (hud) {
+    hud.combat = { ...combatHud };
+    renderUi();
+  }
+}
+function nameOf(id: string): string {
+  if (id === net?.sessionId) return session?.account.name ?? 'You';
+  const rp = net?.remotes.get(id);
+  if (rp) return rp.name;
+  const mob = net?.mobs.get(id);
+  if (mob && isMobKind(mob.kind)) return MOBS[mob.kind].name;
+  return 'someone';
+}
+function copiesOf(owner: string): (id: string) => number {
+  if (owner === net?.sessionId || (!net && owner === 'dev')) return (id) => myDinos[id] ?? 0;
+  const list = dinosByPlayer.get(owner);
+  return (id) => list?.find(([d]) => d === id)?.[1] ?? 1;
+}
+function refreshSquad(owner: string): void {
+  const st = combatOf.get(owner);
+  if (st) squads.setSquad(owner, st.squad, copiesOf(owner));
+}
+/** World position of a mob or player (for effects), at about chest height. */
+function entityPos(id: string, out: THREE.Vector3): THREE.Vector3 | null {
+  if (id === net?.sessionId) return out.set(myPos.x, myPos.y + 1, myPos.z);
+  const rv = remoteViews.get(id);
+  if (rv) return rv.view.root.getWorldPosition(out).add(_up1);
+  return mobField.position(id, out);
+}
+const _up1 = new THREE.Vector3(0, 1, 0);
+/** Black flash that hides a snap between places. */
+function blink(): void {
+  fadeEl.style.transition = 'none';
+  fadeEl.style.opacity = '1';
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      fadeEl.style.transition = 'opacity 0.55s ease-out';
+      fadeEl.style.opacity = '0';
+    }),
+  );
+}
+
 // Start downloading the avatar while the player is still on the menu.
 void loadDwarf();
 
@@ -245,7 +388,7 @@ window.addEventListener('keydown', (e) => {
 function renderUi(): void {
   render(
     h('div', null, [
-      hud ? h(Hud, { ...hud, onLogout: logout, onPanel: openPanel, onRevive: (id) => net?.revive(id), onCraft: (id) => net?.craftPiece(id) }) : null,
+      hud ? h(Hud, { ...hud, onLogout: logout, onPanel: openPanel, onSaveSquad: (ids) => net?.setSquad(ids), onRevive: (id) => net?.revive(id), onCraft: (id) => net?.craftPiece(id) }) : null,
       hud ? h(Chat, { lines: chatLines, open: chatOpen, initial: chatInitial, onSend: sendChat, onClose: closeChat }) : null,
       h(Menu, { screen, onSignedIn, onPlay: () => session && startGame(), onLogout: logout }),
     ]),
@@ -285,6 +428,9 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'b' || e.key === 'B') {
     e.preventDefault();
     openPanel(panel === 'dex' ? 'none' : 'dex');
+  } else if (e.key === 'k' || e.key === 'K') {
+    e.preventDefault();
+    openPanel(panel === 'squad' ? 'none' : 'squad');
   } else if (e.key === 'Escape' && panel !== 'none') {
     openPanel('none');
   }
@@ -387,6 +533,7 @@ interface RemoteView {
   view: PlayerView;
   lastX: number;
   lastZ: number;
+  lastRot: number;
   speed: number;
 }
 const remoteViews = new Map<string, RemoteView>();
@@ -395,9 +542,14 @@ function startGame(): void {
   if (!session) return;
   stopGame();
   const { token, account } = session;
-  hud = { status: 'connecting', playerCount: 0, name: account.name, plot: -1, toasts: [], cash: 0, carried: {}, mined: {}, capacity: backpackCapacity([]), power: 0, boneDust: 0, dinos: {}, fossils: {}, panel: 'none', banner: null };
+  hud = { status: 'connecting', playerCount: 0, name: account.name, plot: -1, toasts: [], cash: 0, carried: {}, mined: {}, capacity: backpackCapacity([]), power: 0, boneDust: 0, dinos: {}, fossils: {}, panel: 'none', combat: defaultCombat(), banner: null };
   panel = 'none';
+  Object.assign(combatHud, defaultCombat());
+  combatKey = '';
   setScreen({ kind: 'hidden' });
+  myRegion = 'volcano';
+  myKo = false;
+  applyRegion('volcano');
 
   net = new NetClient(token, {
     status: (status) => setHud({ status }),
@@ -420,14 +572,61 @@ function startGame(): void {
     },
     remoteAdded: (p) => {
       const view = new PlayerView(p.name, p.color);
-      remoteViews.set(p.id, { view, lastX: NaN, lastZ: NaN, speed: 0 });
+      remoteViews.set(p.id, { view, lastX: NaN, lastZ: NaN, lastRot: 0, speed: 0 });
       scene.add(view.root);
       refreshRemotePickaxes();
     },
     remoteRemoved: (id) => {
       remoteViews.get(id)?.view.dispose();
       remoteViews.delete(id);
+      combatOf.delete(id);
+      squads.removeOwner(id);
     },
+    playerCombat: (id, st, self) => {
+      const prev = combatOf.get(id);
+      combatOf.set(id, st);
+      if (!prev || prev.squad.join(',') !== st.squad.join(',')) refreshSquad(id);
+      if (self) {
+        mySquad = st.squad;
+        combatHud.hp = st.hp;
+        combatHud.maxHp = st.maxHp || maxHpFor(st.squadPower);
+        combatHud.squadPower = st.squadPower;
+        combatHud.strength = strengthFor(st.squadPower);
+        combatHud.squad = st.squad;
+        if (st.region !== myRegion && (st.region === 'volcano' || st.region === 'volcano_mine')) applyRegion(st.region);
+        if (st.ko !== myKo) {
+          myKo = st.ko;
+          if (!st.ko) combatHud.ko = null;
+        }
+        pushCombat();
+      } else {
+        const rv = remoteViews.get(id);
+        if (rv && prev && prev.ko && !st.ko) fx.burst(rv.view.root.position.x, 1, rv.view.root.position.z, 0xffffff, 6, 2, 0.3, 0.6, 1.2);
+      }
+    },
+    mobChanged: (t: MobTrack) => mobField.setMob(t),
+    mobRemoved: (id) => mobField.removeMob(id),
+    teleport: (m) => {
+      blink();
+      myPos.set(m.x, m.y, m.z);
+      myVy = 0;
+      applyRegion(m.region);
+      myRot = m.region === 'volcano' ? Math.atan2(m.x, m.z) : 0;
+      followCam.yaw = myRot + Math.PI;
+      meView?.setPose(myPos.x, myPos.y, myPos.z, myRot);
+      followCam.snapTo(myPos);
+      mineHolding = attackHolding = false;
+    },
+    hit: onHit,
+    knockout: onKnockout,
+    mobLoot: (m) => {
+      const p = mobField.position(m.mob, _v);
+      if (p) fx.text(`+${formatCash(m.cash)}`, '#ffd23f', p.x, p.y + 2, p.z);
+      const to = centerOf('cash-counter');
+      if (p && to) flyCoins(project(p), to, 5);
+      toast(`+${formatCash(m.cash)} from ${nameOf(m.mob)}`);
+    },
+    vaultStolen: onVaultStolen,
     authFailed: () => {
       stopGame();
       session = null;
@@ -443,6 +642,7 @@ function startGame(): void {
       plotViews[plot.index]?.setState(plot);
       const ownerChanged = plotOwner[plot.index] !== plot.ownerId;
       plotOwner[plot.index] = plot.ownerId;
+      if (plot.ownerName) plotNames[plot.index] = plot.ownerName;
       plotReserved[plot.index] = plot.reserved;
       if (ownerChanged || !plot.ownerId) syncPlotDinos(plot.index);
       refreshRemotePickaxes();
@@ -488,13 +688,16 @@ function startGame(): void {
     },
     notice: (m) => {
       if (m.code === 'mine_weak_pickaxe' && mineTarget >= 0) rockField.rejectHit(mineTarget);
-      toast(m.text, m.error);
+      // These come with their own banners, overlays or effects.
+      if (m.code === 'knocked_out' || m.code === 'dino_stolen' || m.code === 'dino_won' || m.code === 'vault_stolen_from_you') return;
+      toast(m.text, m.error || m.code === 'intruder');
     },
     selfInventory: (inv) => {
       myDinos = inv.dinos;
       myFossils = inv.fossils;
       myDust = inv.boneDust;
       myPower = inv.power;
+      refreshSquad(net?.sessionId ?? '');
       shopBought = inv.shopBought;
       setHud({ dinos: inv.dinos, fossils: inv.fossils, boneDust: inv.boneDust, power: inv.power });
     },
@@ -502,6 +705,7 @@ function startGame(): void {
       if (!dinoSeenAt.has(id)) dinoSeenAt.set(id, performance.now());
       dinosByPlayer.set(id, list);
       for (let i = 0; i < plotOwner.length; i++) if (plotOwner[i] === id) syncPlotDinos(i);
+      refreshSquad(id);
     },
     shopDay: (day) => dinoShop.setDay(day),
     fossilFound: (m) => {
@@ -573,6 +777,12 @@ function stopGame(): void {
   net?.stop();
   net = null;
   resetPlots();
+  mobField.clear();
+  squads.clear();
+  combatOf.clear();
+  engagedUntil.clear();
+  myKo = false;
+  applyRegion('volcano');
   meView?.dispose();
   meView = null;
   for (const r of remoteViews.values()) r.view.dispose();
@@ -599,6 +809,93 @@ function onOwnedChanged(): void {
   setHud({ capacity: capacity() });
 }
 
+
+// ---------- Combat events ----------
+const _hp = new THREE.Vector3();
+const _hp2 = new THREE.Vector3();
+function onHit(h: import('@qztycoon/shared').HitMessage): void {
+  const selfId = net?.sessionId ?? '';
+  const targetRegion = net?.mobs.get(h.target)?.region ?? regionOfPlayer(h.target);
+  if (targetRegion !== myRegion) return;
+  const tp = entityPos(h.target, _hp);
+  const side = classifyHit(h, selfId);
+  if (tp) {
+    const dmg = damageText(side, h.damage);
+    fx.text(dmg.text, dmg.color, tp.x + (Math.random() - 0.5) * 0.6, tp.y + 1.1, tp.z);
+    fx.burst(tp.x, tp.y, tp.z, side === 'taken' ? 0xff4d5e : side === 'squad' ? 0xffa13a : 0xffe08a, 6, 3.2, 0.16, 0.5);
+  }
+  if (net?.mobs.has(h.target)) mobField.onHit(h.target);
+  if (net?.mobs.has(h.attacker)) mobField.onAttack(h.attacker);
+  else if (h.kind === 'player' && h.attacker !== selfId && tp) {
+    const rv = remoteViews.get(h.attacker);
+    rv?.view.faceToward(tp.x, tp.z);
+    rv?.view.swing();
+  }
+  if (h.kind === 'squad' && tp) squads.lunge(h.attacker, h.dino, tp.x, tp.z);
+  if (h.killed && h.kind !== 'mob') squads.celebrate(h.attacker);
+  if (side === 'taken') {
+    hitPulse = 1;
+    if (selfId) noteEngaged(selfId);
+  }
+  if (!net?.mobs.has(h.attacker)) noteEngaged(h.attacker);
+  if (!net?.mobs.has(h.target)) noteEngaged(h.target);
+}
+
+function onKnockout(k: import('@qztycoon/shared').KnockoutMessage): void {
+  const selfId = net?.sessionId ?? '';
+  const p = entityPos(k.victim, _hp);
+  if (p) {
+    // A cartoon cloud with little stars.
+    fx.burst(p.x, 1, p.z, 0xffffff, 16, 2.4, 0.55, 1.0, 1.8);
+    fx.burst(p.x, 1.4, p.z, 0xffd23f, 10, 4, 0.2, 0.9);
+    fx.text('POOF!', '#ffffff', p.x, p.y + 1.4, p.z);
+  }
+  const by = nameOf(k.by);
+  const dinoName = k.stolenDino ? (DINO_BY_ID.get(k.stolenDino)?.name ?? 'a dino') : '';
+  const dinoColor = k.stolenDino ? RARITY_INFO[DINO_BY_ID.get(k.stolenDino)?.rarity ?? 'common'].color : 0xee4266;
+  if (k.victim === selfId) {
+    myKo = true;
+    combatHud.ko = { by, until: performance.now() + RESPAWN_MS };
+    pushCombat(true);
+    if (k.stolenDino) {
+      showBanner(`${by} took your ${dinoName}!`, 0xee4266);
+      const dir = _hp2.set(Math.sin(myRot), 0, Math.cos(myRot)).multiplyScalar(-1);
+      squads.runAway(k.stolenDino, myDinos[k.stolenDino] ?? 1, myPos.x, myPos.z, dir.x + (Math.random() - 0.5), dir.z + (Math.random() - 0.5), (x, z) => fx.burst(x, 1, z, 0xffffff, 14, 2.4, 0.5, 0.9, 1.6));
+    }
+    if (k.lostOre > 0) toast(`You dropped ${k.lostOre} ore`, true);
+  } else {
+    const rv = remoteViews.get(k.victim);
+    if (rv) rv.view.root.visible = false;
+    if (k.by === selfId) {
+      if (k.stolenDino) showBanner(`You won ${nameOf(k.victim)}'s ${dinoName}!`, dinoColor);
+      if (k.lostOre > 0) toast(`+${k.lostOre} ore from ${nameOf(k.victim)}`);
+      squads.celebrate(selfId);
+    }
+  }
+}
+
+function onVaultStolen(m: import('@qztycoon/shared').VaultStolenMessage): void {
+  const selfId = net?.sessionId ?? '';
+  const view = plotViews[m.plot];
+  if (!view) return;
+  const vault = view.stations.vaultWorld(new THREE.Vector3());
+  const thiefName = nameOf(m.thief);
+  fx.burst(vault.x, vault.y, vault.z, 0xffd23f, 18, 5, 0.22, 0.9);
+  fx.text(`-${formatCash(m.amount)}`, '#ff4d5e', vault.x, vault.y + 1, vault.z);
+  if (m.thief === selfId) {
+    const to = centerOf('cash-counter');
+    if (to) flyCoins(project(vault), to, 8);
+    toast(`You stole ${formatCash(m.amount)} from ${plotViews[m.plot] ? (plotOwnerName(m.plot) || 'a vault') : 'a vault'}!`);
+  } else if (plotOwner[m.plot] === selfId) {
+    toast(`${thiefName} stole ${formatCash(m.amount)} from your vault!`, true);
+    showBanner(`${thiefName} robbed your vault!`, 0xee4266);
+  }
+}
+const plotNames: string[] = [];
+function plotOwnerName(i: number): string {
+  return plotNames[i] ?? '';
+}
+
 // ---------- Mining: press on a rock (within range) and hold to keep swinging ----------
 const pointer = new THREE.Vector2();
 const pickRay = new THREE.Raycaster();
@@ -610,27 +907,97 @@ function rockUnderPointer(): number {
   pickRay.setFromCamera(pointer, camera);
   return rockField.pick(pickRay.ray);
 }
+// Combat: press on a mob or player and hold to keep swinging at it.
+let attackHolding = false;
+let attackTarget: string | null = null;
+let lastAttackAt = 0;
+let lastCloseToast = 0;
+const _cands: HitCandidate[] = [];
+const _sphere = new THREE.Sphere();
+const _hitPt = new THREE.Vector3();
+/** Living mobs and other players in my region (positions are what is drawn now). */
+function combatants(): HitCandidate[] {
+  mobField.candidates(_cands);
+  for (const [id, rv] of remoteViews) {
+    if (Number.isNaN(rv.lastX) || regionOfPlayer(id) !== myRegion || combatOf.get(id)?.ko) continue;
+    _cands.push({ kind: 'player', id, x: rv.lastX, z: rv.lastZ, radius: 0.7, cy: 1.0, pickR: 0.9 });
+  }
+  return _cands;
+}
+function combatPick(): HitCandidate | null {
+  pickRay.setFromCamera(pointer, camera);
+  let best: HitCandidate | null = null;
+  let bestT = Infinity;
+  for (const c of combatants()) {
+    _sphere.center.set(c.x, c.cy ?? 1, c.z);
+    _sphere.radius = c.pickR ?? 0.9;
+    if (!pickRay.ray.intersectSphere(_sphere, _hitPt)) continue;
+    const t = pickRay.ray.origin.distanceTo(_hitPt);
+    if (t < bestT) {
+      bestT = t;
+      best = c;
+    }
+  }
+  if (best) {
+    // A rock in front of it wins.
+    const rock = rockField.pick(pickRay.ray);
+    if (rock >= 0 && pickRay.ray.origin.distanceTo(rockField.position(rock, _v)) < bestT) return null;
+  }
+  return best;
+}
 function setPointer(e: PointerEvent): void {
   const r = canvas.getBoundingClientRect();
   pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
 }
 input.dragFilter = (e) => {
-  if (!net || !meView || interactor.current || e.button !== 0) return false;
+  if (!net || !meView || myKo || interactor.current || e.button !== 0) return false;
   setPointer(e);
-  return rockUnderPointer() >= 0;
+  return combatPick() !== null || rockUnderPointer() >= 0;
 };
 canvas.addEventListener('pointerdown', (e) => {
-  if (!net || !meView || interactor.current || e.button !== 0) return;
+  if (!net || !meView || myKo || interactor.current || e.button !== 0) return;
   setPointer(e);
-  if (rockUnderPointer() >= 0) mineHolding = true;
+  const c = combatPick();
+  if (c) {
+    attackHolding = true;
+    attackTarget = c.id;
+    mineHolding = false;
+  } else if (rockUnderPointer() >= 0) mineHolding = true;
 });
 canvas.addEventListener('pointermove', setPointer);
 window.addEventListener('pointerup', () => {
   mineHolding = false;
+  attackHolding = false;
 });
 window.addEventListener('blur', () => {
   mineHolding = false;
+  attackHolding = false;
 });
+
+function updateAttack(now: number): void {
+  if (!attackHolding || !net || !meView || myKo) return;
+  const pick = combatPick();
+  if (pick) attackTarget = pick.id;
+  const live = attackTarget ? combatants().find((c) => c.id === attackTarget) : undefined;
+  if (!live) {
+    attackHolding = false;
+    return;
+  }
+  const d = decideAttack(live, myPos.x, myPos.z);
+  if (d.action === 'too_far') {
+    if (now - lastCloseToast > 1500) {
+      lastCloseToast = now;
+      toast('Get closer to hit it', true);
+    }
+    return;
+  }
+  if (d.action !== 'attack' || !canSwing(now, lastAttackAt)) return;
+  lastAttackAt = now;
+  myRot = Math.atan2(live.x - myPos.x, live.z - myPos.z);
+  meView.swing();
+  net.attack(d.target);
+  noteEngaged(net.sessionId ?? '');
+}
 
 function updateMining(now: number): void {
   if (!mineHolding || !net || !meView) return;
@@ -680,6 +1047,69 @@ function updateArrow(): void {
 }
 const _push = { x: 0, z: 0 };
 
+
+// ---------- Per-frame combat views ----------
+const previewPos = new THREE.Vector3();
+let devPreview = false;
+const _ownerPose = { x: 0, z: 0, rotY: 0 };
+function poseOfOwner(owner: string): { x: number; z: number; rotY: number } | null {
+  if (owner === net?.sessionId || (devPreview && owner === 'dev')) {
+    _ownerPose.x = devPreview ? previewPos.x : myPos.x;
+    _ownerPose.z = devPreview ? previewPos.z : myPos.z;
+    _ownerPose.rotY = devPreview ? previewRot : myRot;
+    return _ownerPose;
+  }
+  const rv = remoteViews.get(owner);
+  if (!rv || Number.isNaN(rv.lastX)) return null;
+  _ownerPose.x = rv.lastX;
+  _ownerPose.z = rv.lastZ;
+  _ownerPose.rotY = rv.lastRot;
+  return _ownerPose;
+}
+let previewRot = 0;
+/** Hide players in other regions, show HP bars and squads where fights happen. */
+function syncCombatViews(now: number): void {
+  const selfId = net?.sessionId ?? '';
+  const mineHere = isMineRegion(myRegion);
+  for (const [id, rv] of remoteViews) {
+    const st = combatOf.get(id);
+    const here = (st?.region ?? 'volcano') === myRegion;
+    rv.view.root.visible = here && !st?.ko;
+    rv.view.setHp(here && st && st.maxHp > 0 && (mineHere || st.hp < st.maxHp) ? st.hp / st.maxHp : null);
+  }
+  for (const [id, st] of combatOf) {
+    const here = st.region === myRegion;
+    const fighting = mineHere || (engagedUntil.get(id) ?? 0) > now;
+    squads.setVisible(id, here && fighting && !st.ko && (id === selfId || remoteViews.has(id)));
+  }
+}
+/** Borders: other players' bordered plots are solid squares for us. */
+const _bpush = { x: 0, z: 0 };
+function pushOutOfBorders(): void {
+  for (let i = 0; i < PLOT_COUNT; i++) {
+    if (i === myPlot || !(plotOwner[i] || plotReserved[i]) || !plotOwned[i]?.has('borders')) continue;
+    const l = plotLayout(i);
+    if (pushOutOfPlotSquare(myPos.x, myPos.z, l.x, l.z, l.rotY, PLOT_SIZE / 2 + 0.2, _bpush)) {
+      myPos.x = _bpush.x;
+      myPos.z = _bpush.z;
+    }
+  }
+}
+void FENCE_HALF;
+function updateCombatHud(dt: number): void {
+  if (!hud && !devPreview) return;
+  const px = devPreview ? previewPos.x : myPos.x;
+  const pz = devPreview ? previewPos.z : myPos.z;
+  const plot = myRegion === 'volcano' ? plotAt(px, pz) : -1;
+  combatHud.pvp = pvpStatus(myRegion, plot, myPlot, plot >= 0 && !!(plotOwner[plot] || plotReserved[plot]), plot >= 0 && !!plotOwned[plot]?.has('borders'));
+  hitPulse = Math.max(0, hitPulse - dt * 3);
+  combatHud.vignette = Math.max(lowHpVignette(combatHud.hp, combatHud.maxHp), hitPulse * 0.55);
+  const boss = isMineRegion(myRegion) ? mobField.boss() : null;
+  const near = boss && boss.alive && Math.hypot(boss.x - px, boss.z - pz) < 45 && mineLayer(myRegion, pz) === 3;
+  combatHud.boss = near && boss ? { name: boss.name, hp: boss.hp, maxHp: boss.maxHp } : null;
+  pushCombat();
+}
+
 // ---------- Frame loop ----------
 const vel = { x: 0, z: 0 };
 const pose: Pose = { x: 0, y: 0, z: 0, rotY: 0 };
@@ -694,18 +1124,18 @@ function frame(): void {
   if (net && meView) {
     followCam.orbit(input.consumeYaw(), input.consumePitch());
     followCam.zoom(input.consumeZoom());
-    const moving = input.getVelocity(followCam.yaw, vel);
+    const moving = !myKo && input.getVelocity(followCam.yaw, vel);
     if (moving) {
-      // Stay on the island and slide around the volcano instead of walking into it.
-      const onIsland = clampToIsland(myPos.x + vel.x * dt, myPos.z + vel.z * dt);
-      const outside = pushOutOfVolcano(onIsland.x, onIsland.z);
-      pushOutOfCircles(outside.x, outside.z, rockField.circles, ROCK_COLLIDE_RADIUS, _push);
+      // Stay inside the region (island circle + volcano, or the mine's walls and rock pillars).
+      const inside = collideRegion(myRegion, myPos.x + vel.x * dt, myPos.z + vel.z * dt);
+      pushOutOfCircles(inside.x, inside.z, rockField.circles, ROCK_COLLIDE_RADIUS, _push);
       myPos.x = _push.x;
       myPos.z = _push.z;
       myRot = Math.atan2(vel.x, vel.z);
     }
-    // Jump + gravity (the island is flat for now: ground is y = 0).
-    if (input.consumeJump() && myPos.y <= 0.001) myVy = JUMP_SPEED;
+    if (myRegion === 'volcano') pushOutOfBorders();
+    // Jump + gravity (flat ground at y = 0).
+    if (input.consumeJump() && !myKo && myPos.y <= 0.001) myVy = JUMP_SPEED;
     if (myPos.y > 0 || myVy > 0) {
       myVy -= GRAVITY * dt;
       myPos.y += myVy * dt;
@@ -714,7 +1144,11 @@ function frame(): void {
         myVy = 0;
       }
     }
-    updateMining(now);
+    if (!myKo) {
+      updateMining(now);
+      updateAttack(now);
+    }
+    meView.root.visible = !myKo;
     meView.setPose(myPos.x, myPos.y, myPos.z, myRot);
     meView.update(dt, moving ? PLAYER_WALK_SPEED : 0, myPos.y > 0.05);
     net.sendMove(now, myPos.x, myPos.y, myPos.z, myRot);
@@ -741,13 +1175,20 @@ function frame(): void {
       }
       rv.lastX = pose.x;
       rv.lastZ = pose.z;
+      rv.lastRot = pose.rotY;
       rv.view.setPose(pose.x, pose.y, pose.z, pose.rotY);
       rv.view.update(dt, rv.speed, pose.y > 0.05);
     }
   }
 
   const time = now / 1000;
+  if (!showcase) syncCombatViews(now);
   island.update(time, camera);
+  mine.update(time, camera, myRegion === 'volcano_mine' ? (net && meView ? myPos : previewPos) : null);
+  cave.update(time);
+  mobField.update(dt, now, time, !devPreview);
+  squads.update(dt, time, poseOfOwner);
+  portalButtons.update(dt, time, camera);
   rockField.update(dt, camera);
   fx.update(dt);
   for (let i = 0; i < plotViews.length; i++) {
@@ -758,11 +1199,12 @@ function frame(): void {
   tickShiny(time);
   dinoShop.update(dt, time, camera);
   boneFx.update(dt);
-  interactor.active = !!(net && meView) && panel === 'none';
+  interactor.active = !!(net && meView) && panel === 'none' && !myKo;
   const hovered = interactor.update(net && meView ? myPos : null);
   infoCard.update(hovered, camera);
   updateDinoTag(hovered);
   updateArrow();
+  updateCombatHud(dt);
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -815,6 +1257,27 @@ if (import.meta.env.DEV) {
       get power() {
         return myPower;
       },
+      get region() {
+        return myRegion;
+      },
+      get hp() {
+        return combatHud.hp;
+      },
+      get maxHp() {
+        return combatHud.maxHp;
+      },
+      get squad() {
+        return [...mySquad];
+      },
+      get ko() {
+        return myKo;
+      },
+      get mobs() {
+        return [...(net?.mobs.values() ?? [])].map((m) => {
+          const p = mobField.position(m.id, new THREE.Vector3());
+          return { id: m.id, kind: m.kind, alive: m.alive, x: p?.x ?? NaN, z: p?.z ?? NaN, hp: m.hp };
+        });
+      },
       get chat() {
         return chatLines.map((l) => (l.system ? l.text : `${l.name}: ${l.text}`));
       },
@@ -822,13 +1285,130 @@ if (import.meta.env.DEV) {
   });
 }
 
+
+/**
+ * Dev preview of the mine, no server needed: ?preview=mine (or ?dinos=mine). A dwarf with a squad
+ * patrols the mine while the mobs wander and take fake hits. `&at=<z>` parks the dwarf at a depth
+ * (try 12, 52, 90) and `&yaw=<radians>` turns the camera.
+ */
+function createMinePreview(q: URLSearchParams): Showcase {
+  devPreview = true;
+  applyRegion('volcano_mine');
+  const origin = REGIONS.volcano_mine.origin;
+  const ids = ['tyrannosaurus', 'triceratops', 'stegosaurus', 'velociraptor', 'pteranodon'].filter((id) => DINO_BY_ID.has(id));
+  const squadIds = (ids.length >= 3 ? ids : DINOS.slice(-5).map((d) => d.id)).slice(0, 5);
+  const copies = (id: string) => 1 + (id.length % 6);
+  const dinos: Record<string, number> = {};
+  for (const id of squadIds) dinos[id] = copies(id);
+  myDinos = dinos;
+  const mobIds: string[] = [];
+  for (const sp of MOB_SPAWNS) {
+    const def = MOBS[sp.kind];
+    mobField.setMob({ id: sp.id, kind: sp.kind, region: sp.region, buffer: new SnapshotBuffer(100), hp: def.hp * 0.8, maxHp: def.hp, alive: true, target: '' });
+    mobField.setPose(sp.id, sp.x, sp.z, 0);
+    mobIds.push(sp.id);
+  }
+  meView?.dispose();
+  const dwarf = new PlayerView('Tester', 0x44aaff, false);
+  dwarf.setPickaxe(4);
+  scene.add(dwarf.root);
+  meView = null;
+  const ownedSquad = squadIds;
+  const power = ownedSquad.reduce((p, id) => p + (DINO_BY_ID.get(id) ? 1500 * copies(id) : 0), 0);
+  combatOf.set('dev', { region: 'volcano_mine', hp: Math.round(maxHpFor(power) * 0.7), maxHp: maxHpFor(power), ko: false, squad: ownedSquad, squadPower: power });
+  squads.setSquad('dev', ownedSquad, copies);
+  squads.setVisible('dev', true);
+  Object.assign(combatHud, { hp: Math.round(maxHpFor(power) * 0.7), maxHp: maxHpFor(power), squadPower: power, strength: strengthFor(power), squad: ownedSquad, inMine: true });
+  hud = { status: 'connected', playerCount: 2, name: 'Tester', plot: 0, toasts: [], cash: 12345, carried: { obsidian: 6, ruby: 2 }, mined: {}, capacity: 20, power: 8800, boneDust: 175, dinos, fossils: {}, panel: q.get('panel') === 'squad' ? 'squad' : 'none', combat: { ...combatHud }, banner: null };
+  const at = q.get('at');
+  let z = at !== null ? Number(at) : 6;
+  let dir = 1;
+  const yaw = Number(q.get('yaw') ?? 0);
+  previewPos.set(origin.x, 0, origin.z + z);
+  followCam.yaw = Math.PI + yaw;
+  followCam.distance = 12;
+  followCam.pitch = Number(q.get('pitch') ?? 0.42);
+  followCam.snapTo(previewPos);
+  let hitClock = 0;
+  let step = 0;
+  const _p = new THREE.Vector3();
+  return {
+    rigs: [],
+    names: [],
+    update: (dt, t) => {
+      if (at === null) {
+        z += dir * 7 * dt;
+        if (z > 112) dir = -1;
+        if (z < 4) dir = 1;
+      }
+      previewRot = dir > 0 ? 0 : Math.PI;
+      previewPos.set(origin.x + Math.sin(t * 0.5) * (at === null ? 1.5 : 0), 0, origin.z + z);
+      dwarf.setPose(previewPos.x, 0, previewPos.z, previewRot);
+      dwarf.update(dt, at === null ? 7 : 0, false);
+      if (at === null) followCam.yaw = Math.PI + (dir > 0 ? 0 : Math.PI) + Math.sin(t * 0.2) * 0.5;
+      followCam.update(dt, previewPos);
+      mobIds.forEach((id, i) => {
+        const sp = MOB_SPAWNS[i]!;
+        const a = t * (sp.kind === 'cave_bat' ? 1.1 : 0.5) + i * 1.7;
+        const r = sp.kind === 'lava_golem' ? 3 : 2.5;
+        mobField.setPose(id, sp.x + Math.cos(a) * r, sp.z + Math.sin(a) * r, -a + Math.PI);
+      });
+      hitClock += dt;
+      if (hitClock > 0.9) {
+        hitClock = 0;
+        step++;
+        const nearby = MOB_SPAWNS.map((sp, i) => ({ sp, i })).sort((a, b) => Math.abs(a.sp.z - z - origin.z) - Math.abs(b.sp.z - z - origin.z))[0]!;
+        const id = nearby.sp.id;
+        if (mobField.position(id, _p)) {
+          mobField.onHit(id);
+          const mine = step % 3 !== 0;
+          const dmg = damageText(mine ? 'mine' : 'squad', 12 + (step % 9));
+          fx.text(dmg.text, dmg.color, _p.x, _p.y + 1.2, _p.z);
+          fx.burst(_p.x, _p.y, _p.z, 0xffe08a, 6, 3, 0.16, 0.5);
+          if (!mine) squads.lunge('dev', squadIds[step % squadIds.length], _p.x, _p.z);
+          else dwarf.swing();
+          if (step % 4 === 0) mobField.onAttack(id);
+          if (step % 7 === 0) {
+            const dm = damageText('taken', 8);
+            fx.text(dm.text, dm.color, previewPos.x, 2.4, previewPos.z);
+          }
+        }
+        if (step % 17 === 0) {
+          const def = MOBS.magma_slime;
+          mobField.setMob({ id: 'vm_slime_1', kind: 'magma_slime', region: 'volcano_mine', buffer: new SnapshotBuffer(100), hp: 0, maxHp: def.hp, alive: false, target: '' });
+        } else if (step % 17 === 3) {
+          const def = MOBS.magma_slime;
+          mobField.setMob({ id: 'vm_slime_1', kind: 'magma_slime', region: 'volcano_mine', buffer: new SnapshotBuffer(100), hp: def.hp, maxHp: def.hp, alive: true, target: '' });
+        }
+      }
+      void camera;
+    },
+  };
+}
+
 // Dev-only art review (no login or server needed). See dev/showcase.ts:
 //   ?dinos=all|every|<body>  models   ?dinos=herd  a roaming plot   ?dinos=dex|lab|hud  the UI with fake data
 let showcase: Showcase | null = null;
-const devMode = import.meta.env.DEV ? new URLSearchParams(location.search).get('dinos') : null;
+const devMode = import.meta.env.DEV
+  ? (new URLSearchParams(location.search).get('dinos') ?? (new URLSearchParams(location.search).get('preview') === 'mine' ? 'mine' : null))
+  : null;
 if (devMode !== null) {
   const q = new URLSearchParams(location.search);
-  if (devMode === 'shop') {
+  if (devMode === 'mine') {
+    showcase = createMinePreview(q);
+  } else if (devMode === 'cave') {
+    const portal = PORTALS[0]!;
+    const len = Math.hypot(portal.x, portal.z);
+    showcase = {
+      rigs: [],
+      names: [],
+      update: (_dt, t, cam) => {
+        const a = 0.5 + Math.sin(t * 0.3) * 0.2;
+        cam.position.set(portal.x + (portal.x / len) * 13 + Math.cos(a) * 3, 6, portal.z + (portal.z / len) * 13 - 2);
+        cam.lookAt(portal.x, 3, portal.z);
+      },
+    };
+  } else if (devMode === 'shop') {
     const dx = DINO_SHOP_POS.x;
     const dz = DINO_SHOP_POS.z;
     const len = Math.hypot(dx, dz);
@@ -864,7 +1444,7 @@ if (devMode !== null) {
         if (i % 7 === 0) dinos[d.id] = 1 + (i % 10);
         else if (i % 5 === 0) fossils[d.id] = 1 + (i % piecesNeeded(d.id));
       });
-      hud = { status: 'connected', playerCount: 3, name: 'Tester', plot: 0, toasts: [], cash: 12345, carried: {}, mined: {}, capacity: 10, power: 8800, boneDust: 175, dinos, fossils, panel: devMode === 'dex' ? 'dex' : devMode === 'lab' ? 'lab' : 'none', banner: devMode === 'hud' ? { id: 1, text: 'New dino! Stegosaurus · Legendary · +1,000 power', color: 0xf5a623 } : null };
+      hud = { status: 'connected', playerCount: 3, name: 'Tester', plot: 0, toasts: [], cash: 12345, carried: {}, mined: {}, capacity: 10, power: 8800, boneDust: 175, dinos, fossils, panel: devMode === 'dex' ? 'dex' : devMode === 'lab' ? 'lab' : 'none', combat: defaultCombat(), banner: devMode === 'hud' ? { id: 1, text: 'New dino! Stegosaurus · Legendary · +1,000 power', color: 0xf5a623 } : null };
       myDinos = dinos;
       myFossils = fossils;
     }

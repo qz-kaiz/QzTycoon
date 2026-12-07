@@ -27,10 +27,13 @@ export interface HoverButtonOptions {
   size?: number;
   /** When locked, only grey the coin out and keep its own icon (no padlock). */
   keepIconWhenLocked?: boolean;
+  /** Red variant for hostile actions (stealing). */
+  danger?: boolean;
 }
 
 const RADIUS = 0.95;
 const READY_RIM = new THREE.Color(PALETTE.gold);
+const DANGER_RIM = new THREE.Color(0xff3a4a);
 const LOCKED_RIM = new THREE.Color(0x8d8d8d);
 const FLASH_RIM = new THREE.Color(0xff2a3a);
 
@@ -56,7 +59,7 @@ export class HoverButton {
 
   constructor(private readonly opts: HoverButtonOptions) {
     this.label = opts.label;
-    this.rimMat = new THREE.MeshStandardMaterial({ color: PALETTE.gold, emissive: PALETTE.gold, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
+    this.rimMat = new THREE.MeshStandardMaterial({ color: opts.danger ? 0xff3a4a : PALETTE.gold, emissive: opts.danger ? 0xff3a4a : PALETTE.gold, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
     this.faceTex = new THREE.CanvasTexture(document.createElement('canvas'));
     this.faceTex.colorSpace = THREE.SRGBColorSpace;
     // Cylinder cap UVs are a quarter-turn off once the coin is stood up; turn the art upright.
@@ -90,8 +93,9 @@ export class HoverButton {
     if (state === this.state && label === this.label) return;
     this.state = state;
     this.label = label;
-    this.rimMat.color.copy(state === 'ready' ? READY_RIM : LOCKED_RIM);
-    this.rimMat.emissive.copy(state === 'ready' ? READY_RIM : LOCKED_RIM);
+    const ready = this.opts.danger ? DANGER_RIM : READY_RIM;
+    this.rimMat.color.copy(state === 'ready' ? ready : LOCKED_RIM);
+    this.rimMat.emissive.copy(state === 'ready' ? ready : LOCKED_RIM);
     this.drawFace();
   }
 
@@ -152,7 +156,7 @@ export class HoverButton {
     if (this.flashT > 0) {
       this.flashT = Math.max(0, this.flashT - dt);
       const k = this.flashT / 0.5;
-      this.rimMat.emissive.copy(this.state === 'ready' ? READY_RIM : LOCKED_RIM).lerp(FLASH_RIM, k);
+      this.rimMat.emissive.copy(this.state === 'ready' ? (this.opts.danger ? DANGER_RIM : READY_RIM) : LOCKED_RIM).lerp(FLASH_RIM, k);
       this.rimMat.emissiveIntensity = Math.max(this.rimMat.emissiveIntensity, k * 1.4);
     }
     // Beam from the ground (local y = -y) to the coin.
@@ -167,9 +171,9 @@ export class HoverButton {
     c.width = c.height = 256;
     const g = c.getContext('2d')!;
     const ready = this.state === 'ready';
-    g.fillStyle = ready ? '#ff8a2a' : '#6f6f6f';
+    g.fillStyle = ready ? (this.opts.danger ? '#d92b3a' : '#ff8a2a') : '#6f6f6f';
     g.fillRect(0, 0, 256, 256);
-    g.fillStyle = ready ? '#ffb15e' : '#8a8a8a';
+    g.fillStyle = ready ? (this.opts.danger ? '#ff6b78' : '#ffb15e') : '#8a8a8a';
     g.beginPath();
     g.arc(128, 128, 112, 0, Math.PI * 2);
     g.fill();
@@ -181,7 +185,7 @@ export class HoverButton {
     g.globalAlpha = 1;
     g.font = '900 44px system-ui, sans-serif';
     g.lineWidth = 8;
-    g.strokeStyle = ready ? '#8a3b12' : '#3d3d3d';
+    g.strokeStyle = ready ? (this.opts.danger ? '#5a0f18' : '#8a3b12') : '#3d3d3d';
     g.strokeText(this.label, 128, 190);
     g.fillStyle = '#fff';
     g.fillText(this.label, 128, 190);

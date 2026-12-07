@@ -6,8 +6,18 @@ import {
   INTERPOLATION_DELAY_MS,
   ROOM,
   S2C,
+  type AttackMessage,
   type BoughtMessage,
   type BuyMessage,
+  type HitMessage,
+  type KnockoutMessage,
+  type MobLootMessage,
+  type MobStateShape,
+  type PortalMessage,
+  type SetSquadMessage,
+  type StealVaultMessage,
+  type TeleportMessage,
+  type VaultStolenMessage,
   type ChatMessage,
   type ChatSendMessage,
   type CollectedMessage,
@@ -36,6 +46,28 @@ export interface RemotePlayer {
   name: string;
   color: number;
   buffer: SnapshotBuffer;
+}
+
+/** A player's combat-related state (everyone's, from the synced state). */
+export interface CombatState {
+  region: string;
+  hp: number;
+  maxHp: number;
+  ko: boolean;
+  squad: string[];
+  squadPower: number;
+}
+
+/** A mob with its interpolation buffer and the last synced fields. */
+export interface MobTrack {
+  id: string;
+  kind: string;
+  region: string;
+  buffer: SnapshotBuffer;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  target: string;
 }
 
 export type OreRecord = Partial<Record<OreId, number>>;
@@ -91,6 +123,16 @@ export interface NetEvents {
   dinoGained(msg: DinoGainedMessage): void;
   /** Recent lines, once per join (replace what's shown). */
   chatHistory(lines: ChatMessage[]): void;
+  /** Any player's region / hp / ko / squad changed (also once per player on join). `self` is true for us. */
+  playerCombat(id: string, st: CombatState, self: boolean): void;
+  /** A mob appeared or one of its synced fields changed (hp, alive, target). */
+  mobChanged(mob: MobTrack): void;
+  mobRemoved(id: string): void;
+  teleport(msg: TeleportMessage): void;
+  hit(msg: HitMessage): void;
+  knockout(msg: KnockoutMessage): void;
+  mobLoot(msg: MobLootMessage): void;
+  vaultStolen(msg: VaultStolenMessage): void;
 }
 
 const WAKING_AFTER_MS = 3000;
@@ -98,6 +140,7 @@ const SEND_INTERVAL_MS = 1000 / CLIENT_SEND_HZ;
 
 export class NetClient {
   readonly remotes = new Map<string, RemotePlayer>();
+  readonly mobs = new Map<string, MobTrack>();
   private room: Room | null = null;
   private stopped = false;
   private attempt = 0;
@@ -111,6 +154,8 @@ export class NetClient {
   private invKey = '';
   private shopDayKey = '';
   private readonly dinoKeys = new Map<string, string>();
+  private readonly combatKeys = new Map<string, string>();
+  private readonly mobKeys = new Map<string, string>();
 
   constructor(
     private readonly token: string,
@@ -206,6 +251,9 @@ export class NetClient {
     this.invKey = '';
     this.shopDayKey = '';
     this.dinoKeys.clear();
+    this.combatKeys.clear();
+    this.mobKeys.clear();
+    for (const id of [...this.mobs.keys()]) this.removeMob(id);
     room.onStateChange((state) => this.syncState(state as unknown as SyncState, room.sessionId));
 
     room.onMessage(S2C.NOTICE, (m: NoticeMessage) => this.events.notice(m));
@@ -214,6 +262,14 @@ export class NetClient {
     room.onMessage(S2C.COLLECTED, (m: CollectedMessage) => this.events.collected(m));
     room.onMessage(S2C.FOSSIL_FOUND, (m: FossilFoundMessage) => this.events.fossilFound(m));
     room.onMessage(S2C.DINO_GAINED, (m: DinoGainedMessage) => this.events.dinoGained(m));
+    room.onMessage(S2C.TELEPORT, (m: TeleportMessage) => {
+      this.lastSent = null;
+      this.events.teleport(m);
+    });
+    room.onMessage(S2C.HIT, (m: HitMessage) => this.events.hit(m));
+    room.onMessage(S2C.KNOCKOUT, (m: KnockoutMessage) => this.events.knockout(m));
+    room.onMessage(S2C.MOB_LOOT, (m: MobLootMessage) => this.events.mobLoot(m));
+    room.onMessage(S2C.VAULT_STOLEN, (m: VaultStolenMessage) => this.events.vaultStolen(m));
     room.onMessage(S2C.CHAT, (m: ChatMessage) => this.events.chat(m));
     room.onMessage(S2C.CHAT_HISTORY, (m: ChatMessage[]) => this.events.chatHistory(m));
 
@@ -294,6 +350,32 @@ export class NetClient {
     this.room?.send(C2S.BUY_DINO, msg);
   }
 
+  /** Hit a mob (id) or player (session id) with the pickaxe. */
+  attack(target: string): void {
+    const msg: AttackMessage = { target };
+    this.room?.send(C2S.ATTACK, msg);
+  }
+
+  setSquad(ids: string[]): void {
+    const msg: SetSquadMessage = { ids };
+    this.room?.send(C2S.SET_SQUAD, msg);
+  }
+
+  enterPortal(id: string): void {
+    const msg: PortalMessage = { id };
+    this.room?.send(C2S.ENTER_PORTAL, msg);
+  }
+
+  stealVault(plot: number): void {
+    const msg: StealVaultMessage = { plot };
+    this.room?.send(C2S.STEAL_VAULT, msg);
+  }
+
+  private removeMob(id: string): void {
+    if (this.mobs.delete(id)) this.events.mobRemoved(id);
+    this.mobKeys.delete(id);
+  }
+
   private syncState(state: SyncState, selfId: string): void {
     const plots = state.plots;
     for (let i = 0; plots && i < plots.length; i++) {
@@ -335,8 +417,20 @@ export class NetClient {
         this.dinoKeys.set(key, key2);
         this.events.playerDinos(key, Object.entries(dinos));
       }
+      const squad = toArray(p.squad);
+      const ck = `${p.region}|${p.hp}|${p.maxHp}|${p.ko}|${p.squadPower}|${squad.join(',')}`;
+      if (this.combatKeys.get(key) !== ck) {
+        this.combatKeys.set(key, ck);
+        this.events.playerCombat(
+          key,
+          { region: p.region || 'volcano', hp: p.hp ?? 0, maxHp: p.maxHp ?? 0, ko: !!p.ko, squad, squadPower: p.squadPower ?? 0 },
+          key === selfId,
+        );
+      }
     });
     for (const k of [...this.dinoKeys.keys()]) if (!seen.has(k)) this.dinoKeys.delete(k);
+    for (const k of [...this.combatKeys.keys()]) if (!seen.has(k)) this.combatKeys.delete(k);
+    this.syncMobs(state);
     const me = state.players?.get(selfId);
     if (me) {
       const dinos = toRecord(me.dinos) as Record<string, number>;
@@ -355,6 +449,33 @@ export class NetClient {
         this.events.selfStats({ cash: me.cash ?? 0, carried, mined });
       }
     }
+  }
+
+  private syncMobs(state: SyncState): void {
+    const mobs = state.mobs as unknown as { forEach?(cb: (m: MobStateShape, key: string) => void): void } | undefined;
+    if (!mobs?.forEach) return;
+    const now = performance.now();
+    const seen = new Set<string>();
+    mobs.forEach((m, key) => {
+      seen.add(key);
+      let t = this.mobs.get(key);
+      if (!t) {
+        t = { id: key, kind: m.kind, region: m.region, buffer: new SnapshotBuffer(INTERPOLATION_DELAY_MS), hp: m.hp, maxHp: m.maxHp, alive: m.alive, target: m.target };
+        this.mobs.set(key, t);
+      }
+      t.buffer.push(now, m.x, 0, m.z, m.rotY);
+      const k = `${m.kind}|${m.region}|${m.hp}|${m.maxHp}|${m.alive}|${m.target}`;
+      if (this.mobKeys.get(key) === k) return;
+      this.mobKeys.set(key, k);
+      t.kind = m.kind;
+      t.region = m.region;
+      t.hp = m.hp;
+      t.maxHp = m.maxHp;
+      t.alive = m.alive;
+      t.target = m.target;
+      this.events.mobChanged(t);
+    });
+    for (const id of [...this.mobs.keys()]) if (!seen.has(id)) this.removeMob(id);
   }
 
   sendChat(text: string): void {
@@ -380,6 +501,7 @@ export class NetClient {
 type SyncPlayer = PlayerStateShape & { carried?: unknown; mined?: unknown; dinos?: unknown; fossils?: unknown };
 interface SyncState {
   shopDay?: string;
+  mobs?: unknown;
   players?: { get(id: string): SyncPlayer | undefined };
   plots?: ArrayLike<PlotStateShape>;
   rocks?: ArrayLike<RockStateShape>;
