@@ -1,4 +1,8 @@
 import { PLOT_SLOTS, UPGRADE_BY_ID, UPGRADES, type OreId } from '@qztycoon/shared';
+import { buildEnchanter } from './enchanter';
+import { buildSaddleWorkshop } from './saddleWorkshop';
+import { buildTower } from './tower';
+import { buildWeaponRack } from './weaponRack';
 import { buildAutoCollector } from './autoCollector';
 import { buildConveyor } from './conveyor';
 import { buildDropper } from './dropper';
@@ -37,6 +41,16 @@ export function buildModelFor(id: string): MachineModel | null {
   if (id.startsWith('pickaxe_')) return buildPickaxeBench(tierOf(id));
   if (id.startsWith('backpack_')) return buildBackpackBench(tierOf(id));
   if (id === 'conveyor') return at ? buildConveyor(at.x, at.z) : null;
+  if (id === 'enchanter') return buildEnchanter();
+  if (id === 'saddle_workshop') return buildSaddleWorkshop();
+  if (id === 'war_hammer') return buildWeaponRack(false);
+  if (id === 'crossbow') return buildWeaponRack(true);
+  if (def?.dropperOre && slot.startsWith('tower_')) {
+    // One floor per dropper in the chain, bought in order.
+    const chain = UPGRADES.filter((u) => u.slot === slot && u.dropperOre);
+    const floors = chain.findIndex((u) => u.id === id) + 1;
+    return buildTower(chain.map((u) => u.dropperOre as OreId), floors, def.dropperRate ?? 1);
+  }
   if (def?.dropperOre) return buildDropper(def.dropperOre as OreId, def.dropperRate ?? 1, (at?.z ?? 0) > 6 ? 3.6 : 1.1);
   if (id === 'fossil_lab') return buildFossilLab();
   if (id === 'washer') return buildWasher();
