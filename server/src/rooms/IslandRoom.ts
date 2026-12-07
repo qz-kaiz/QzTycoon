@@ -4,7 +4,6 @@ import {
   CLOSE_CODE,
   ORES,
   ROCK_COUNT,
-  ROCK_RESPAWN_MS,
   SAVE_INTERVAL_MS,
   rockLayout,
   UPGRADE_BY_ID,
@@ -12,8 +11,31 @@ import {
   type BoughtMessage,
   type CollectedMessage,
   type OreId,
-  type SaveDataV2,
+  type SaveData,
+  type AttackMessage,
   type DinoGainedMessage,
+  type HitMessage,
+  type KnockoutMessage,
+  type MobLootMessage,
+  type TeleportMessage,
+  type VaultStolenMessage,
+  type RegionId,
+  INTRUDER_ALERT_MS,
+  MOBS,
+  MOB_SPAWNS,
+  PLAYER_RADIUS,
+  REGIONS,
+  RESPAWN_MS,
+  SQUAD_ATTACK_MS,
+  SQUAD_RANGE,
+  cleanSquad,
+  hasBorders,
+  maxHp,
+  pickaxeDamage,
+  playerHitDamage,
+  rockRespawnMs,
+  squadPower as calcSquadPower,
+  theftAllowed,
   type FossilFoundMessage,
   type DinoIdMessage,
   BUTTON_RANGE,
@@ -28,6 +50,7 @@ import {
   SERVER_TICK_HZ,
   SPAWN_RADIUS,
   plotLayout,
+  isOnPlot,
   type ChatMessage,
   type CorrectPositionMessage,
   type IslandAuthData,
@@ -35,25 +58,43 @@ import {
   type NoticeMessage,
 } from '@qztycoon/shared';
 import type { AuthService } from '../auth/service.js';
-import { IslandState, PlayerState, PlotState, RockState } from '../schema/IslandState.js';
+import { IslandState, MobState, PlayerState, PlotState, RockState } from '../schema/IslandState.js';
 import { SaveQueue, hasPlotData, type SaveStore } from '../saves/saveStore.js';
 import { MemoryStore } from '../auth/store.js';
 import {
-  addTo,
+  capacityOf,
   checkBuy,
   createPlotRuntime,
   depositOre,
   fillMap,
   mineRock,
   respawnRocks,
+  totalOf,
   tickPlot,
   toRecord,
   type PlotRuntime,
 } from '../systems/economy.js';
-import { buyDino, craftPiece, findFossil, powerOf, reviveDino } from '../systems/dinos.js';
+import { buyDino, craftPiece, findFossil, mobFossil, powerOf, reviveDino } from '../systems/dinos.js';
 import { nearSlot, upgradeSlot } from '../systems/stations.js';
 import { ChatLimiter, ChatLog, prepareChat } from '../systems/chat.js';
 import { PlotRegistry } from '../systems/plots.js';
+import {
+  applyDamage,
+  attackReady,
+  borderBlocks,
+  canHitMob,
+  canHitPlayer,
+  checkPortal,
+  checkVaultSteal,
+  inMeleeRange,
+  plotAt,
+  regenHp,
+  scaleHp,
+  squadDamage,
+  stealDino,
+  transferOre,
+} from '../systems/combat.js';
+import { createMob, damageMob, tickMob, type Mob, type MobTarget } from '../systems/mobs.js';
 import {
   RateLimiter,
   applyMove,
@@ -77,6 +118,20 @@ interface PlayerRuntime {
   readOnly: boolean;
   /** Rocks broken by hand since the last fossil piece. */
   sinceFossil: number;
+  attackLimiter: RateLimiter;
+  /** Current combat target (mob id or session id) for squad attacks. */
+  target: string;
+  lastAttackAt: number;
+  lastSquadAt: number;
+  /** Last time this player took or dealt damage (regen waits REGEN_DELAY_MS after it). */
+  lastCombatAt: number;
+  koAt: number;
+  koBy: string;
+  /** Surface spawn (plot or ring) used when respawning on the island. */
+  spawn: { x: number; z: number };
+  lastBordersNoticeAt: number;
+  /** Last intruder alert per plot index. */
+  intruderAt: Map<number, number>;
 }
 
 interface PlotData {
@@ -97,6 +152,7 @@ interface Detached {
   sinceFossil: number;
   shopDay: string;
   shopBought: string[];
+  squad: string[];
 }
 
 const FULL_NOTICE_MS = 3000;
@@ -142,6 +198,20 @@ const NOTICE_TEXT: Record<NoticeCode, string> = {
   shop_not_in_shop: "That dino isn't in today's shop.",
   shop_already_bought: "You already bought that today. Come back tomorrow!",
   shop_too_poor: 'Not enough cash for that dino.',
+  attack_too_far: 'Too far away to hit that.',
+  attack_no_pvp: "You can't fight here. Only the volcano mine and plots without borders allow PvP.",
+  squad_in_mine: "You can't change your squad inside the mine.",
+  squad_saved: 'Squad saved!',
+  portal_too_far: 'Walk closer to the cave entrance.',
+  knocked_out: 'You were knocked out!',
+  dino_stolen: 'A dino of yours was taken!',
+  dino_won: 'You won a dino!',
+  vault_stolen_from_you: 'Someone stole from your vault! Buy Plot Borders to be safe.',
+  vault_steal_too_far: 'Get closer to that vault.',
+  vault_steal_protected: "That plot has borders. You can't steal from it.",
+  vault_steal_cooldown: 'That vault was robbed recently. Try again later.',
+  intruder: 'Someone is on your plot!',
+  plot_has_borders: 'That plot has borders. Only its owner can enter.',
 };
 
 /**
@@ -181,6 +251,13 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private plotRuntime = new Map<number, PlotRuntime>();
   private detached = new Map<string, Detached>();
   private rockRespawnAt: number[] = [];
+  private mobs = new Map<string, Mob>();
+  private vaultStolenAt = new Map<number, number>();
+  /** Clock (tests replace it to fast-forward). */
+  timeSource: () => number = Date.now;
+  private now(): number {
+    return this.timeSource();
+  }
   private lastTickAt = 0;
   private lastSaveSweepAt = 0;
   /** Random source for fossil finds (tests replace it). */
@@ -188,7 +265,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
 
   override onCreate(): void {
     this.state = new IslandState();
-    this.state.shopDay = shopDay(Date.now());
+    this.state.shopDay = shopDay(this.now());
     this.saveQueue = new SaveQueue(this.saveStore);
     for (let i = 0; i < ROCK_COUNT; i++) {
       const rock = new RockState();
@@ -205,10 +282,24 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       this.state.plots.push(plot);
     }
     this.plots = new PlotRegistry([...this.state.plots]);
-    this.startedAt = Date.now();
+    this.startedAt = this.now();
     this.lastTickAt = this.startedAt;
     this.lastSaveSweepAt = this.startedAt;
-    this.setSimulationInterval(() => this.tick(Date.now()), 1000 / SERVER_TICK_HZ);
+    for (const spawn of MOB_SPAWNS) {
+      const mob = createMob(spawn);
+      this.mobs.set(spawn.id, mob);
+      const ms = new MobState();
+      ms.id = mob.id;
+      ms.kind = spawn.kind;
+      ms.region = spawn.region;
+      ms.x = mob.x;
+      ms.z = mob.z;
+      ms.hp = mob.hp;
+      ms.maxHp = mob.maxHp;
+      ms.alive = true;
+      this.state.mobs.set(mob.id, ms);
+    }
+    this.setSimulationInterval(() => this.tick(this.now()), 1000 / SERVER_TICK_HZ);
 
     this.onMessage(C2S.MOVE, (client, message: unknown) => this.handleMove(client, message));
     this.onMessage(C2S.CLAIM_PLOT, (client, message: unknown) => this.handleClaim(client, message));
@@ -220,6 +311,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.onMessage(C2S.REVIVE, (client, message: unknown) => this.handleRevive(client, message));
     this.onMessage(C2S.CRAFT_PIECE, (client, message: unknown) => this.handleCraft(client, message));
     this.onMessage(C2S.BUY_DINO, (client, message: unknown) => this.handleBuyDino(client, message));
+    this.onMessage(C2S.ATTACK, (client, message: unknown) => this.handleAttack(client, message));
+    this.onMessage(C2S.SET_SQUAD, (client, message: unknown) => this.handleSetSquad(client, message));
+    this.onMessage(C2S.ENTER_PORTAL, (client, message: unknown) => this.handlePortal(client, message));
+    this.onMessage(C2S.STEAL_VAULT, (client, message: unknown) => this.handleStealVault(client, message));
   }
 
   override async onDispose(): Promise<void> {
@@ -238,6 +333,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.lastTickAt = now;
 
     respawnRocks(this.state.rocks, this.rockRespawnAt, now);
+    this.tickCombat(now, dt);
 
     const today = shopDay(now);
     if (today !== this.state.shopDay) {
@@ -322,9 +418,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     plot.furnace.clear();
   }
 
-  private buildSave(p: Detached, plotIndex: number, plot: PlotData | null): SaveDataV2 {
+  private buildSave(p: Detached, plotIndex: number, plot: PlotData | null): SaveData {
     return {
-      v: 2,
+      v: 3,
+      squad: [...p.squad],
       cash: p.cash,
       owned: plot?.owned ?? [],
       mined: { ...p.mined },
@@ -363,6 +460,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       sinceFossil: rt.sinceFossil,
       shopDay: this.state.shopDay,
       shopBought: [...player.shopBought],
+      squad: [...player.squad],
     };
   }
 
@@ -389,7 +487,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     // Progress: fresher copy from a held plot, else the database.
     const held = this.detached.get(accountId);
     this.detached.delete(accountId);
-    let save: SaveDataV2 | null = null;
+    let save: SaveData | null = null;
     let readOnly = false;
     if (held) {
       readOnly = held.readOnly;
@@ -452,13 +550,19 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       fillIdMap(player.fossils, base.fossils);
       player.boneDust = base.boneDust;
       if (base.shopDay === this.state.shopDay) for (const id of base.shopBought) player.shopBought.push(id);
+      for (const id of base.squad) player.squad.push(id);
     }
     player.power = powerOf(player.dinos);
+    player.region = 'volcano';
+    player.maxHp = maxHp(0);
+    player.hp = player.maxHp;
+    this.refreshSquad(player);
+    player.hp = player.maxHp;
     this.state.players.set(client.sessionId, player);
 
     this.runtime.set(client.sessionId, {
       accountId,
-      motion: createMotion(spawn.x, spawn.y, spawn.z, rotY, Date.now()),
+      motion: createMotion(spawn.x, spawn.y, spawn.z, rotY, this.now()),
       limiter: new RateLimiter(CLIENT_SEND_HZ * 2),
       actionLimiter: new RateLimiter(4),
       chatLimiter: new ChatLimiter(),
@@ -467,6 +571,16 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       pending,
       readOnly,
       sinceFossil: base?.sinceFossil ?? 0,
+      attackLimiter: new RateLimiter(20),
+      target: '',
+      lastAttackAt: 0,
+      lastSquadAt: 0,
+      lastCombatAt: 0,
+      koAt: 0,
+      koBy: '',
+      spawn: { x: spawn.x, z: spawn.z },
+      lastBordersNoticeAt: 0,
+      intruderAt: new Map(),
     });
     if (held && restored >= 0) this.notify(client, 'plot_restored', false);
     else if (save && (loadedPlotData || pending || save.cash > 0 || Object.keys(save.mined).length > 0)) {
@@ -488,7 +602,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const player = this.state.players.get(sessionId);
     if (rt && player) {
       this.savePlayer(sessionId);
-      const index = this.plots.release({ sessionId, accountId: rt.accountId }, Date.now());
+      const index = this.plots.release({ sessionId, accountId: rt.accountId }, this.now());
       // A held plot keeps producing; its owner's other progress waits here until they return or it expires.
       if (index >= 0) this.detached.set(rt.accountId, this.snapshotPlayer(player, rt));
     }
@@ -500,7 +614,8 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const rt = this.runtime.get(client.sessionId);
     const player = this.state.players.get(client.sessionId);
     if (!rt || !player) return;
-    if (!rt.actionLimiter.allow(Date.now())) return;
+    if (!rt.actionLimiter.allow(this.now())) return;
+    if (!this.onSurface(player)) return;
     const index = (message as { plot?: unknown } | null)?.plot;
     const result = this.plots.claim(
       {
@@ -532,9 +647,11 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const rt = this.runtime.get(client.sessionId);
     const player = this.state.players.get(client.sessionId);
     if (!rt || !player) return;
-    const now = Date.now();
+    if (player.ko) return;
+    const now = this.now();
     const plot = player.plot >= 0 ? this.state.plots[player.plot] : undefined;
     const out = mineRock({
+      region: player.region as RegionId,
       rock: (message as { rock?: unknown } | null)?.rock,
       x: rt.motion.x,
       z: rt.motion.z,
@@ -551,7 +668,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       this.notify(client, out.code, true);
       return;
     }
-    if (out.broke) this.rockRespawnAt[out.msg.rock] = now + ROCK_RESPAWN_MS;
+    if (out.broke) this.rockRespawnAt[out.msg.rock] = now + rockRespawnMs(out.msg.rock);
     client.send(S2C.MINED, out.msg);
     if (out.broke) {
       const found = findFossil(player, rt, out.msg.ore, this.rand);
@@ -568,7 +685,11 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const rt = this.runtime.get(client.sessionId);
     const player = this.state.players.get(client.sessionId);
     if (!rt || !player) return null;
-    if (!rt.actionLimiter.allow(Date.now())) return null;
+    if (!rt.actionLimiter.allow(this.now())) return null;
+    if (!this.onSurface(player)) {
+      this.notify(client, 'station_too_far', true);
+      return null;
+    }
     const plot = player.plot >= 0 ? this.state.plots[player.plot] : undefined;
     if (!plot) {
       this.notify(client, 'need_plot', true);
@@ -619,6 +740,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     plot.owned.push(check.id);
     const msg: BoughtMessage = { plot: plot.index, id: check.id };
     this.broadcast(S2C.BOUGHT, msg);
+    if (UPGRADE_BY_ID.get(check.id)?.borders) this.pushOutIntruders(plot.index);
   }
 
   /** Revive/craft: rate limit, own plot, near the Fossil Lab. */
@@ -633,6 +755,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
 
   private announceDino(client: Client, player: PlayerState, id: string, level: number, how: DinoGainedMessage['how']): void {
     player.power = powerOf(player.dinos);
+    this.refreshSquad(player);
     const msg: DinoGainedMessage = { player: client.sessionId, id, level, how };
     this.broadcast(S2C.DINO_GAINED, msg);
     const name = DINO_BY_ID.get(id)?.name ?? id;
@@ -662,7 +785,11 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const rt = this.runtime.get(client.sessionId);
     const player = this.state.players.get(client.sessionId);
     if (!rt || !player) return;
-    if (!rt.actionLimiter.allow(Date.now())) return;
+    if (!rt.actionLimiter.allow(this.now())) return;
+    if (!this.onSurface(player)) {
+      this.notify(client, 'station_too_far', true);
+      return;
+    }
     if (Math.hypot(rt.motion.x - DINO_SHOP_POS.x, rt.motion.z - DINO_SHOP_POS.z) > BUTTON_RANGE) {
       this.notify(client, 'station_too_far', true);
       return;
@@ -682,7 +809,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     if (!rt || !player) return;
     const text = prepareChat((message as { text?: unknown } | null)?.text);
     if (text === null) return;
-    if (!rt.chatLimiter.allow(Date.now())) {
+    if (!rt.chatLimiter.allow(this.now())) {
       this.notify(client, 'chat_slow', true);
       return;
     }
@@ -695,8 +822,8 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.broadcast(S2C.CHAT, line);
   }
 
-  private notify(client: Client, code: NoticeCode, error: boolean): void {
-    const msg: NoticeMessage = { code, error, text: NOTICE_TEXT[code] };
+  private notify(client: Client, code: NoticeCode, error: boolean, text?: string): void {
+    const msg: NoticeMessage = { code, error, text: text ?? NOTICE_TEXT[code] };
     client.send(S2C.NOTICE, msg);
   }
 
@@ -704,10 +831,17 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const rt = this.runtime.get(client.sessionId);
     const player = this.state.players.get(client.sessionId);
     if (!rt || !player) return;
-    const now = Date.now();
+    const now = this.now();
     if (!rt.limiter.allow(now)) return; // over rate: drop silently
+    if (player.ko) return;
 
-    const result = applyMove(rt.motion, message, now);
+    const region = player.region as RegionId;
+    let borderHit = false;
+    const result = applyMove(rt.motion, message, now, region, (x, z) => {
+      if (region !== 'volcano') return false;
+      borderHit = borderBlocks(x, z, player.plot, (i) => this.plotHasBorders(i));
+      return borderHit;
+    });
     if (!result.ok) {
       const correction: CorrectPositionMessage = {
         x: rt.motion.x,
@@ -715,11 +849,384 @@ export class IslandRoom extends Room<{ state: IslandState }> {
         z: rt.motion.z,
       };
       client.send(S2C.CORRECT_POSITION, correction);
+      if (borderHit && now - rt.lastBordersNoticeAt >= 3000) {
+        rt.lastBordersNoticeAt = now;
+        this.notify(client, 'plot_has_borders', true);
+      }
       return;
     }
     player.x = result.x;
     player.y = result.y;
     player.z = result.z;
     player.rotY = result.rotY;
+    if (region === 'volcano') this.checkIntruder(player, rt, now);
+  }
+
+  private plotHasBorders(index: number): boolean {
+    const plot = this.state.plots[index];
+    return !!plot && hasBorders(plot.owned);
+  }
+
+  private onSurface(player: PlayerState): boolean {
+    return player.region === 'volcano' && !player.ko;
+  }
+
+  /** Tells a plot's online owner that someone stepped onto their unprotected plot. */
+  private checkIntruder(player: PlayerState, rt: PlayerRuntime, now: number): void {
+    const index = plotAt(player.x, player.z);
+    if (index < 0 || index === player.plot) return;
+    const plot = this.state.plots[index];
+    if (!plot || !plot.ownerId || hasBorders(plot.owned)) return;
+    if (now - (rt.intruderAt.get(index) ?? 0) < INTRUDER_ALERT_MS && rt.intruderAt.has(index)) return;
+    rt.intruderAt.set(index, now);
+    const owner = this.clients.getById(plot.ownerId);
+    if (owner) this.notify(owner, 'intruder', true, `${player.name} is on your plot!`);
+  }
+
+  /** Players standing on a plot that just got borders are moved to its spawn point. */
+  private pushOutIntruders(plotIndex: number): void {
+    const layout = plotLayout(plotIndex);
+    this.state.players.forEach((p) => {
+      if (p.region !== 'volcano' || p.plot === plotIndex || !isOnPlot(plotIndex, p.x, p.z)) return;
+      this.placePlayer(p.id, 'volcano', layout.spawnX, layout.spawnZ);
+    });
+  }
+
+  /** Moves a player (portal, respawn, push-out): state, motion and a TELEPORT message. */
+  private placePlayer(sessionId: string, region: RegionId, x: number, z: number): void {
+    const rt = this.runtime.get(sessionId);
+    const player = this.state.players.get(sessionId);
+    if (!rt || !player) return;
+    player.region = region;
+    player.x = x;
+    player.y = 0;
+    player.z = z;
+    rt.motion = createMotion(x, 0, z, player.rotY, this.now());
+    const msg: TeleportMessage = { region, x, y: 0, z };
+    this.clients.getById(sessionId)?.send(S2C.TELEPORT, msg);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Squads, portals, combat
+  // -------------------------------------------------------------------------------------------
+
+  /** Recomputes the squad (owned dinos only), its power and max HP after anything changed. */
+  private refreshSquad(player: PlayerState): void {
+    const squad = cleanSquad([...player.squad], (id) => (player.dinos.get(id) ?? 0) > 0);
+    player.squad.clear();
+    for (const id of squad) player.squad.push(id);
+    player.squadPower = calcSquadPower(squad, toIdRecord(player.dinos));
+    const newMax = maxHp(player.squadPower);
+    if (!player.ko) player.hp = scaleHp(player.hp, player.maxHp, newMax);
+    player.maxHp = newMax;
+  }
+
+  private handleSetSquad(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player) return;
+    if (!rt.actionLimiter.allow(this.now())) return;
+    if (REGIONS[player.region as RegionId]?.kind === 'mine') {
+      this.notify(client, 'squad_in_mine', true);
+      return;
+    }
+    const ids = (message as { ids?: unknown } | null)?.ids;
+    const squad = cleanSquad(ids, (id) => (player.dinos.get(id) ?? 0) > 0);
+    player.squad.clear();
+    for (const id of squad) player.squad.push(id);
+    this.refreshSquad(player);
+    this.notify(client, 'squad_saved', false);
+  }
+
+  private handlePortal(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player) return;
+    if (!rt.actionLimiter.allow(this.now())) return;
+    const res = checkPortal(
+      { region: player.region as RegionId, x: rt.motion.x, z: rt.motion.z, ko: player.ko },
+      (message as { id?: unknown } | null)?.id,
+    );
+    if (!res.ok) {
+      if (res.code !== 'ignore') this.notify(client, res.code, true);
+      return;
+    }
+    rt.target = '';
+    this.placePlayer(client.sessionId, res.portal.to, res.portal.toX, res.portal.toZ);
+  }
+
+  private combatant(p: PlayerState) {
+    return { id: p.id, region: p.region as RegionId, x: p.x, z: p.z, ko: p.ko };
+  }
+
+  /** Resolves a target id to a live mob or player this attacker may hit right now (range not checked). */
+  private resolveTarget(attacker: PlayerState, id: string): { mob: Mob } | { player: PlayerState } | { refused: 'attack_no_pvp' } | null {
+    const mob = this.mobs.get(id);
+    if (mob) return canHitMob(this.combatant(attacker), { region: mob.region, alive: mob.alive }) ? { mob } : null;
+    const other = this.state.players.get(id);
+    if (!other) return null;
+    const ok = canHitPlayer(this.combatant(attacker), this.combatant(other), (i) => this.plotHasBorders(i));
+    if (ok.ok) return { player: other };
+    return ok.code === 'attack_no_pvp' ? { refused: 'attack_no_pvp' } : null;
+  }
+
+  private handleAttack(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player || player.ko) return;
+    const now = this.now();
+    if (!rt.attackLimiter.allow(now)) return;
+    const id = (message as Partial<AttackMessage> | null)?.target;
+    if (typeof id !== 'string' || id.length > 64) return;
+    if (!attackReady(now, rt.lastAttackAt)) return;
+    const found = this.resolveTarget(player, id);
+    if (!found) return;
+    if ('refused' in found) {
+      rt.lastAttackAt = now;
+      this.notify(client, found.refused, true);
+      return;
+    }
+    const tx = 'mob' in found ? found.mob.x : found.player.x;
+    const tz = 'mob' in found ? found.mob.z : found.player.z;
+    const radius = 'mob' in found ? found.mob.def.radius : PLAYER_RADIUS;
+    if (!inMeleeRange(Math.hypot(player.x - tx, player.z - tz), radius)) {
+      rt.lastAttackAt = now;
+      this.notify(client, 'attack_too_far', true);
+      return;
+    }
+    rt.lastAttackAt = now;
+    rt.lastCombatAt = now;
+    rt.target = id;
+    const plot = player.plot >= 0 ? this.state.plots[player.plot] : undefined;
+    const damage = playerHitDamage(pickaxeDamage(plot ? plot.owned : []), player.squadPower);
+    this.strike(player, found, damage, 'player', undefined, now);
+  }
+
+  /** Lands damage from a player (pickaxe or squad) on a mob or another player. */
+  private strike(
+    attacker: PlayerState,
+    target: { mob: Mob } | { player: PlayerState },
+    damage: number,
+    kind: 'player' | 'squad',
+    dino: string | undefined,
+    now: number,
+  ): void {
+    if ('mob' in target) {
+      const mob = target.mob;
+      const killed = damageMob(mob, damage, attacker.id, now);
+      this.syncMob(mob);
+      this.sendHit({ attacker: attacker.id, target: mob.id, damage, kind, dino, hp: mob.hp, killed });
+      if (killed) this.mobKilled(mob, attacker);
+      return;
+    }
+    const victim = target.player;
+    const vrt = this.runtime.get(victim.id);
+    const res = applyDamage(victim.hp, damage);
+    victim.hp = res.hp;
+    if (vrt) {
+      vrt.lastCombatAt = now;
+      // Their squad fights back.
+      if (!res.killed) vrt.target = attacker.id;
+    }
+    this.sendHit({ attacker: attacker.id, target: victim.id, damage, kind, dino, hp: res.hp, killed: res.killed });
+    if (res.killed) this.knockOut(victim, attacker, attacker.id, now);
+  }
+
+  private sendHit(h: { attacker: string; target: string; damage: number; kind: HitMessage['kind']; dino?: string | undefined; hp: number; killed: boolean }): void {
+    const msg: HitMessage = { attacker: h.attacker, target: h.target, damage: h.damage, kind: h.kind, hp: Math.round(h.hp * 10) / 10, killed: h.killed };
+    if (h.dino) msg.dino = h.dino;
+    this.broadcast(S2C.HIT, msg);
+  }
+
+  private syncMob(mob: Mob): void {
+    const ms = this.state.mobs.get(mob.id);
+    if (!ms) return;
+    ms.x = mob.x;
+    ms.z = mob.z;
+    ms.rotY = Math.round(mob.rotY * 100) / 100;
+    ms.hp = mob.hp;
+    ms.alive = mob.alive;
+    ms.target = mob.target;
+  }
+
+  private mobKilled(mob: Mob, killer: PlayerState): void {
+    const def = mob.def;
+    const client = this.clients.getById(killer.id);
+    killer.cash += def.cash;
+    const loot: MobLootMessage = { mob: mob.id, cash: def.cash };
+    client?.send(S2C.MOB_LOOT, loot);
+    const rt = this.runtime.get(killer.id);
+    if (rt && rt.target === mob.id) rt.target = '';
+    if (this.rand() < def.fossilChance) {
+      const found = mobFossil(killer, def.fossilOdds, this.rand);
+      client?.send(S2C.FOSSIL_FOUND, found);
+    }
+    if (def.boss) this.systemChat(`${killer.name} defeated the ${def.name}!`);
+  }
+
+  /** A player ran out of HP: ore, dino theft, KNOCKOUT broadcast, respawn timer. */
+  private knockOut(victim: PlayerState, killer: PlayerState | null, byId: string, now: number): void {
+    const vrt = this.runtime.get(victim.id);
+    if (!vrt || victim.ko) return;
+    victim.ko = true;
+    victim.hp = 0;
+    vrt.koAt = now;
+    vrt.target = '';
+    vrt.koBy = killer ? killer.name : (MOBS[this.mobs.get(byId)?.def.kind ?? 'magma_slime'].name);
+    const krt = killer ? this.runtime.get(killer.id) : undefined;
+    if (krt) krt.target = '';
+
+    const room = killer ? Math.max(0, capacityOf(this.plotOwned(killer)) - totalOf(killer.carried)) : 0;
+    const lostOre = transferOre(victim.carried, killer ? killer.carried : null, room);
+
+    const msg: KnockoutMessage = { victim: victim.id, by: byId, lostOre };
+    // Only a player hit gets here (canHitPlayer already required a PvP context); the 3x rule decides theft.
+    if (killer && theftAllowed(killer.squadPower, victim.squadPower, victim.squad.length)) {
+      const squad = [...victim.squad];
+      const theft = stealDino(victim.dinos, squad, killer.dinos, this.rand);
+      if (theft) {
+        victim.squad.clear();
+        for (const id of squad) victim.squad.push(id);
+        if (theft.dust > 0) killer.boneDust += theft.dust;
+        victim.power = powerOf(victim.dinos);
+        killer.power = powerOf(killer.dinos);
+        this.refreshSquad(victim);
+        this.refreshSquad(killer);
+        msg.stolenDino = theft.id;
+        const name = DINO_BY_ID.get(theft.id)?.name ?? theft.id;
+        const vc = this.clients.getById(victim.id);
+        if (vc) this.notify(vc, 'dino_stolen', true, `${killer.name} took your ${name}!`);
+        const kc = this.clients.getById(killer.id);
+        if (kc) this.notify(kc, 'dino_won', false, `You won ${victim.name}'s ${name}!`);
+        this.systemChat(`${killer.name} took ${victim.name}'s ${name}!`);
+      }
+    }
+    this.broadcast(S2C.KNOCKOUT, msg);
+  }
+
+  private plotOwned(p: PlayerState): string[] {
+    const plot = p.plot >= 0 ? this.state.plots[p.plot] : undefined;
+    return plot ? [...plot.owned] : [];
+  }
+
+  /** Per-tick combat: mobs, squad attacks, respawns and regeneration. */
+  private tickCombat(now: number, dt: number): void {
+    // Mobs
+    const targets: MobTarget[] = [];
+    this.state.players.forEach((p) => targets.push({ id: p.id, region: p.region as RegionId, x: p.x, z: p.z, ko: p.ko }));
+    for (const mob of this.mobs.values()) {
+      const events = tickMob(mob, targets, now, dt, this.rand);
+      for (const ev of events) {
+        if (ev.kind !== 'attack') continue;
+        const victim = this.state.players.get(ev.target);
+        if (!victim || victim.ko) continue;
+        const vrt = this.runtime.get(victim.id);
+        const res = applyDamage(victim.hp, ev.damage);
+        victim.hp = res.hp;
+        if (vrt) vrt.lastCombatAt = now;
+        this.sendHit({ attacker: mob.id, target: victim.id, damage: ev.damage, kind: 'mob', hp: res.hp, killed: res.killed });
+        if (res.killed) this.knockOut(victim, null, mob.id, now);
+      }
+      this.syncMob(mob);
+      const ms = this.state.mobs.get(mob.id);
+      if (ms && ms.hp !== mob.hp) ms.hp = mob.hp;
+    }
+
+    this.runtime.forEach((rt, sessionId) => {
+      const player = this.state.players.get(sessionId);
+      if (!player) return;
+      if (player.ko) {
+        if (now - rt.koAt >= RESPAWN_MS) this.respawn(player, rt, now);
+        return;
+      }
+      player.hp = regenHp(player.hp, player.maxHp, rt.lastCombatAt, now, dt);
+      this.squadAttack(player, rt, now);
+    });
+  }
+
+  private squadAttack(player: PlayerState, rt: PlayerRuntime, now: number): void {
+    if (player.squad.length === 0 || now - rt.lastSquadAt < SQUAD_ATTACK_MS) return;
+    const dist = (t: { x: number; z: number }) => Math.hypot(player.x - t.x, player.z - t.z);
+    let target: { mob: Mob } | { player: PlayerState } | null = null;
+    if (rt.target) {
+      const found = this.resolveTarget(player, rt.target);
+      if (found && !('refused' in found) && dist('mob' in found ? found.mob : found.player) <= SQUAD_RANGE) target = found;
+      else rt.target = '';
+    }
+    if (!target) {
+      let best = Infinity;
+      for (const mob of this.mobs.values()) {
+        if (mob.target !== player.id || !canHitMob(this.combatant(player), { region: mob.region, alive: mob.alive })) continue;
+        const d = dist(mob);
+        if (d <= SQUAD_RANGE && d < best) {
+          best = d;
+          target = { mob };
+        }
+      }
+      if (target) rt.target = target.mob.id;
+    }
+    if (!target) return;
+    rt.lastSquadAt = now;
+    rt.lastCombatAt = now;
+    const squad = [...player.squad];
+    const dino = squad[Math.min(squad.length - 1, Math.floor(this.rand() * squad.length))];
+    this.strike(player, target, squadDamage(squad, player.dinos), 'squad', dino, now);
+  }
+
+  private respawn(player: PlayerState, rt: PlayerRuntime, now: number): void {
+    player.ko = false;
+    player.hp = player.maxHp;
+    rt.lastCombatAt = now;
+    const region = player.region as RegionId;
+    const def = REGIONS[region];
+    let x: number;
+    let z: number;
+    let to: RegionId = region;
+    if (def.kind === 'mine') {
+      x = def.spawn.x;
+      z = def.spawn.z;
+    } else {
+      to = 'volcano';
+      const plot = player.plot >= 0 ? plotLayout(player.plot) : null;
+      x = plot ? plot.spawnX : rt.spawn.x;
+      z = plot ? plot.spawnZ : rt.spawn.z;
+    }
+    this.placePlayer(player.id, to, x, z);
+    const client = this.clients.getById(player.id);
+    if (client) this.notify(client, 'knocked_out', true, `${rt.koBy} knocked you out! You are back on your feet.`);
+  }
+
+  private handleStealVault(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player) return;
+    const now = this.now();
+    if (!rt.actionLimiter.allow(now)) return;
+    const res = checkVaultSteal({
+      region: player.region as RegionId,
+      ko: player.ko,
+      x: rt.motion.x,
+      z: rt.motion.z,
+      thiefPlot: player.plot,
+      plot: (message as { plot?: unknown } | null)?.plot,
+      hasOwner: (i) => !!this.state.plots[i]?.ownerId || !!this.plots.reservedFor(i),
+      owned: (i) => this.state.plots[i]?.owned ?? [],
+      vault: (i) => this.state.plots[i]?.vault ?? 0,
+      lastStolenAt: (i) => this.vaultStolenAt.get(i) ?? 0,
+      now,
+    });
+    if (!res.ok) {
+      if (res.code !== 'ignore') this.notify(client, res.code, true);
+      return;
+    }
+    const plot = this.state.plots[res.plot]!;
+    plot.vault -= res.amount;
+    player.cash += res.amount;
+    this.vaultStolenAt.set(res.plot, now);
+    const stolen: VaultStolenMessage = { plot: res.plot, thief: client.sessionId, amount: res.amount };
+    this.broadcast(S2C.VAULT_STOLEN, stolen);
+    const owner = plot.ownerId ? this.clients.getById(plot.ownerId) : undefined;
+    if (owner) this.notify(owner, 'vault_stolen_from_you', true, `${player.name} stole ${Math.floor(res.amount)} from your vault! Buy Plot Borders to be safe.`);
+    this.systemChat(`${player.name} stole from ${plot.ownerName || 'someone'}'s vault!`);
   }
 }

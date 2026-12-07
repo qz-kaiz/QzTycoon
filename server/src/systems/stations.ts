@@ -1,13 +1,7 @@
 /** Plot-local to world conversion and station distance checks. */
-import { BUTTON_RANGE, PLOT_SLOTS, UPGRADE_BY_ID, plotLayout } from '@qztycoon/shared';
+import { BUTTON_RANGE, PLOT_SLOTS, UPGRADE_BY_ID, plotLocalToWorld } from '@qztycoon/shared';
 
-/** World position of plot-local (x, z): plot centre + local rotated by the plot's rotY. (Candidate for shared/logic.ts.) */
-export function plotLocalToWorld(plot: number, x: number, z: number): { x: number; z: number } {
-  const p = plotLayout(plot);
-  const c = Math.cos(p.rotY);
-  const s = Math.sin(p.rotY);
-  return { x: p.x + x * c + z * s, z: p.z - x * s + z * c };
-}
+export { plotLocalToWorld };
 
 /** World position of a named plot slot ('furnace', 'vault', or any upgrade's slot), or null. */
 export function slotWorld(plot: number, slotId: string): { x: number; z: number } | null {

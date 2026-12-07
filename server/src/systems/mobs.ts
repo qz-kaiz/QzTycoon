@@ -1,0 +1,159 @@
+/**
+ * Mob AI: idle wander, aggro, chase, melee attacks, leash and respawn. Pure over a `Mob` record
+ * (the room mirrors it into schema state) with time and randomness passed in.
+ */
+import { MOBS, PLAYER_RADIUS, collideRegion, type MobDef, type MobSpawn, type RegionId } from '@qztycoon/shared';
+
+export interface Mob {
+  id: string;
+  def: MobDef;
+  region: RegionId;
+  homeX: number;
+  homeZ: number;
+  x: number;
+  z: number;
+  rotY: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  /** Session id of the chased player, or ''. */
+  target: string;
+  respawnAt: number;
+  nextAttackAt: number;
+  returning: boolean;
+  wanderX: number;
+  wanderZ: number;
+  nextWanderAt: number;
+}
+
+export interface MobTarget {
+  id: string;
+  region: RegionId;
+  x: number;
+  z: number;
+  ko: boolean;
+}
+
+export function createMob(spawn: MobSpawn): Mob {
+  const def = MOBS[spawn.kind];
+  return {
+    id: spawn.id, def, region: spawn.region, homeX: spawn.x, homeZ: spawn.z, x: spawn.x, z: spawn.z, rotY: 0,
+    hp: def.hp, maxHp: def.hp, alive: true, target: '', respawnAt: 0, nextAttackAt: 0, returning: false,
+    wanderX: spawn.x, wanderZ: spawn.z, nextWanderAt: 0,
+  };
+}
+
+export type MobEvent =
+  | { kind: 'attack'; mob: string; target: string; damage: number }
+  | { kind: 'respawned'; mob: string };
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const WANDER_RADIUS = 2.5;
+const RETURN_SPEED_FACTOR = 1.5;
+const HOME_EPSILON = 0.4;
+
+function moveToward(m: Mob, tx: number, tz: number, speed: number, dt: number, stopDist: number): void {
+  const dx = tx - m.x;
+  const dz = tz - m.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 1e-6) return;
+  m.rotY = Math.atan2(dx, dz);
+  if (d <= stopDist) return;
+  const step = Math.min(speed * dt, d - stopDist);
+  const c = collideRegion(m.region, m.x + (dx / d) * step, m.z + (dz / d) * step);
+  m.x = round2(c.x);
+  m.z = round2(c.z);
+}
+
+/** Damages a mob. Returns true when this killed it. A hit on an idle mob makes it chase the attacker. */
+export function damageMob(m: Mob, damage: number, attackerId: string, now: number): boolean {
+  if (!m.alive) return false;
+  m.hp = Math.max(0, m.hp - damage);
+  if (m.hp <= 0) {
+    m.alive = false;
+    m.target = '';
+    m.returning = false;
+    m.respawnAt = now + m.def.respawnMs;
+    return true;
+  }
+  if (!m.target && !m.returning) m.target = attackerId;
+  return false;
+}
+
+/** Advances one mob by `dt` seconds. `players` are everyone who could be a target. */
+export function tickMob(m: Mob, players: readonly MobTarget[], now: number, dt: number, rand: () => number): MobEvent[] {
+  const events: MobEvent[] = [];
+  if (!m.alive) {
+    if (m.respawnAt > 0 && now >= m.respawnAt) {
+      m.alive = true;
+      m.hp = m.maxHp;
+      m.x = m.homeX;
+      m.z = m.homeZ;
+      m.target = '';
+      m.returning = false;
+      m.respawnAt = 0;
+      events.push({ kind: 'respawned', mob: m.id });
+    }
+    return events;
+  }
+  const def = m.def;
+  const valid = (p: MobTarget) => !p.ko && p.region === m.region;
+
+  // Heading home: ignore players until there.
+  if (m.returning) {
+    m.target = '';
+    moveToward(m, m.homeX, m.homeZ, def.speed * RETURN_SPEED_FACTOR, dt, 0);
+    if (Math.hypot(m.x - m.homeX, m.z - m.homeZ) <= HOME_EPSILON) {
+      m.x = m.homeX;
+      m.z = m.homeZ;
+      m.hp = m.maxHp;
+      m.returning = false;
+    }
+    return events;
+  }
+
+  // Keep the current target while it stays valid, else look for the nearest valid player in aggro range.
+  let target = m.target ? players.find((p) => p.id === m.target && valid(p)) : undefined;
+  if (!target) {
+    m.target = '';
+    let best = Infinity;
+    for (const p of players) {
+      if (!valid(p)) continue;
+      const d = Math.hypot(p.x - m.x, p.z - m.z);
+      if (d <= def.aggroRange && d < best) {
+        best = d;
+        target = p;
+      }
+    }
+    if (target) m.target = target.id;
+  }
+
+  // Too far from home: give up and walk back.
+  if (Math.hypot(m.x - m.homeX, m.z - m.homeZ) > def.leashRange) {
+    m.target = '';
+    m.returning = true;
+    return events;
+  }
+
+  if (target) {
+    const d = Math.hypot(target.x - m.x, target.z - m.z);
+    if (d > def.reach * 0.8) moveToward(m, target.x, target.z, def.speed, dt, def.reach * 0.8);
+    else m.rotY = Math.atan2(target.x - m.x, target.z - m.z);
+    if (d <= def.reach + PLAYER_RADIUS && now >= m.nextAttackAt) {
+      m.nextAttackAt = now + def.attackMs;
+      events.push({ kind: 'attack', mob: m.id, target: target.id, damage: def.damage });
+    }
+    return events;
+  }
+
+  // Idle: wander a little around home.
+  if (now >= m.nextWanderAt) {
+    m.nextWanderAt = now + 3000 + rand() * 3000;
+    const a = rand() * Math.PI * 2;
+    const r = rand() * WANDER_RADIUS;
+    m.wanderX = m.homeX + Math.cos(a) * r;
+    m.wanderZ = m.homeZ + Math.sin(a) * r;
+  }
+  if (Math.hypot(m.wanderX - m.x, m.wanderZ - m.z) > 0.2) moveToward(m, m.wanderX, m.wanderZ, def.speed * 0.4, dt, 0);
+  return events;
+}

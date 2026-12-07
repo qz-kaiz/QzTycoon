@@ -2,6 +2,7 @@ import { ArraySchema, MapSchema, Schema, type } from '@colyseus/schema';
 import type {
   IslandStateShape,
   PlayerStateShape,
+  MobStateShape,
   PlotStateShape,
   RockStateShape,
 } from '@qztycoon/shared';
@@ -24,6 +25,26 @@ export class PlayerState extends Schema implements PlayerStateShape {
   @type('uint32') boneDust = 0;
   @type('uint32') power = 0;
   @type(['string']) shopBought = new ArraySchema<string>();
+  @type('string') region = 'volcano';
+  @type('float32') hp = 100;
+  @type('float32') maxHp = 100;
+  @type('boolean') ko = false;
+  @type(['string']) squad = new ArraySchema<string>();
+  @type('uint32') squadPower = 0;
+}
+
+/** Field names/types mirror MobStateShape in @qztycoon/shared exactly. */
+export class MobState extends Schema implements MobStateShape {
+  @type('string') id = '';
+  @type('string') kind = '';
+  @type('string') region = 'volcano_mine';
+  @type('float32') x = 0;
+  @type('float32') z = 0;
+  @type('float32') rotY = 0;
+  @type('float32') hp = 0;
+  @type('float32') maxHp = 0;
+  @type('boolean') alive = true;
+  @type('string') target = '';
 }
 
 /** Field names/types mirror RockStateShape in @qztycoon/shared exactly. */
@@ -50,6 +71,7 @@ export class IslandState extends Schema implements IslandStateShape {
   @type({ map: PlayerState }) players = new MapSchema<PlayerState>();
   @type([PlotState]) plots = new ArraySchema<PlotState>();
   @type([RockState]) rocks = new ArraySchema<RockState>();
+  @type({ map: MobState }) mobs = new MapSchema<MobState>();
   @type('float64') serverTime = 0;
   @type('string') shopDay = '';
 }

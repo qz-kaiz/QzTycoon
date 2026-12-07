@@ -10,16 +10,17 @@ import {
   backpackCapacity,
   isUpgradeId,
   type OreId,
-  type SaveDataV2,
+  type SaveData,
   DINO_BY_ID,
   DINO_MAX_LEVEL,
+  SQUAD_SIZE,
   shopDay,
 } from '@qztycoon/shared';
 
 export interface SaveStore {
   /** Returns null when the account has no save yet. Rejects when the database is unreachable. */
-  load(accountId: string): Promise<SaveDataV2 | null>;
-  save(accountId: string, data: SaveDataV2): Promise<void>;
+  load(accountId: string): Promise<SaveData | null>;
+  save(accountId: string, data: SaveData): Promise<void>;
 }
 
 const MAX_CASH = 1e15;
@@ -66,11 +67,23 @@ function dinoCounts(v: unknown, max: number): Record<string, number> {
   return out;
 }
 
+/** Squad ids that exist, are owned, are distinct; at most SQUAD_SIZE. */
+function cleanSavedSquad(v: unknown, dinos: Record<string, number>): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(v)) return out;
+  for (const id of v) {
+    if (typeof id !== 'string' || !DINO_BY_ID.has(id) || (dinos[id] ?? 0) <= 0 || out.includes(id)) continue;
+    out.push(id);
+    if (out.length >= SQUAD_SIZE) break;
+  }
+  return out;
+}
+
 /**
- * Turns untrusted JSON (v1 or v2) into a valid SaveDataV2, or null if it is not an object at all.
+ * Turns untrusted JSON (v1, v2 or v3) into a valid SaveData, or null if it is not an object at all.
  * `today` is the current UTC day key; shop purchases are only kept when they were made today.
  */
-export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())): SaveDataV2 | null {
+export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())): SaveData | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   const owned: string[] = [];
@@ -83,8 +96,9 @@ export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())):
   if (sameDay && Array.isArray(r.shopBought)) {
     for (const id of r.shopBought) if (typeof id === 'string' && DINO_BY_ID.has(id) && !shopBought.includes(id)) shopBought.push(id);
   }
+  const dinos = dinoCounts(r.dinos, DINO_MAX_LEVEL);
   return {
-    v: 2,
+    v: 3,
     cash: num(r.cash, MAX_CASH),
     owned,
     mined: minedCounts(r.mined),
@@ -92,17 +106,18 @@ export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())):
     vault: num(r.vault, MAX_CASH),
     furnace: oreCounts(r.furnace, FURNACE_QUEUE_MAX),
     plot,
-    dinos: dinoCounts(r.dinos, DINO_MAX_LEVEL),
+    dinos,
     fossils: dinoCounts(r.fossils, 1e6),
     boneDust: Math.floor(num(r.boneDust, 1e9)),
     sinceFossil: Math.floor(num(r.sinceFossil, 1e6)),
     shopDay: sameDay ? today : '',
     shopBought,
+    squad: cleanSavedSquad(r.squad, dinos),
   };
 }
 
 /** True when the save holds plot contents (so the player should get a plot back). */
-export function hasPlotData(s: SaveDataV2): boolean {
+export function hasPlotData(s: SaveData): boolean {
   return s.plot >= 0 || s.owned.length > 0 || s.vault > 0 || Object.keys(s.furnace).length > 0;
 }
 
@@ -114,14 +129,14 @@ export type Logger = Pick<Console, 'error' | 'warn'>;
  */
 export class SaveQueue {
   private inflight = new Map<string, Promise<void>>();
-  private next = new Map<string, SaveDataV2>();
+  private next = new Map<string, SaveData>();
 
   constructor(
     private readonly store: SaveStore,
     private readonly log: Logger = console,
   ) {}
 
-  enqueue(accountId: string, data: SaveDataV2): void {
+  enqueue(accountId: string, data: SaveData): void {
     if (this.inflight.has(accountId)) {
       this.next.set(accountId, data);
       return;
@@ -129,7 +144,7 @@ export class SaveQueue {
     this.run(accountId, data);
   }
 
-  private run(accountId: string, data: SaveDataV2): void {
+  private run(accountId: string, data: SaveData): void {
     const p = Promise.resolve()
       .then(() => this.store.save(accountId, data))
       .catch((err: unknown) => {
