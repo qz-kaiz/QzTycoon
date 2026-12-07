@@ -45,7 +45,7 @@ export interface Circle {
 }
 
 /** Keep-out circles for the machines, in plot-local space (the Fossil Lab and every slot). */
-export const PLOT_AVOID: readonly Circle[] = Object.values(PLOT_SLOTS).map((s) => ({ x: s.x, z: s.z, r: 1.9 }));
+export const PLOT_AVOID: readonly Circle[] = Object.values(PLOT_SLOTS).map((s) => ({ x: s.x, z: s.z, r: 1.5 }));
 
 /** Dinos stay this far inside the plot's walls. */
 export const ROAM_MARGIN = 1.6;

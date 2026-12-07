@@ -3,7 +3,7 @@ import { DINO_BIG_LEVEL, DINO_SHINY_LEVEL, type DinoDef } from '@qztycoon/shared
 import { buildSpec, type Limb, type Spec } from './dinoBodies';
 
 /** World blocks per model unit at species scale 1 (a dwarf is about 2 blocks tall). */
-export const DINO_WORLD_SCALE = 0.32;
+export const DINO_WORLD_SCALE = 0.29;
 export const BIG_SCALE = 1.2;
 
 /** Shared across every dino: vertex colours carry the species look. */

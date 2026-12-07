@@ -59,7 +59,7 @@
 .facts dd { margin: 0; text-align: right; }
 .dText { font-size: 13px; line-height: 1.35; opacity: 0.92; margin: 2px 0; text-align: center; }
 
-.banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 15; pointer-events: none; padding: 10px 24px; font-size: 24px; font-weight: 900; color: #fff; text-shadow: 0 2px 0 #0008; background: #2b2024f2; border: 5px solid var(--rar, #ffd23f); border-radius: 20px; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.4), 0 0 28px var(--rar, #ffd23f); animation: bannerIn 0.5s cubic-bezier(0.3, 1.6, 0.5, 1); text-align: center; max-width: 92vw; }
+.banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 15; pointer-events: none; padding: 10px 24px; font-size: 24px; font-weight: 900; color: #fff; text-shadow: 0 2px 0 #0008; background: #2b2024f2; border: 5px solid var(--rar, #ffd23f); border-radius: 20px; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.4), 0 0 28px var(--rar, #ffd23f); animation: bannerIn 0.5s cubic-bezier(0.3, 1.6, 0.5, 1); text-align: center; max-width: 92vw; width: max-content; }
 @keyframes bannerIn { from { transform: translateX(-50%) scale(0.4); opacity: 0; } }
 .tag { position: fixed; left: 0; top: 0; z-index: 4; pointer-events: none; display: none; padding: 3px 10px; border-radius: 10px; background: #2b2024ee; border: 3px solid #ffffff33; color: #fff; font-size: 14px; font-weight: 900; white-space: nowrap; box-shadow: 0 3px 0 #0006; }
 .tag span { margin-left: 6px; font-size: 12px; padding: 0 6px; border-radius: 6px; color: #1d1417; }

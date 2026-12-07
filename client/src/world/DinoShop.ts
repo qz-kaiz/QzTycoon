@@ -11,7 +11,7 @@ import {
   shopRefusal,
   type DinoDef,
 } from '@qztycoon/shared';
-import { DINO_WORLD_SCALE, DinoRig, speciesSize } from '../entities/dino/DinoModel';
+import { DINO_WORLD_SCALE, DinoRig, speciesSize, type Pose } from '../entities/dino/DinoModel';
 import { ball, block, C, cyl, mat } from './blocks';
 import { HoverButton, type ButtonInfo } from './HoverButton';
 
@@ -207,7 +207,8 @@ export class DinoShop {
       const s = this.slots[i]!;
       s.spin += dt * 0.7;
       s.rig.root.rotation.y = s.spin;
-      s.rig.pose({ walk: 0, phase: 0, time: time + i, look: NaN, hop: 0 });
+      _pose.time = time + i;
+      s.rig.pose(_pose);
       const refusal = this.state(s.def);
       s.button.setState(refusal === null ? 'ready' : 'locked', formatCash(shopPrice(s.def.id)));
       s.button.update(dt, time, camera, 3.5);
@@ -232,3 +233,5 @@ export class DinoShop {
     for (const d of this.owned) d.dispose();
   }
 }
+
+const _pose: Pose = { walk: 0, phase: 0, time: 0, look: NaN, hop: 0 };

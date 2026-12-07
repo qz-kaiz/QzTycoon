@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DINO_BY_ID, DINO_BIG_LEVEL, PLOT_SIZE, PLOT_SLOTS, RARITY_INFO, dinoLevel } from '@qztycoon/shared';
-import { DinoRig } from '../entities/dino/DinoModel';
+import { DinoRig, type Pose } from '../entities/dino/DinoModel';
 import { PLOT_AVOID, ROAM_MARGIN, angleDiff, pickRoamTarget, type RoamEntry } from '../logic/dinos';
 import type { Fx } from './Fx';
 
@@ -197,9 +197,7 @@ export class PlotDinos {
     if (a.state === 'idle') {
       a.timer -= dt;
       if (a.timer <= 0 && ownerD > 3) {
-        pickRoamTarget(Math.random, PLOT_SIZE / 2, ROAM_MARGIN, PLOT_AVOID, this.target);
-        a.tx = this.target.x;
-        a.tz = this.target.z;
+        this.chooseTarget(a);
         a.state = 'walk';
       }
     } else {
@@ -256,7 +254,33 @@ export class PlotDinos {
     }
     a.rig.root.position.set(a.x, 0, a.z);
     a.rig.root.rotation.y = a.heading;
-    a.rig.pose({ walk: a.walk, phase: a.phase, time, look: a.look, hop });
+    _pose.walk = a.walk;
+    _pose.phase = a.phase;
+    _pose.time = time;
+    _pose.look = a.look;
+    _pose.hop = hop;
+    a.rig.pose(_pose);
+  }
+
+  /** Pick the roomiest of a few random spots, so the herd spreads out instead of piling up. */
+  private chooseTarget(a: Actor): void {
+    let bestScore = Infinity;
+    for (let k = 0; k < 4; k++) {
+      pickRoamTarget(Math.random, PLOT_SIZE / 2, ROAM_MARGIN, PLOT_AVOID, this.target);
+      let crowd = 0;
+      for (const o of this.actors.values()) {
+        if (o === a) continue;
+        const d = Math.hypot(o.x - this.target.x, o.z - this.target.z);
+        const t = o.state === 'walk' ? Math.hypot(o.tx - this.target.x, o.tz - this.target.z) : Infinity;
+        if (d < 2.6) crowd += 2.6 - d;
+        if (t < 2.6) crowd += 2.6 - t;
+      }
+      if (crowd < bestScore) {
+        bestScore = crowd;
+        a.tx = this.target.x;
+        a.tz = this.target.z;
+      }
+    }
   }
 
   /** The dino under a world-space ray (hover tags). */
@@ -279,6 +303,11 @@ export class PlotDinos {
     return best;
   }
 
+  /** Dev hook: where everyone is, in plot-local space. */
+  positions(): { id: string; x: number; z: number; state: string }[] {
+    return [...this.actors.values()].map((a) => ({ id: a.id, x: +a.x.toFixed(1), z: +a.z.toFixed(1), state: a.state }));
+  }
+
   clear(): void {
     for (const a of this.actors.values()) a.rig.dispose();
     this.actors.clear();
@@ -291,3 +320,4 @@ export class PlotDinos {
 }
 
 const _hit = new THREE.Vector3();
+const _pose: Pose = { walk: 0, phase: 0, time: 0, look: 0, hop: 0 };

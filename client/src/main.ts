@@ -578,6 +578,7 @@ function stopGame(): void {
   for (const r of remoteViews.values()) r.view.dispose();
   remoteViews.clear();
   hud = null;
+  panel = 'none';
   chatLines = [];
   chatOpen = false;
 }
@@ -654,7 +655,7 @@ let pointerInside = false;
 canvas.addEventListener('pointerenter', () => (pointerInside = true));
 canvas.addEventListener('pointerleave', () => (pointerInside = false));
 function updateDinoTag(hoveredButton: unknown): void {
-  if (hoveredButton || !pointerInside || !net || !meView || panel !== 'none') return dinoTag.hide();
+  if (hoveredButton || !pointerInside || (!showcase && (!net || !meView)) || panel !== 'none') return dinoTag.hide();
   pickRay.setFromCamera(pointer, camera);
   let best: DinoHit | null = null;
   for (const v of plotViews) {
@@ -798,6 +799,9 @@ if (import.meta.env.DEV) {
       },
       get rocks() {
         return rockField.circles.map((c, i) => ({ i, alive: c.solid, x: c.x, z: c.z }));
+      },
+      get plotViews() {
+        return plotViews;
       },
       get dinos() {
         return { ...myDinos };
