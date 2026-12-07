@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { PLOT_BUTTON_HEIGHT, PLOT_SIZE, plotLayout, type PlotStateShape } from '@qztycoon/shared';
 import { HoverButton, type ButtonInfo } from './HoverButton';
 import { PALETTE } from './palette';
+import { PlotStations, type StationsContext } from './PlotStations';
 
 const TILES = 6;
 const HALF = PLOT_SIZE / 2;
 
-export interface PlotContext {
+export interface PlotContext extends Omit<StationsContext, 'isMine'> {
   /** The local player's plot (-1 if none) and color, for the claim button and ghost preview. */
   myPlot(): number;
   myColor(): number;
@@ -17,6 +18,7 @@ export interface PlotContext {
 export class PlotView {
   readonly group = new THREE.Group();
   readonly button: HoverButton;
+  readonly stations: PlotStations;
   private readonly signTex: THREE.CanvasTexture;
   private readonly flag: THREE.Mesh;
   private readonly flagMat: THREE.MeshStandardMaterial;
@@ -31,7 +33,7 @@ export class PlotView {
     readonly index: number,
     private readonly ctx: PlotContext,
   ) {
-    this.state = { index, ownerId: '', ownerName: '', ownerColor: 0, reserved: false };
+    this.state = { index, ownerId: '', ownerName: '', ownerColor: 0, reserved: false, owned: [], vault: 0, furnace: new Map() };
     const layout = plotLayout(index);
     this.group.position.set(layout.x, 0, layout.z);
     this.group.rotation.y = layout.rotY;
@@ -154,6 +156,7 @@ export class PlotView {
     });
     this.group.add(this.button.root);
 
+    this.stations = new PlotStations(this.group, index, { ...ctx, isMine: () => ctx.myPlot() === index });
     this.redraw();
   }
 
@@ -177,6 +180,12 @@ export class PlotView {
   setState(s: PlotStateShape): void {
     this.state = { ...s };
     this.redraw();
+    this.stations.setState(s);
+  }
+
+  /** Re-evaluate things that depend on which plot is mine (call when myPlot changes). */
+  refresh(): void {
+    this.stations.setState(this.state);
   }
 
   private redraw(): void {
@@ -234,10 +243,12 @@ export class PlotView {
     const flutter = Math.sin(time * 3 + this.index) * 0.12;
     this.flag.rotation.y = flutter;
     this.ghost.rotation.y = flutter;
+    this.stations.update(dt, time, camera);
     this.lanternMat.emissiveIntensity = 1.4 + Math.sin(time * 2 + this.index) * 0.3;
   }
 
   dispose(): void {
+    this.stations.dispose();
     this.button.dispose();
     this.group.removeFromParent();
     for (const d of this.disposables) d.dispose();

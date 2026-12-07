@@ -5,8 +5,14 @@ import {
   JUMP_SPEED,
   PLAYER_COLORS,
   PLAYER_WALK_SPEED,
+  MINE_RANGE,
+  MINE_SWING_MS,
+  ORES,
   PLOT_COUNT,
+  backpackCapacity,
   clampToIsland,
+  formatCash,
+  pickaxeTier,
   pushOutOfVolcano,
   type AccountInfo,
   type ChatMessage,
@@ -25,7 +31,11 @@ import { Chat, type ChatLine } from './ui/Chat';
 import { Hud, type HudState } from './ui/Hud';
 import { InfoCard } from './ui/InfoCard';
 import { Menu, type MenuScreen } from './ui/Menu';
+import { cheapestAffordable, edgeArrow, pushOutOfCircles, ROCK_COLLIDE_RADIUS, type EdgeArrow, type OreCounts } from './logic/econ';
+import { EdgeArrowEl, centerOf, flyCoins } from './ui/fx';
+import { Fx } from './world/Fx';
 import { Interactor } from './world/Interactor';
+import { RockField } from './world/RockField';
 import { createIsland } from './world/island';
 import { PlotView } from './world/PlotView';
 
@@ -45,6 +55,19 @@ const cardLayer = document.createElement('div');
 cardLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;';
 document.body.appendChild(cardLayer);
 const infoCard = new InfoCard(cardLayer);
+const fx = new Fx();
+scene.add(fx.group);
+const rockField = new RockField(fx);
+scene.add(rockField.group);
+const edgeArrowEl = new EdgeArrowEl(document.body);
+
+// The local player's economy (server-authoritative; we only display it).
+let myCash = 0;
+let myCarried: OreCounts = {};
+let myMined: OreCounts = {};
+const plotOwned: ReadonlySet<string>[] = [];
+let myOwned: ReadonlySet<string> = new Set();
+const capacity = () => backpackCapacity(myOwned);
 
 // Plots: ownership comes from the server; the claim button asks the server.
 let myPlot = -1;
@@ -55,6 +78,12 @@ for (let i = 0; i < PLOT_COUNT; i++) {
     myPlot: () => myPlot,
     myColor: () => myColor,
     claim: (index) => net?.claimPlot(index),
+    stats: () => ({ cash: myCash, carried: myCarried, mined: myMined, capacity: capacity() }),
+    deposit: () => net?.deposit(),
+    collect: () => net?.collect(),
+    buy: (id) => net?.buy(id),
+    addButton: (b) => interactor.add(b),
+    removeButton: (b) => interactor.remove(b),
   });
   plotViews.push(view);
   scene.add(view.group);
@@ -62,7 +91,12 @@ for (let i = 0; i < PLOT_COUNT; i++) {
 }
 function resetPlots(): void {
   myPlot = -1;
-  for (const v of plotViews) v.setState({ index: v.index, ownerId: '', ownerName: '', ownerColor: 0, reserved: false });
+  for (const v of plotViews) v.setState({ index: v.index, ownerId: '', ownerName: '', ownerColor: 0, reserved: false, owned: [], vault: 0, furnace: new Map() });
+  plotOwned.length = 0;
+  myOwned = new Set();
+  myCash = 0;
+  myCarried = {};
+  myMined = {};
 }
 // Start downloading the avatar while the player is still on the menu.
 void loadDwarf();
@@ -227,7 +261,7 @@ function startGame(): void {
   if (!session) return;
   stopGame();
   const { token, account } = session;
-  hud = { status: 'connecting', playerCount: 0, name: account.name, plot: -1, toasts: [] };
+  hud = { status: 'connecting', playerCount: 0, name: account.name, plot: -1, toasts: [], cash: 0, carried: {}, mined: {}, capacity: backpackCapacity([]) };
   setScreen({ kind: 'hidden' });
 
   net = new NetClient(token, {
@@ -241,6 +275,7 @@ function startGame(): void {
       followCam.yaw = p.rotY + Math.PI; // start behind the dwarf
       meView?.dispose();
       meView = new PlayerView(p.name, p.color, false);
+      meView.setPickaxe(pickaxeTier(myOwned));
       scene.add(meView.root);
       followCam.snapTo(myPos);
     },
@@ -267,12 +302,53 @@ function startGame(): void {
       stopGame();
       if (session) setScreen({ kind: 'replaced', account: session.account });
     },
-    plotChanged: (plot) => plotViews[plot.index]?.setState(plot),
+    plotChanged: (plot) => {
+      plotOwned[plot.index] = new Set(Array.from(plot.owned ?? []));
+      plotViews[plot.index]?.setState(plot);
+      if (plot.index === myPlot) onOwnedChanged();
+    },
     selfPlot: (index) => {
       myPlot = index;
+      for (const v of plotViews) v.refresh();
+      onOwnedChanged();
       setHud({ plot: index });
     },
-    notice: (m) => toast(m.text, m.error),
+    selfStats: (st) => {
+      myCash = st.cash;
+      myCarried = st.carried;
+      myMined = st.mined;
+      setHud({ cash: st.cash, carried: st.carried, mined: st.mined });
+    },
+    rockChanged: (r) => rockField.setRock(r),
+    mined: (m) => {
+      rockField.hit(m.rock, m.broke);
+      if (m.gained > 0) {
+        const p = rockField.position(m.rock, _v);
+        fx.text(`+${m.gained} ${ORES[m.ore].name}`, hexCss(ORES[m.ore].color), p.x, p.y + 1.4, p.z);
+      }
+    },
+    bought: (m) => {
+      const view = plotViews[m.plot];
+      view?.stations.onBought(m.id);
+      if (m.plot === myPlot) {
+        const from = centerOf('cash-counter');
+        const to = view?.stations.buttonWorld(m.id, _v);
+        if (from && to) flyCoins(from, project(to), 6);
+      }
+    },
+    collected: (m) => {
+      const to = centerOf('cash-counter');
+      const view = plotViews[myPlot];
+      if (to && view) {
+        const from = project(view.stations.vaultWorld(_v));
+        flyCoins(from, to, m.auto ? 2 : Math.min(10, 3 + Math.floor(Math.log10(m.amount + 1) * 2)));
+      }
+      toast(`+${formatCash(m.amount)}`);
+    },
+    notice: (m) => {
+      if (m.code === 'mine_weak_pickaxe' && mineTarget >= 0) rockField.rejectHit(mineTarget);
+      toast(m.text, m.error);
+    },
     chat: (m) => {
       if (isMuted(m)) return;
       chatLines = [...chatLines.slice(-60), toLine(m)];
@@ -302,6 +378,88 @@ function stopGame(): void {
   chatOpen = false;
 }
 
+function hexCss(c: number): string {
+  return `#${c.toString(16).padStart(6, '0')}`;
+}
+const _v = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+function project(p: THREE.Vector3): { x: number; y: number } {
+  _v2.copy(p).project(camera);
+  return { x: (_v2.x * 0.5 + 0.5) * window.innerWidth, y: (-_v2.y * 0.5 + 0.5) * window.innerHeight };
+}
+
+function onOwnedChanged(): void {
+  myOwned = plotOwned[myPlot] ?? new Set();
+  meView?.setPickaxe(pickaxeTier(myOwned));
+  setHud({ capacity: capacity() });
+}
+
+// ---------- Mining: press on a rock (within range) and hold to keep swinging ----------
+const pointer = new THREE.Vector2();
+const pickRay = new THREE.Raycaster();
+let mineHolding = false;
+let mineTarget = -1;
+let lastSwingAt = 0;
+let lastFarToast = 0;
+function rockUnderPointer(): number {
+  pickRay.setFromCamera(pointer, camera);
+  return rockField.pick(pickRay.ray);
+}
+function setPointer(e: PointerEvent): void {
+  const r = canvas.getBoundingClientRect();
+  pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+}
+input.dragFilter = (e) => {
+  if (!net || !meView || interactor.current || e.button !== 0) return false;
+  setPointer(e);
+  return rockUnderPointer() >= 0;
+};
+canvas.addEventListener('pointerdown', (e) => {
+  if (!net || !meView || interactor.current || e.button !== 0) return;
+  setPointer(e);
+  if (rockUnderPointer() >= 0) mineHolding = true;
+});
+canvas.addEventListener('pointermove', setPointer);
+window.addEventListener('pointerup', () => {
+  mineHolding = false;
+});
+window.addEventListener('blur', () => {
+  mineHolding = false;
+});
+
+function updateMining(now: number): void {
+  if (!mineHolding || !net || !meView) return;
+  const under = rockUnderPointer();
+  if (under >= 0) mineTarget = under;
+  if (mineTarget < 0 || !rockField.isAlive(mineTarget)) return;
+  if (now - lastSwingAt < MINE_SWING_MS) return;
+  if (rockField.distanceTo(mineTarget, myPos.x, myPos.z) > MINE_RANGE) {
+    if (now - lastFarToast > 1500) {
+      lastFarToast = now;
+      toast('Walk closer to the rock', true);
+    }
+    return;
+  }
+  lastSwingAt = now;
+  myRot = Math.atan2(rockField.position(mineTarget, _v).x - myPos.x, _v.z - myPos.z);
+  meView.swing();
+  net.mine(mineTarget);
+}
+
+const arrowState: EdgeArrow = { visible: false, x: 0, y: 0, angle: 0 };
+function updateArrow(): void {
+  const plot = plotViews[myPlot];
+  const up = plot && net && meView ? cheapestAffordable(myOwned, myMined, myCash) : null;
+  if (!plot || !up) return edgeArrowEl.hide();
+  plot.stations.slotWorld(up.slot, 4, _v);
+  _v2.copy(_v).project(camera);
+  const behind = _v2.z > 1;
+  edgeArrow(_v2.x, _v2.y, behind, window.innerWidth, window.innerHeight, 44, arrowState);
+  if (!arrowState.visible) return edgeArrowEl.hide();
+  edgeArrowEl.show(arrowState.x, arrowState.y, arrowState.angle, up.name);
+}
+const _push = { x: 0, z: 0 };
+
 // ---------- Frame loop ----------
 const vel = { x: 0, z: 0 };
 const pose: Pose = { x: 0, y: 0, z: 0, rotY: 0 };
@@ -321,8 +479,9 @@ function frame(): void {
       // Stay on the island and slide around the volcano instead of walking into it.
       const onIsland = clampToIsland(myPos.x + vel.x * dt, myPos.z + vel.z * dt);
       const outside = pushOutOfVolcano(onIsland.x, onIsland.z);
-      myPos.x = outside.x;
-      myPos.z = outside.z;
+      pushOutOfCircles(outside.x, outside.z, rockField.circles, ROCK_COLLIDE_RADIUS, _push);
+      myPos.x = _push.x;
+      myPos.z = _push.z;
       myRot = Math.atan2(vel.x, vel.z);
     }
     // Jump + gravity (the island is flat for now: ground is y = 0).
@@ -335,6 +494,7 @@ function frame(): void {
         myVy = 0;
       }
     }
+    updateMining(now);
     meView.setPose(myPos.x, myPos.y, myPos.z, myRot);
     meView.update(dt, moving ? PLAYER_WALK_SPEED : 0, myPos.y > 0.05);
     net.sendMove(now, myPos.x, myPos.y, myPos.z, myRot);
@@ -364,10 +524,13 @@ function frame(): void {
 
   const time = now / 1000;
   island.update(time, camera);
+  rockField.update(dt, camera);
+  fx.update(dt);
   for (const v of plotViews) v.update(dt, time, camera);
   interactor.active = !!(net && meView);
   const hovered = interactor.update(net && meView ? myPos : null);
   infoCard.update(hovered, camera);
+  updateArrow();
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -385,6 +548,21 @@ if (import.meta.env.DEV) {
       },
       get hovered() {
         return interactor.current?.info().title ?? null;
+      },
+      get cash() {
+        return myCash;
+      },
+      get carried() {
+        return { ...myCarried };
+      },
+      get mined() {
+        return { ...myMined };
+      },
+      get owned() {
+        return [...myOwned];
+      },
+      get rocks() {
+        return rockField.circles.map((c, i) => ({ i, alive: c.solid, x: c.x, z: c.z }));
       },
       get chat() {
         return chatLines.map((l) => (l.system ? l.text : `${l.name}: ${l.text}`));

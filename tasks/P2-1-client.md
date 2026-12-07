@@ -75,3 +75,20 @@ merged yet, test what you can against the contract and say so in the report.
 ## Report
 Append the standard "Report (client-dev)" section to this file, including "Proposed shared changes".
 Commit on your branch with clear messages. Do not push.
+
+## Report (client-dev)
+- Done:
+  - Ore rocks (`world/RockField.ts`): instanced boulders and crystals in ore colours at `rockLayout`, collidable, damage tint/squash, hp bar, shake and chips on `S2C.MINED`, shrink-away puff on break and pop-back on respawn, red shake on `mine_weak_pickaxe`.
+  - Mining: press and hold on a rock (raycast, `MINE_RANGE` checked, `C2S.MINE` at most once per `MINE_SWING_MS`); the press does not start a camera drag. Dwarf holds a tier-matched pickaxe and swings it procedurally. Floating "+2 Copper" text.
+  - Plot stations (`world/PlotStations.ts`): furnace (glows brighter while `furnace` is non-empty), vault with an instanced ingot pile (log scale, `ingotPileCount`), Deposit and Collect hover buttons (owner only), upgrade hover buttons from `visibleUpgrades(owned)` with price, lock/"Mine 25 Copper by hand" states, info card, translucent ghost preview on hover, refusal flash/shake, block-by-block build pop-in when `owned` grows, benches for pickaxe/backpack, other players' machines render without buttons.
+  - Machine models (one module each in `world/machines/`): furnace tiers 1-4, vault, conveyor with scrolling belt texture, droppers with thunking piston, washer wheel, auto-collector, smelter line, tool benches. Cosmetic instanced ore blocks spawn at each dropper's rate and ride the belt into the furnace (cap 48 per plot).
+  - HUD: eased cash counter, backpack "n / cap" with per-ore chips, discovery progress bars, screen-edge arrow to the cheapest affordable upgrade, notice toasts, flying DOM coins on buy (cash counter to button) and on `COLLECTED` (fewer for auto).
+  - NetClient reads plots/rocks/own stats from state diffs and forwards `mined/bought/collected`; `deposit/collect/buy/mine` senders. Dev hook `window.__dwarfland` has `cash`, `carried`, `mined`, `owned`, `rocks`.
+  - Pure helpers with unit tests in `logic/econ.ts` (23 client tests pass).
+- Not done / untested:
+  - NOT tested against a live server (none available). Verified only: shared+client typecheck, tests, build, and that the menu page loads and renders without console crash in headless Chrome. Mining, station buttons, buy flow, coins, arrow and conveyor blocks are untested at runtime; expect small visual tuning (button heights, deposit/collect button positions, pile placement, swing angles).
+  - Remote players' pickaxes always show tier 1 and their swings are not shown (server sends `MINED` only to the miner). No sound yet.
+  - Mining by touch/phone not specifically handled. Root `npm run typecheck` not run (server branch pending).
+- How to try it: `npm run dev`, create an account, claim a plot, hold the mouse on a rock within 4 blocks, deposit at the furnace button, collect at the vault button, buy upgrades from the floating coins.
+- Proposed shared changes: none required. Optional: broadcast a swing event (rock index + player id) so other players see mining animations; the furnace could expose its smelting progress for a visual fill indicator.
+- New dependencies (and why): none.
