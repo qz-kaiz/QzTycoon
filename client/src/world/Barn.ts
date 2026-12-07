@@ -43,6 +43,7 @@ export class Barn {
     const g = this.group;
     g.position.set(BARN.x, 0, BARN.z);
     g.rotation.y = BARN.rotY;
+    g.scale.setScalar(BARN.scale);
     const wall = mat(BARN_RED);
     const wallDark = mat(BARN_RED_DARK);
     const trim = mat(TRIM);
@@ -173,7 +174,7 @@ export class Barn {
   update(dt: number, time: number, camera: THREE.Camera): void {
     if (!this.shown) return;
     this.button.setState(this.mine ? 'ready' : 'locked', this.label);
-    this.button.update(dt, time, camera, BUTTON_HEIGHT);
+    this.button.update(dt, time, camera, BUTTON_HEIGHT / BARN.scale);
   }
 
   dispose(): void {

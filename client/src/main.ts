@@ -2817,7 +2817,7 @@ if (import.meta.env.DEV) {
 function createBarnPreview(q: URLSearchParams): Showcase {
   devPreview = true;
   applyRegion('volcano');
-  const owned = UPGRADES.map((u) => u.id);
+  const owned = q.get('full') === '0' ? ['furnace', 'vault', 'pickaxe', 'backpack', 'conveyor', 'dropper_stone', 'dropper_copper'] : UPGRADES.map((u) => u.id);
   const view = plotViews[0]!;
   plotOwner[0] = 'dev';
   plotOwned[0] = new Set(owned);
@@ -2848,10 +2848,16 @@ function createBarnPreview(q: URLSearchParams): Showcase {
     names: [],
     update: (dt, _t, cam) => {
       dwarf.update(dt, 0, false);
-      if (mode === 'close' || mode === 'card') {
-        view.group.localToWorld(pos.set(-1.5, 5.5, 5.8));
+      if (mode === 'top') {
+        view.group.localToWorld(pos.set(0, 30, 0.1));
         cam.position.copy(pos);
-        view.group.localToWorld(look.set(-7.6, 1.8, -0.9));
+        view.group.localToWorld(look.set(0, 0, 0));
+        cam.lookAt(look);
+      } else if (mode === 'close' || mode === 'card') {
+        const cp = (q.get('cam') ?? '-2,11,6').split(',').map(Number);
+        view.group.localToWorld(pos.set(cp[0]!, cp[1]!, cp[2]!));
+        cam.position.copy(pos);
+        view.group.localToWorld(look.set(-7.5, 1.6, -1.0));
         cam.lookAt(look);
       } else {
         view.group.localToWorld(pos.set(6, 17, 19));

@@ -57,11 +57,11 @@ export function barnLabel(resting: number): string {
 }
 
 /** Where the Dino Barn stands (plot-local), which way its door faces (rotation about Y; 0 = +Z) and its keep-out radius. */
-export const BARN = { x: -7.6, z: -0.9, rotY: Math.PI / 2, r: 2.0 } as const;
+export const BARN = { x: -7.5, z: -1.0, rotY: Math.PI / 2, r: 1.7, scale: 0.88 } as const;
 
 /** The spot just outside the barn's door, in plot-local space, where dinos walk in and out. */
 export function barnDoor(out: { x: number; z: number } = { x: 0, z: 0 }): { x: number; z: number } {
-  const d = BARN.r + 0.55;
+  const d = BARN.r + 0.65;
   out.x = BARN.x + Math.sin(BARN.rotY) * d;
   out.z = BARN.z + Math.cos(BARN.rotY) * d;
   return out;
