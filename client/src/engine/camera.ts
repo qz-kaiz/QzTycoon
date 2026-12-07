@@ -55,7 +55,11 @@ export class FollowCamera {
   }
 
   /** A short camera shake (`magnitude` in blocks, `seconds` long); a bigger one wins over a running one. */
+  /** False when the player turned on "Reduce camera shake". */
+  shakeEnabled = true;
+
   shake(magnitude: number, seconds = 0.3): void {
+    if (!this.shakeEnabled) return;
     if (magnitude < this.shakeMag * (this.shakeLeft / this.shakeTotal)) return;
     this.shakeMag = magnitude;
     this.shakeLeft = this.shakeTotal = seconds;

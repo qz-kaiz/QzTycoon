@@ -45,6 +45,8 @@ export function mat(color: number, glow = 0): THREE.MeshStandardMaterial {
   let m = matCache.get(key);
   if (!m) {
     m = new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.75, metalness: 0.05 });
+    // Shared, never animated: meshes that use it may be merged into one baked mesh (see bake.ts).
+    m.userData.bake = true;
     if (glow > 0) {
       m.emissive.setHex(color);
       m.emissiveIntensity = glow;

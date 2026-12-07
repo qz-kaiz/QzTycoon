@@ -6,6 +6,13 @@ import { PlotDinos } from './PlotDinos';
 import { PlotStations, type StationsContext } from './PlotStations';
 import type { Fx } from './Fx';
 import { createBorders, type Borders } from './borders';
+import { bakeStatic, isFlaggedStatic, type Baked } from './bake';
+import { lod } from '../logic/lod';
+
+/** Distance (blocks) beyond which a plot's animated machine parts are neither updated nor drawn. Set from the quality setting. */
+export const plotLod = { liveDist: 80 };
+const _wp = new THREE.Vector3();
+let lastBakeAt = 0;
 
 const TILES = 6;
 const HALF = PLOT_SIZE / 2;
@@ -34,6 +41,14 @@ export class PlotView {
   private state: PlotStateShape;
   private readonly disposables: { dispose(): void }[] = [];
   private readonly borders: Borders;
+  private bordersOn = false;
+  private baked: Baked | null = null;
+  private bakedKey = -1;
+  private wantKey = -1;
+  private firstBake = true;
+  private bakeWait = 0;
+  private localVersion = 0;
+  private readonly staticSet = new Set<THREE.Mesh>();
 
   constructor(
     readonly index: number,
@@ -71,6 +86,7 @@ export class PlotView {
     // Low curbs around the edge with an opening at the front (local -Z, toward the volcano).
     const curbMat = track(new THREE.MeshStandardMaterial({ color: PALETTE.rock, flatShading: true, roughness: 0.9 }));
     this.trimMat = track(new THREE.MeshStandardMaterial({ color: 0x9a9a9a, flatShading: true, roughness: 0.6 }));
+    curbMat.userData.bake = this.trimMat.userData.bake = true;
     const curb = (w: number, d: number, x: number, z: number) => {
       const g = track(new THREE.BoxGeometry(w, 0.32, d));
       const mesh = new THREE.Mesh(g, curbMat);
@@ -111,6 +127,7 @@ export class PlotView {
 
     // Name sign beside the entrance, facing the volcano.
     const woodMat = track(new THREE.MeshStandardMaterial({ color: PALETTE.wood, flatShading: true, roughness: 0.85 }));
+    woodMat.userData.bake = true;
     const postGeo = track(new THREE.BoxGeometry(0.22, 2.2, 0.22));
     const signX = -gap / 2 - 1.6;
     for (const dx of [-1.1, 1.1]) {
@@ -210,17 +227,19 @@ export class PlotView {
       this.flagMat.transparent = this.state.reserved;
       this.ghost.visible = false;
     }
+    this.localVersion++;
     this.trimMat.color.setHex(owned ? this.state.ownerColor : this.state.reserved ? 0x777777 : 0x9a9a9a);
     this.trimMat.emissive.setHex(owned ? this.state.ownerColor : 0x000000);
     this.trimMat.emissiveIntensity = owned ? 0.35 : 0;
     this.drawSign();
-    this.borders.group.visible = !!this.state.ownerName && Array.from(this.state.owned ?? []).includes('borders');
+    this.bordersOn = !!this.state.ownerName && Array.from(this.state.owned ?? []).includes('borders');
+    this.borders.group.visible = this.bordersOn;
     this.borders.setColor(this.state.ownerColor || 0x6cc8ff);
   }
 
   /** Plot has the Borders upgrade. */
   get hasBorders(): boolean {
-    return this.borders.group.visible;
+    return this.bordersOn;
   }
 
   private drawSign(): void {
@@ -260,12 +279,61 @@ export class PlotView {
     const flutter = Math.sin(time * 3 + this.index) * 0.12;
     this.flag.rotation.y = flutter;
     this.ghost.rotation.y = flutter;
+    this.updateLod(dt, camera);
     this.stations.update(dt, time, camera);
     if (this.borders.group.visible) this.borders.update(time, this.ctx.myPlot() === this.index);
     this.lanternMat.emissiveIntensity = 1.4 + Math.sin(time * 2 + this.index) * 0.3;
   }
 
+  /** Far plots stop animating; the static parts of the plot are merged into a few meshes (see bake.ts). */
+  private updateLod(dt: number, camera: THREE.Camera): void {
+    this.group.getWorldPosition(_wp);
+    const d2 = (camera.position.x - _wp.x) ** 2 + (camera.position.z - _wp.z) ** 2;
+    const far = lod.enabled && d2 > plotLod.liveDist * plotLod.liveDist;
+    let baking = false;
+    const key = this.stations.structureVersion * 4096 + this.localVersion;
+    if (key !== this.wantKey) {
+      this.wantKey = key;
+      this.baked?.dispose();
+      this.baked = null;
+      this.bakedKey = -1;
+      this.bakeWait = this.firstBake ? 0 : 0.35;
+    }
+    if (!lod.enabled) {
+      // Dev switch: show the plain, unbaked plot.
+      if (this.baked) {
+        this.baked.dispose();
+        this.baked = null;
+        this.bakedKey = -1;
+        this.wantKey = -1;
+      }
+    } else if (this.bakedKey !== this.wantKey) {
+      this.bakeWait -= dt;
+      const now = performance.now();
+      if (this.bakeWait <= 0 && this.stations.settled && now - lastBakeAt > 25) {
+        lastBakeAt = now;
+        baking = true;
+        this.stations.setFar(false); // far machines are hidden: show them for the merge
+        this.firstBake = false;
+        this.staticSet.clear();
+        this.stations.staticMeshes(this.staticSet);
+        this.baked = bakeStatic(this.group, (m) => this.staticSet.has(m) || isFlaggedStatic(m));
+        if (this.baked) this.group.add(this.baked.group);
+        this.bakedKey = this.wantKey;
+      }
+    }
+    this.stations.setFar(far);
+    this.borders.group.visible = this.bordersOn && !far;
+    void baking;
+  }
+
+  /** Dev hook: how many meshes are baked and how many baked meshes replace them. */
+  get bakeStats(): { sources: number; merged: number } {
+    return { sources: this.baked?.sources.length ?? 0, merged: this.baked?.group.children.length ?? 0 };
+  }
+
   dispose(): void {
+    this.baked?.dispose();
     this.stations.dispose();
     this.dinos.dispose();
     this.borders.dispose();

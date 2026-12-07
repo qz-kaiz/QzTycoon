@@ -166,7 +166,7 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
         </button>
       </div>
       <div class={styles.panel}>
-        {plot >= 0 ? <span>🚩 Your plot: Plot {plot + 1}</span> : <span>🚩 Walk up to a free plot and claim it</span>}
+        {plot >= 0 ? <span>🚩 Your plot: Plot {plot + 1}</span> : <span>🚩 {tip ? 'No plot yet' : 'Walk up to a free plot and claim it'}</span>}
       </div>
       <div class={`${styles.panel} ${styles.place}`} title="Where you are">
         <span>{place.mine ? '⛏️' : '🏝️'}</span>

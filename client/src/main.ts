@@ -29,6 +29,7 @@ import {
   MINE_RANGE,
   MINE_SWING_MS,
   ORES,
+  ERUPTION_WARNING_MS,
   PLOT_COUNT,
   PLOT_SIZE,
   backpackCapacity,
@@ -87,7 +88,7 @@ import {
 } from '@qztycoon/shared';
 import { FollowCamera } from './engine/camera';
 import { Input } from './engine/input';
-import { addLights } from './engine/lights';
+import { addLights, followSun } from './engine/lights';
 import { createRenderer, handleResize, renderLimits } from './engine/renderer';
 import { loadDwarf } from './entities/dwarfModel';
 import { PlayerView } from './entities/PlayerView';
@@ -104,23 +105,28 @@ import { fossilToast, gainBanner, topDinos } from './logic/dinos';
 import { BoneFx } from './world/BoneFx';
 import { DinoShop } from './world/DinoShop';
 import { tickShiny } from './entities/dino/DinoModel';
-import type { DinoHit } from './world/PlotDinos';
+import { PlotDinos, type DinoHit } from './world/PlotDinos';
 import { InfoCard } from './ui/InfoCard';
 import { audio } from './audio/engine';
 import { rumbleLevel, trackFor } from './audio/tracks';
 import { tierPitch } from './audio/mix';
-import { GameMenu, LoadingCard, SoundBoard, type MenuView } from './ui/GameMenu';
+import { GameMenu, LoadingCard, type MenuView } from './ui/GameMenu';
 import { DEFAULT_SETTINGS, loadSettings, qualityParams, sanitizeSettings, saveSettings, type Settings } from './logic/settings';
 import { TUTORIAL_IDS, newSticky, observe, resolveTutorial, tipText, type TutorialState, type TutorialView } from './logic/tutorial';
 import { Menu, type MenuScreen } from './ui/Menu';
-import { cheapestAffordable, edgeArrow, pushOutOfCircles, ROCK_COLLIDE_RADIUS, type EdgeArrow, type OreCounts } from './logic/econ';
-import { EdgeArrowEl, centerOf, confetti, flyCoins } from './ui/fx';
+import { cheapestAffordable, clearArrowOfBars, edgeArrow, pushOutOfCircles, ROCK_COLLIDE_RADIUS, type EdgeArrow, type OreCounts } from './logic/econ';
+import { EdgeArrowEl, WarningOverlay, centerOf, confetti, flyCoins } from './ui/fx';
 import { Fx } from './world/Fx';
 import { Interactor } from './world/Interactor';
 import { RockField } from './world/RockField';
 import { createIsland } from './world/island';
-import { PlotView } from './world/PlotView';
+import { PlotView, plotLod } from './world/PlotView';
 import { createShowcase, type Showcase } from './dev/showcase';
+import { createStress } from './dev/stress';
+import { PerfMeter } from './logic/perf';
+import { rumbleScale, shakeImpulse, warningGlow, skyTintLevel, ashLevel, dustInterval, rarityGlow, reviveDelay, revivePlan, damageScale } from './logic/momentFx';
+import { MomentFx } from './world/MomentFx';
+import { lod, setLodCamera } from './logic/lod';
 import { createMine, type Mine } from './world/mine';
 import { createOuterIsland, type OuterIsland } from './world/outerIsland';
 import { createDock } from './world/docks';
@@ -224,6 +230,9 @@ document.body.appendChild(cardLayer);
 const infoCard = new InfoCard(cardLayer);
 const fx = new Fx();
 scene.add(fx.group);
+const moments = new MomentFx(fx);
+scene.add(moments.group);
+const warnOverlay = new WarningOverlay(document.body);
 const eruptionFx = new EruptionFx(fx);
 scene.add(eruptionFx.group);
 const weaponFx = new WeaponFx(fx);
@@ -258,12 +267,17 @@ const wildTags = new WildTags(wildLayer, new THREE.Vector3());
 const _wild: WildInfo[] = [];
 
 // ---------- Phase 7: settings, sound, loading, tutorial ----------
-const musicPreview = import.meta.env.DEV && new URLSearchParams(location.search).get('preview') === 'music';
+// The sound board (?preview=music) works on the live site too; its code is lazy-loaded so it adds nothing to the first load.
+const musicPreview = new URLSearchParams(location.search).get('preview') === 'music';
+let SoundBoardView: typeof import('./ui/SoundBoard').SoundBoard | null = null;
+if (musicPreview) void import('./ui/SoundBoard').then((m) => { SoundBoardView = m.SoundBoard; renderUi(); });
 let settings: Settings = loadSettings();
 let gameMenu: MenuView | null = null;
 const fpsEl = document.createElement('div');
 fpsEl.style.cssText = 'position:fixed;right:8px;bottom:6px;z-index:6;pointer-events:none;font:800 12px system-ui,sans-serif;color:#fff;background:#000a;border-radius:8px;padding:2px 8px;display:none;font-variant-numeric:tabular-nums;';
 document.body.appendChild(fpsEl);
+let shadowRange = 54;
+if (import.meta.env.DEV && new URLSearchParams(location.search).get('lod') === 'off') lod.enabled = false;
 /** Push the saved settings into the engine, renderer and effects. Called at start and on every change. */
 function applySettings(): void {
   audio.setVolumes({ master: settings.master, music: settings.music, sfx: settings.sfx, muted: settings.muted });
@@ -280,6 +294,14 @@ function applySettings(): void {
   }
   fx.density = q.density;
   eruptionFx.density = q.density;
+  moments.density = q.density;
+  PlotDinos.glowOn = q.density >= 0.5 && !(import.meta.env.DEV && location.search.includes('noglow'));
+  shadowRange = q.shadowRange;
+  lod.dinoDist = q.dinoDetailDist;
+  lod.dwarfDist = q.dwarfDetailDist;
+  lod.plotDist = q.plotLiveDist;
+  plotLod.liveDist = q.plotLiveDist;
+  followCam.shakeEnabled = !settings.reduceShake;
   fpsEl.style.display = settings.showFps ? 'block' : 'none';
 }
 function changeSettings(patch: Partial<Settings>): void {
@@ -471,6 +493,12 @@ for (let i = 0; i < PLOT_COUNT; i++) {
     removeButton: (b) => interactor.remove(b),
   });
   plotViews.push(view);
+  view.dinos.onLevelUp = (x, y, z, color) => moments.levelUp(x, y, z, color);
+  view.stations.onFirstDrop = (x, y, z, ore) => {
+    const o = ORES[ore];
+    moments.firstOre(x, y, z, o.color, `+1 ${o.name}!`);
+    audio.play('ore_pickup');
+  };
   scene.add(view.group);
   interactor.add(view.button);
 }
@@ -592,6 +620,48 @@ function syncEndgameHud(now: number): void {
   egKey = key;
   setHud({ eg: setEg({ banner, chip, income, hasForge }) });
 }
+/** Buying: a ring and a dust puff where the new machine lands (the machine itself scales in with an overshoot). */
+function buyFx(view: PlotView, id: string): void {
+  const bp = view.stations.buttonWorld(id, _v) ?? _v.set(myPos.x, 0, myPos.z);
+  moments.ring(bp.x, 0.15, bp.z, 0xffd23f, 2.2, 0.5);
+  moments.dust(bp.x, 0.4, bp.z, true);
+}
+/** The finish of a revive (or a gift): flash, shock rings, confetti in the rarity colour, the dino hops. */
+function reviveBurstAt(view: PlotView, id: string): void {
+  const def = DINO_BY_ID.get(id);
+  if (!def) return;
+  const lab = view.stations.labWorld(_lab);
+  const plan = revivePlan(def.rarity);
+  moments.reviveBurst(lab.x, lab.y, lab.z, RARITY_INFO[def.rarity].color, def.rarity);
+  if (plan.screenConfetti > 0 && !devPreview) confetti(plan.screenConfetti);
+  followCam.shake(0.05 + plan.rings * 0.03, 0.3);
+  view.dinos.celebrate(id);
+}
+const _lab = new THREE.Vector3();
+/** Revive at the Fossil Lab: the bones fly together, snap with a flash and a ring, hold a beat, then the dino pops out. */
+function reviveFx(view: PlotView, id: string): void {
+  const def = DINO_BY_ID.get(id);
+  if (!def) return;
+  const lab = view.stations.labWorld(new THREE.Vector3());
+  const plan = revivePlan(def.rarity);
+  view.dinos.expectPop(id, reviveDelay(def.rarity));
+  boneFx.gather(lab, lab, 9, 0.9, () => {
+    moments.flash(lab.x, lab.y + 0.3, lab.z, 0xfff1a8, 2.6, 0.3);
+    moments.ring(lab.x, lab.y - 0.3, lab.z, 0xfff1a8, 1.6, 0.4);
+    setTimeout(() => reviveBurstAt(view, id), plan.hold * 1000);
+  });
+}
+/** A stolen dino: a purple-black puff where it stood, then a streak flies to the thief and puffs in on arrival. */
+function stolenFx(from: { x: number; y: number; z: number }, thief: { x: number; y: number; z: number } | null): void {
+  const puff = (x: number, y: number, z: number) => {
+    fx.burst(x, y, z, 0x3a1f55, 14, 2.6, 0.5, 1.0, 1.8);
+    fx.burst(x, y, z, 0xb072ff, 10, 3.2, 0.2, 0.8);
+    moments.ring(x, 0.2, z, 0xb072ff, 1.8, 0.5);
+  };
+  puff(from.x, from.y + 0.8, from.z);
+  const to = thief ? { x: thief.x, y: thief.y + 1.4, z: thief.z } : { x: from.x + 10, y: from.y + 4, z: from.z };
+  moments.streak({ x: from.x, y: from.y + 1, z: from.z }, to, 0xb072ff, 0.8, puff);
+}
 /** Phase changes: a bump when the crater opens, a short rumble when it starts to warn. */
 function onPhaseChange(from: EruptionPhase, to: EruptionPhase): void {
   if (to === 'warning') {
@@ -599,9 +669,13 @@ function onPhaseChange(from: EruptionPhase, to: EruptionPhase): void {
     audio.duck(3400, 0.3);
   }
   if (to === 'open') {
-    followCam.shake(rumbleFor('open', myRegion) > 0.015 ? 0.4 : 0.12, 0.6);
+    const k = shakeImpulse('open', settings.reduceShake);
+    followCam.shake(k.amp * (rumbleFor('open', myRegion) > 0.015 ? 1 : 0.4), k.seconds);
     if (myRegion === 'volcano') fx.burst(0, 17, 0, 0xff7a1a, 30, 9, 0.35, 1.4);
-  } else if (to === 'warning') followCam.shake(rumbleFor('warning', myRegion) * 3, 0.5);
+  } else if (to === 'warning') {
+    const k = shakeImpulse('warning', settings.reduceShake);
+    followCam.shake(k.amp, k.seconds);
+  }
   void from;
 }
 eruptionFx.onLand = (d) => {
@@ -827,7 +901,7 @@ function renderUi(): void {
       h(Menu, { screen, onSignedIn, onPlay: () => session && startGame(), onLogout: logout }),
       hud && gameMenu ? h(GameMenu, { view: gameMenu, settings, onChange: changeSettings, onView: (v: MenuView) => { gameMenu = v; renderUi(); }, onClose: closeGameMenu, onLogout: () => { gameMenu = null; logout(); } }) : null,
       loadingProps() ? h(LoadingCard, loadingProps()!) : null,
-      musicPreview ? h(SoundBoard, { initialTrack: new URLSearchParams(location.search).get('track') ?? '' }) : null,
+      SoundBoardView ? h(SoundBoardView, { initialTrack: new URLSearchParams(location.search).get('track') ?? '' }) : null,
     ]),
     uiRoot,
   );
@@ -1413,6 +1487,7 @@ function startGame(): void {
         const to = view?.stations.buttonWorld(m.id, _v);
         if (from && to) flyCoins(from, project(to), 6);
       }
+      if (view) buyFx(view, m.id);
     },
     collected: (m) => {
       tutorialSticky.collected = true;
@@ -1520,17 +1595,10 @@ function startGame(): void {
         return;
       }
       showBanner(gainBanner(m.id, m.level, RARITY_INFO[def.rarity].name), color);
-      const finish = () => {
-        fx.burst(lab.x, lab.y + 0.4, lab.z, color, 22, 3.2, 0.22, 0.9);
-        fx.burst(lab.x, lab.y + 0.4, lab.z, 0xffffff, 12, 1.4, 0.34, 0.9, 1.6);
-        view.dinos.celebrate(m.id);
-      };
-      if (m.how === 'revived') {
-        view.dinos.expectPop(m.id, 0.95);
-        boneFx.gather(lab, lab, 9, 0.9, finish);
-      } else {
+      if (m.how === 'revived') reviveFx(view, m.id);
+      else {
         view.dinos.expectPop(m.id, 0.25);
-        finish();
+        reviveBurstAt(view, m.id);
       }
     },
     chat: (m) => {
@@ -1618,8 +1686,8 @@ function onHit(h: import('@qztycoon/shared').HitMessage): void {
   else if (tp) audio.play('hit_land', { x: tp.x, z: tp.z, vol: 0.8 });
   if (tp) {
     const dmg = damageText(side, h.damage);
-    fx.text(dmg.text, dmg.color, tp.x + (Math.random() - 0.5) * 0.6, tp.y + 1.1, tp.z);
-    fx.burst(tp.x, tp.y, tp.z, side === 'taken' ? 0xff4d5e : side === 'squad' ? 0xffa13a : 0xffe08a, 6, 3.2, 0.16, 0.5);
+    fx.text(dmg.text, dmg.color, tp.x + (Math.random() - 0.5) * 0.6, tp.y + 1.1, tp.z, damageScale(h.damage));
+    moments.hitSparks(tp.x, tp.y, tp.z, side === 'taken' ? 0xff4d5e : side === 'squad' ? 0xffa13a : 0xffe08a, h.damage);
   }
   if (net?.mobs.has(h.target)) mobField.onHit(h.target);
   const weapon: WeaponId = h.weapon && isWeaponId(h.weapon) ? h.weapon : 'pickaxe';
@@ -1683,6 +1751,10 @@ function onKnockout(k: import('@qztycoon/shared').KnockoutMessage): void {
     fx.burst(p.x, 1, p.z, 0xffffff, 16, 2.4, 0.55, 1.0, 1.8);
     fx.burst(p.x, 1.4, p.z, 0xffd23f, 10, 4, 0.2, 0.9);
     fx.text('POOF!', '#ffffff', p.x, p.y + 1.4, p.z);
+    moments.stars(p.x, p.y + 2.1, p.z, 2.4);
+    if (k.stolenDino) {
+      stolenFx(p, entityPos(k.by, _hp2));
+    }
   }
   const by = nameOf(k.by);
   const dinoName = k.stolenDino ? (DINO_BY_ID.get(k.stolenDino)?.name ?? 'a dino') : '';
@@ -1931,6 +2003,12 @@ function updateEruption(dt: number, time: number, now: number): void {
   }
   eruptionFx.update(dt, time, phase, eruptionClock.cycle, eruptionClock.openElapsedMs(now), myRegion === 'volcano');
   if (myRegion === 'volcano_mine') crack.update(dt, time, phase);
+  // Screen glow and sky tint on every surface and mine; ash only where the volcano's smoke reaches (the island and its mine).
+  const total = phase === 'warning' ? ERUPTION_WARNING_MS : 0;
+  const left = eruptionClock.known ? eruptionClock.snapshot(now).endsInMs : 0;
+  const quiet = myRegion === 'crater' ? 0.6 : 1;
+  warnOverlay.set(warningGlow(phase, left, total, time) * quiet * (0.4 + 0.6 * moments.density), skyTintLevel(phase, left, total) * quiet);
+  moments.updateAsh(dt, camera.position, myRegion === 'volcano' || myRegion === 'volcano_mine' ? ashLevel(phase, left, total) : 0);
 }
 
 const arrowState: EdgeArrow = { visible: false, x: 0, y: 0, angle: 0 };
@@ -1996,6 +2074,7 @@ function updateArrow(): void {
   if (label) {
     _v2.copy(_v).project(camera);
     edgeArrow(_v2.x, _v2.y, _v2.z > 1, window.innerWidth, window.innerHeight, 44, arrowState);
+    clearArrowOfBars(arrowState, window.innerWidth, window.innerHeight);
     if (arrowState.visible) return edgeArrowEl.show(arrowState.x, arrowState.y, arrowState.angle, label);
     edgeArrowEl.hide();
     if (tutorialView.id !== 'upgrade') return;
@@ -2008,9 +2087,24 @@ function updateArrow(): void {
   const behind = _v2.z > 1;
   edgeArrow(_v2.x, _v2.y, behind, window.innerWidth, window.innerHeight, 44, arrowState);
   if (!arrowState.visible) return edgeArrowEl.hide();
+  clearArrowOfBars(arrowState, window.innerWidth, window.innerHeight);
   edgeArrowEl.show(arrowState.x, arrowState.y, arrowState.angle, up.name);
 }
 const _push = { x: 0, z: 0 };
+let dustT = 0;
+/** Footstep dust puffs while running on the ground. */
+function stepDust(dt: number, speed: number, airborne: boolean, x: number, z: number): void {
+  const every = dustInterval(speed, airborne, moments.density);
+  if (every <= 0) {
+    dustT = 0;
+    return;
+  }
+  dustT += dt;
+  if (dustT >= every) {
+    dustT = 0;
+    moments.dust(x, 0.12, z);
+  }
+}
 
 
 // ---------- Per-frame combat views ----------
@@ -2316,6 +2410,7 @@ const pose: Pose = { x: 0, y: 0, z: 0, rotY: 0 };
 let last = performance.now();
 let menuYaw = 0;
 
+const perfMeter = new PerfMeter();
 function frame(): void {
   const now = performance.now();
   const dt = Math.min((now - last) / 1000, 0.1);
@@ -2371,6 +2466,7 @@ function frame(): void {
     meView.root.visible = !myKo;
     meView.setPose(myPos.x, myPos.y, myPos.z, myRot);
     meView.update(dt, moving ? moveSpeed(mounted) : 0, myPos.y > 0.05);
+    stepDust(dt, moving && !mounted ? moveSpeed(mounted) : 0, myPos.y > 0.05, myPos.x, myPos.z);
     net.sendMove(now, myPos.x, myPos.y, myPos.z, myRot);
     followCam.update(dt, myPos);
   } else {
@@ -2402,6 +2498,19 @@ function frame(): void {
   }
 
   const time = now / 1000;
+  setLodCamera(camera.position.x, camera.position.z);
+  if (lights.sun.castShadow && lights.sun.visible) {
+    // The shadow box follows you (or, in previews, the spot the camera looks at).
+    if (!lod.enabled) {
+      const c = regionCenter(myRegion);
+      followSun(lights.sun, c.x, c.z, 54);
+    } else if (net && meView) followSun(lights.sun, myPos.x, myPos.z, shadowRange);
+    else {
+      camera.getWorldDirection(_sunDir);
+      const t = _sunDir.y < -0.05 ? Math.min(60, camera.position.y / -_sunDir.y) : 25;
+      followSun(lights.sun, camera.position.x + _sunDir.x * t, camera.position.z + _sunDir.z * t, shadowRange);
+    }
+  }
   if (!showcase) syncCombatViews(now);
   const vis = groupVisibility(myRegion);
   if (vis.surface === 'volcano' || !(net && meView) && !devPreview) island.update(time, camera);
@@ -2420,6 +2529,7 @@ function frame(): void {
   portalButtons.update(dt, time, camera);
   rockField.update(dt, camera);
   fx.update(dt);
+  moments.update(dt);
   for (let i = 0; i < plotViews.length; i++) {
     const v = plotViews[i]!;
     v.update(dt, time, camera);
@@ -2439,7 +2549,7 @@ function frame(): void {
   updateSocial(now);
   if (!showcase || devPreview) syncEndgameHud(now);
   // Eruption rumble: shake the final camera pose a little (the follow camera and previews rebuild it every frame).
-  const rumble = rumbleFor(eruptionClock.known ? eruptionClock.phase : 'calm', myRegion);
+  const rumble = rumbleFor(eruptionClock.known ? eruptionClock.phase : 'calm', myRegion) * rumbleScale(settings.reduceShake);
   if (rumble > 0) {
     camera.position.x += (Math.random() - 0.5) * 2 * rumble;
     camera.position.y += (Math.random() - 0.5) * 2 * rumble;
@@ -2447,7 +2557,10 @@ function frame(): void {
   }
 
   updateAudio(now);
+  const renderStart = performance.now();
   renderer.render(scene, camera);
+  const doneAt = performance.now();
+  perfMeter.add(now, doneAt - now, renderer.info.render.calls, renderer.info.render.triangles, doneAt - renderStart);
   fpsFrames++;
   if (now - fpsAt >= 500) {
     if (settings.showFps) fpsEl.textContent = `${Math.round((fpsFrames * 1000) / (now - fpsAt))} FPS`;
@@ -2457,6 +2570,7 @@ function frame(): void {
   checkLoaded(now);
   requestAnimationFrame(frame);
 }
+const _sunDir = new THREE.Vector3();
 let fpsFrames = 0;
 let fpsAt = performance.now();
 /** Per frame: where the listener is, which track plays, and the eruption rumble. */
@@ -2535,6 +2649,20 @@ if (import.meta.env.DEV) {
       /** The dino being ridden ('' = on foot). (`mount(id)` below sends the request.) */
       get mounted() {
         return myMount;
+      },
+      get scene() {
+        return scene;
+      },
+      get lodState() {
+        return { ...lod, shadow: lights.sun.castShadow, range: lights.sun.shadow.camera.right };
+      },
+      get cam() {
+        return camera;
+      },
+      /** Averages over the last second: draw calls, triangles, CPU ms per frame (update + render submit), quality. */
+      get perf() {
+        const m = renderer.info.memory;
+        return { ...perfMeter.last, quality: settings.quality, geometries: m.geometries, textures: m.textures, programs: renderer.info.programs?.length ?? 0 };
       },
       get camera() {
         return { x: camera.position.x, y: camera.position.y, z: camera.position.z, pitch: followCam.pitch, yaw: followCam.yaw };
@@ -3082,6 +3210,79 @@ function createEruptionPreview(q: URLSearchParams): Showcase {
 }
 
 /** ?preview=grandforge[&reforge=1]: a late-game plot with the Grand Forge; `reforge=1` shows the Reforge card and dialog. */
+/**
+ * ?preview=revive&rarity=<r> | buyfx | firstdrop | stolen: one moment effect on loop (no server). The plot shows
+ * a conveyor, a Fossil Lab and a few droppers; each loop plays the effect through the same code the game uses.
+ */
+function createMomentPreview(kind: 'revive' | 'buyfx' | 'firstdrop' | 'stolen', q: URLSearchParams): Showcase {
+  devPreview = true;
+  applyRegion('volcano');
+  const base = ['conveyor', 'fossil_lab', 'dropper_stone'];
+  const view = plotViews[0]!;
+  plotOwner[0] = 'dev';
+  myPlot = 0;
+  const setOwned = (ids: string[]) => {
+    plotOwned[0] = new Set(ids);
+    myOwned = new Set(ids);
+    view.setState({ index: 0, ownerId: 'dev', ownerName: 'Tester', ownerColor: 0x44aaff, reserved: false, owned: ids, vault: 0, furnace: new Map() });
+    view.refresh();
+  };
+  setOwned(base);
+  hud = previewHud('volcano', { plot: 0, cash: 5000 });
+  const rarity = (q.get('rarity') ?? 'epic') as import('@qztycoon/shared').Rarity;
+  const def = DINOS.find((d) => d.rarity === rarity) ?? DINOS[0]!;
+  const dwarfs = [new PlayerView('Tester', 0x44aaff, false), new PlayerView('Brokk', 0xff6b9e, false)];
+  if (kind === 'stolen') for (const d of dwarfs) scene.add(d.root);
+  const lay = plotLayout(0);
+  dwarfs[0]!.setPose(lay.x - 3, 0, lay.z + 4, 0.8);
+  dwarfs[1]!.setPose(lay.x + 5, 0, lay.z + 4, -2.2);
+  followCam.colliders = [];
+  const pos = new THREE.Vector3();
+  const look = new THREE.Vector3();
+  let t0 = -1;
+  let n = 0;
+  return {
+    rigs: [],
+    names: [],
+    update: (dt, t, cam) => {
+      for (const d of dwarfs) d.update(dt, 0, false);
+      if (t0 < 0 || t - t0 > (kind === 'revive' ? 6 : 4.5)) {
+        t0 = t;
+        n++;
+        if (kind === 'revive') {
+          view.dinos.setDinos([], false);
+          view.dinos.setDinos([{ id: def.id, copies: 1, power: 1 }], true);
+          reviveFx(view, def.id);
+        } else if (kind === 'buyfx') {
+          setOwned(base);
+          setOwned([...base, 'dropper_copper']);
+          view.stations.onBought('dropper_copper');
+          buyFx(view, 'dropper_copper');
+        } else if (kind === 'firstdrop') {
+          setOwned(base);
+          setOwned([...base, 'dropper_copper']);
+          view.stations.onBought('dropper_copper');
+        } else {
+          const a = dwarfs[0]!.root.position;
+          const b = dwarfs[1]!.root.position;
+          stolenFx({ x: a.x, y: a.y, z: a.z }, { x: b.x, y: b.y, z: b.z });
+          moments.stars(a.x, 2.2, a.z, 2.2);
+        }
+      }
+      void n;
+      if (kind === 'stolen') {
+        cam.position.set(lay.x + 1, 6, lay.z + 15);
+        cam.lookAt(lay.x + 1, 1.8, lay.z + 4);
+      } else {
+        view.group.localToWorld(pos.set(kind === 'revive' ? 11 : -2, kind === 'revive' ? 6 : 8, kind === 'revive' ? -15 : -17));
+        cam.position.copy(pos);
+        view.group.localToWorld(look.set(kind === 'revive' ? 6 : -4, kind === 'revive' ? 1.2 : 1.6, kind === 'revive' ? -4 : 3));
+        cam.lookAt(look);
+      }
+    },
+  };
+}
+
 function createGrandForgePreview(q: URLSearchParams): Showcase {
   devPreview = true;
   applyRegion('volcano');
@@ -3256,6 +3457,8 @@ function createSocialPreview(q: URLSearchParams): Showcase {
     },
   };
 }
+// Saved settings (quality, volumes, camera speed) take effect from the first frame.
+applySettings();
 // Dev-only art review (no login or server needed). See dev/showcase.ts:
 //   ?dinos=all|every|<body>  models   ?dinos=herd  a roaming plot   ?dinos=dex|lab|hud  the UI with fake data
 let showcase: Showcase | null = null;
@@ -3264,7 +3467,7 @@ const phase6Mode = ((): string | null => {
   const pv = sp.get('preview') ?? '';
   if (pv === 'music') return 'music';
   if (['loading', 'tutorial'].includes(pv) || (!pv && ['menu', 'settings', 'controls'].includes(sp.get('panel') ?? ''))) return 'p7';
-  if (['crater', 'eruption', 'grandforge', 'hats'].includes(pv)) return pv;
+  if (['crater', 'eruption', 'grandforge', 'hats', 'stress', 'revive', 'buyfx', 'firstdrop', 'stolen'].includes(pv)) return pv;
   if (['minimap', 'invite', 'playercard'].includes(pv) || (!pv && ['party', 'leaderboard'].includes(sp.get('panel') ?? ''))) return 'social';
   return sp.get('panel') === 'embers' && !pv ? 'embers' : null;
 })();
@@ -3279,7 +3482,12 @@ const devMode = import.meta.env.DEV
             ? (new URLSearchParams(location.search).get('preview') as string)
             : null))
   : null;
-if (devMode !== null) {
+if (devMode === null && musicPreview) {
+  // Production sound board: the world behind it is just a still camera, no login or server.
+  showcase = { rigs: [], names: [], update: (_dt, _t, cam) => { cam.position.set(0, 40, 70); cam.lookAt(0, 0, 0); } };
+  screen = { kind: 'hidden' };
+  renderUi();
+} else if (devMode !== null) {
   const q = new URLSearchParams(location.search);
   if (devMode === 'music') {
     showcase = { rigs: [], names: [], update: (_dt, _t, cam) => { cam.position.set(0, 40, 70); cam.lookAt(0, 0, 0); } };
@@ -3300,6 +3508,13 @@ if (devMode !== null) {
     showcase = createEruptionPreview(q);
   } else if (devMode === 'grandforge') {
     showcase = createGrandForgePreview(q);
+  } else if (devMode === 'revive' || devMode === 'buyfx' || devMode === 'firstdrop' || devMode === 'stolen') {
+    showcase = createMomentPreview(devMode, q);
+  } else if (devMode === 'stress') {
+    devPreview = true;
+    applyRegion('volcano');
+    hud = previewHud('volcano', { plot: -1 });
+    showcase = createStress(scene, plotViews, fx, q.get('view') === 'plot' ? 'plot' : 'orbit');
   } else if (devMode === 'hats') {
     showcase = createHatsPreview();
   } else if (devMode === 'embers') {

@@ -3,6 +3,21 @@ import { DINO_BY_ID, DINO_BIG_LEVEL, PLOT_SIZE, PLOT_SLOTS, RARITY_INFO, dinoLev
 import { DinoRig, type Pose } from '../entities/dino/DinoModel';
 import { PLOT_AVOID, ROAM_MARGIN, angleDiff, pickRoamTarget, type RoamEntry } from '../logic/dinos';
 import type { Fx } from './Fx';
+import { lod, lodD2 } from '../logic/lod';
+import { rarityGlow } from '../logic/momentFx';
+
+/** Soft glow discs under rare-or-better dinos (one shared geometry, one material per colour). */
+const glowGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2);
+const glowMats = new Map<number, THREE.MeshBasicMaterial>();
+function glowMat(color: number, strength: number): THREE.MeshBasicMaterial {
+  const key = color * 8 + Math.round(strength * 7);
+  let m = glowMats.get(key);
+  if (!m) {
+    m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: strength * 0.7, depthWrite: false, blending: THREE.AdditiveBlending });
+    glowMats.set(key, m);
+  }
+  return m;
+}
 
 /** Beyond this distance from the camera a dino animates at a quarter of the frame rate. */
 const NEAR = 45;
@@ -57,6 +72,10 @@ export class PlotDinos {
   private readonly v = new THREE.Vector3();
   private readonly sphere = new THREE.Sphere();
   private frame = 0;
+  /** Soft glow under rare-or-better dinos (off on Low quality). */
+  static glowOn = true;
+  /** A dino leveled up (a duplicate): world position of its feet and its rarity colour. */
+  onLevelUp: ((x: number, y: number, z: number, color: number) => void) | null = null;
   private readonly half = PLOT_SIZE / 2 - ROAM_MARGIN;
 
   constructor(
@@ -105,6 +124,11 @@ export class PlotDinos {
           cur.level = level;
           cur.rig.setLevel(level);
           cur.hopT = HOP_TIME;
+          if (this.onLevelUp && def) {
+            const p = this.v.set(cur.x, 0.1, cur.z);
+            this.group.localToWorld(p);
+            this.onLevelUp(p.x, p.y, p.z, RARITY_INFO[def.rarity].color);
+          }
         }
         continue;
       }
@@ -127,6 +151,17 @@ export class PlotDinos {
       a.speed = 1.0 + r() * 0.5;
       rig.root.position.set(a.x, 0, a.z);
       rig.root.rotation.y = a.heading;
+      const glow = rarityGlow(def.rarity);
+      if (glow > 0 && PlotDinos.glowOn) {
+        const disc = new THREE.Mesh(glowGeo, glowMat(RARITY_INFO[def.rarity].color, glow));
+        disc.position.y = 0.04;
+        disc.scale.setScalar(0.9 + Math.min(2.4, rig.length) * 0.9);
+        disc.renderOrder = 2;
+        disc.userData.noBake = true;
+        rig.root.add(disc);
+      }
+      rig.root.userData.noBake = true;
+      rig.root.userData.kind = "dino";
       this.group.add(rig.root);
       this.actors.set(e.id, a);
     }
@@ -163,9 +198,17 @@ export class PlotDinos {
         rig.root.visible = false;
         continue;
       }
+      const e = rig.root.matrixWorld.elements;
+      a.camD2 = lodD2(e[12]!, e[14]!);
+      // Quality sets how far dinos are drawn at all (2.5 times the distance they are posed at); the fog hides them anyway.
+      if (lod.enabled && a.camD2 > (lod.dinoDist * 2.5) ** 2) {
+        rig.root.visible = false;
+        continue;
+      }
       rig.root.visible = true;
+      rig.lod(a.camD2, lod.dinoDist);
       a.acc += dt;
-      const far = plotD2 > NEAR * NEAR;
+      const far = a.camD2 > NEAR * NEAR;
       if (far && (this.frame + i) % 4 !== 0) continue;
       const step = Math.min(a.acc, 0.25);
       a.acc = 0;

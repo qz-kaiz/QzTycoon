@@ -9,6 +9,8 @@ import { isHatId } from '@qztycoon/shared';
 import { buildHat, type Hat } from './hats';
 import { DinoRig } from './dino/DinoModel';
 import { instantiateDwarf, loadDwarf } from './dwarfModel';
+import { bakeStatic, type Baked } from '../world/bake';
+import { isFar, lod, lodD2 } from '../logic/lod';
 
 type Anim = 'Idle' | 'Walk' | 'Jump';
 
@@ -34,6 +36,10 @@ export class PlayerView {
   private current: Anim | null = null;
   private tunic: THREE.MeshStandardMaterial | null = null;
   private disposed = false;
+  /** The dwarf model, and (while far from the camera) its pose merged into a few meshes. */
+  private model: THREE.Object3D | null = null;
+  private modelBake: Baked | null = null;
+  private far = false;
   private yaw = 0;
   private targetYaw = 0;
   private snapYaw = true;
@@ -99,6 +105,7 @@ export class PlayerView {
       const { root, tunic } = instantiateDwarf(t, color);
       this.tunic = tunic;
       this.rider.add(root);
+      this.model = root;
       this.legL = root.getObjectByName('leg.L') ?? null;
       this.legR = root.getObjectByName('leg.R') ?? null;
       this.mixer = new THREE.AnimationMixer(root);
@@ -126,6 +133,7 @@ export class PlayerView {
   }
 
   private applyHat(): void {
+    if (this.modelBake) this.thawModel(); // re-merged next frame if still far
     if (!this.head) return; // applied once the model has loaded
     if (this.hat) {
       this.hat.group.removeFromParent();
@@ -212,6 +220,16 @@ export class PlayerView {
       else (this.bubble.sprite.material as THREE.SpriteMaterial).opacity = Math.min(1, left / 400);
     }
 
+    if (this.model && this.mountRig === null) {
+      const far = isFar(this.far, lodD2(this.root.position.x, this.root.position.z), lod.dwarfDist);
+      if (far !== this.far) {
+        this.far = far;
+        if (far) this.freezeModel();
+        else this.thawModel();
+      }
+      if (this.far && !this.modelBake) this.freezeModel();
+      if (this.modelBake) return; // far away: no animation, one merged mesh
+    } else if (this.modelBake) this.thawModel();
     if (!this.mixer) return;
     const riding = this.mountRig !== null;
     const want: Anim = riding ? 'Idle' : airborne ? 'Jump' : speed > 0.6 ? 'Walk' : 'Idle';
@@ -227,6 +245,17 @@ export class PlayerView {
       this.legL.rotation.z = 0.12 * this.sitBlend;
       this.legR.rotation.z = -0.12 * this.sitBlend;
     }
+  }
+
+  private freezeModel(): void {
+    if (!this.model || this.modelBake) return;
+    this.modelBake = bakeStatic(this.rider, () => true);
+    if (this.modelBake) this.rider.add(this.modelBake.group);
+  }
+
+  private thawModel(): void {
+    this.modelBake?.dispose();
+    this.modelBake = null;
   }
 
   /** Swing animation of the held weapon (and the idle pose of each weapon). */
@@ -366,6 +395,7 @@ export class PlayerView {
 
   /** Put a dino under the dwarf (or take it away with null). `level` sets its size like everywhere else. */
   setMount(def: DinoDef | null, level = 1): void {
+    if (this.modelBake) this.thawModel();
     const id = def?.id ?? '';
     if (id === this.mountId && (!this.mountRig || this.mountRig.currentLevel === level)) return;
     if (this.mountRig && id === this.mountId) {
@@ -519,6 +549,7 @@ export class PlayerView {
   }
 
   dispose(): void {
+    this.modelBake?.dispose();
     this.disposed = true;
     this.mountRig?.dispose();
     this.mountRig = null;

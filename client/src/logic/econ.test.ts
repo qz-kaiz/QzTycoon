@@ -111,3 +111,12 @@ describe('belt path', () => {
     expect(p.z).toBeCloseTo(4.2);
   });
 });
+
+import { clearArrowOfBars } from './econ';
+describe('clearArrowOfBars', () => {
+  it('lifts the arrow above the bottom bar and the corner buttons', () => {
+    expect(clearArrowOfBars({ visible: true, x: 600, y: 700, angle: 0 }, 1280, 720).y).toBe(600);
+    expect(clearArrowOfBars({ visible: true, x: 1250, y: 560, angle: 0 }, 1280, 720).y).toBe(440);
+    expect(clearArrowOfBars({ visible: true, x: 100, y: 300, angle: 0 }, 1280, 720).y).toBe(300);
+  });
+});

@@ -17,8 +17,10 @@ import {
 } from '@qztycoon/shared';
 import { reforgeCardBody, reforgeEstimate } from '../logic/endgame';
 import { bombButtonView } from '../logic/weapons';
+import { FirstDropTracker } from '../logic/momentFx';
 import { MAX_INGOTS, describeCarried, carriedTotal, ingotPileCount, pileOre, pileSlot, upgradeButtonView, type OreCounts } from '../logic/econ';
 import { boxGeo, C, mat, toGhost } from './blocks';
+import { probeStatic } from './bake';
 import { HoverButton, type ButtonInfo } from './HoverButton';
 import { BELT_LENGTH, BELT_Y, beltPointAt, beltStartFor } from './machines/belt';
 import { buildModelFor, slotModelId } from './machines/registry';
@@ -138,7 +140,15 @@ export class PlotStations {
   private readonly blockS = new Float32Array(MAX_BLOCKS);
   private readonly blockOre = new Uint8Array(MAX_BLOCKS);
   private blockCount = 0;
+  /** Bumped whenever a machine appears, changes or goes away (the plot's static bake is then stale). */
+  structureVersion = 0;
+  private far = false;
+  private readonly liveCache = new WeakMap<MachineModel, Set<THREE.Mesh>>();
   private readonly dropTimers = new Map<string, number>();
+  private readonly firstDrops = new FirstDropTracker();
+  /** A freshly bought dropper dropped its first block (world position, ore, dropper id). */
+  onFirstDrop: ((x: number, y: number, z: number, ore: OreId, id: string) => void) | null = null;
+  private readonly _fd = new THREE.Vector3();
   private readonly m = new THREE.Matrix4();
   private readonly tmp = { x: 0, z: 0 };
   private readonly col = new THREE.Color();
@@ -353,18 +363,41 @@ export class PlotStations {
       if (!claimed) this.clearSlots();
     }
     this.initialised = true;
+    if (this.vaultModel.group.visible !== claimed) this.structureVersion++;
     this.vaultModel.group.visible = claimed;
     if (claimed) this.syncSlots(animate);
     this.syncPile();
     this.syncButtons();
   }
 
+  /** No machine is still popping in. */
+  get settled(): boolean {
+    for (const e of this.slots.values()) if (e.pop) return false;
+    return true;
+  }
+
+  /** Meshes of the machines that never move or change (found by probing each model once). */
+  staticMeshes(into: Set<THREE.Mesh>): Set<THREE.Mesh> {
+    const all = [this.vaultModel, ...[...this.slots.values()].map((e) => e.model)];
+    for (const m of all) {
+      let live = this.liveCache.get(m);
+      if (!live) {
+        live = probeStatic(m);
+        this.liveCache.set(m, live);
+      }
+      for (const l of live) into.add(l);
+    }
+    return into;
+  }
+
   private clearSlots(): void {
+    this.structureVersion++;
     for (const e of this.slots.values()) this.removeEntry(e);
     this.slots.clear();
     this.blockCount = 0;
     this.blocks.count = 0;
     this.dropTimers.clear();
+    this.firstDrops.clear();
   }
 
   private removeEntry(e: SlotEntry): void {
@@ -383,6 +416,7 @@ export class PlotStations {
         if (cur) {
           this.removeEntry(cur);
           this.slots.delete(slot);
+          this.structureVersion++;
         }
         continue;
       }
@@ -390,6 +424,7 @@ export class PlotStations {
       const model = buildModelFor(id);
       if (!model) continue;
       if (cur) this.removeEntry(cur);
+      this.structureVersion++;
       const at = PLOT_SLOTS[slot]!;
       model.group.position.set(at.x, 0, at.z);
       this.group.add(model.group);
@@ -401,6 +436,7 @@ export class PlotStations {
         entry.pop = { t: 0, children, delay: children.map((c, i) => (c.position.y * 0.05 + i * 0.012) % 0.5) };
         for (const c of children) c.scale.setScalar(0.001);
       }
+      if (this.far) model.group.visible = false;
       this.slots.set(slot, entry);
     }
   }
@@ -531,14 +567,23 @@ export class PlotStations {
 
   /** Called when the server confirms a purchase on this plot: a little coin-square hop on the button. */
   onBought(id: string): void {
+    if (UPGRADE_BY_ID.get(id)?.dropperOre) this.firstDrops.bought(id);
     const ub = this.upgradeBtns.get(id);
     if (ub) ub.button.hovered = false;
+  }
+
+  /** Far from the camera: the machines' animated parts are neither updated nor drawn (their static parts live in the plot's bake). */
+  setFar(far: boolean): void {
+    if (far === this.far) return;
+    this.far = far;
+    for (const e of this.slots.values()) e.model.group.visible = !far;
   }
 
   update(dt: number, time: number, camera: THREE.Camera): void {
     if (!this.claimed) return;
     const mine = this.ctx.isMine();
     for (const [slot, e] of this.slots) {
+      if (this.far) continue;
       e.model.update?.(dt, time);
       if (slot === 'furnace') e.model.setActive?.(this.smelting);
       const p = e.pop;
@@ -601,6 +646,11 @@ export class PlotStations {
         while (t >= period) {
           t -= period;
           if (this.blockCount < MAX_BLOCKS) {
+            if (this.firstDrops.take(id) && this.onFirstDrop) {
+              beltPointAt(beltStartFor(slot.x), this.tmp);
+              const w = this.group.localToWorld(this._fd.set(this.tmp.x, BELT_Y + 0.9, this.tmp.z));
+              this.onFirstDrop(w.x, w.y, w.z, def.dropperOre as OreId, id);
+            }
             this.blockS[this.blockCount] = beltStartFor(slot.x);
             this.blockOre[this.blockCount] = ORE_IDS.indexOf(def.dropperOre as OreId);
             this.blocks.setColorAt(this.blockCount, this.col.setHex(ORES[def.dropperOre as OreId].color));

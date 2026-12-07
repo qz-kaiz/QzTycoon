@@ -82,3 +82,36 @@ export function confetti(count = 70): void {
     anim.onfinish = () => el.remove();
   }
 }
+
+/**
+ * The eruption warning's screen layer: an orange pulsing glow along the screen edges and a red tint over the sky
+ * (the top of the screen). Two cheap divs; only touched when the values change.
+ */
+export class WarningOverlay {
+  private readonly glow = document.createElement('div');
+  private readonly sky = document.createElement('div');
+  private lastGlow = -1;
+  private lastSky = -1;
+
+  constructor(parent: HTMLElement) {
+    const base = 'position:fixed;inset:0;pointer-events:none;opacity:0;display:none;';
+    this.sky.style.cssText = `${base}z-index:1;background:linear-gradient(180deg,rgba(255,70,20,.34) 0%,rgba(255,90,30,.14) 38%,rgba(255,90,30,0) 62%);`;
+    this.glow.style.cssText = `${base}z-index:3;box-shadow:inset 0 0 90px 24px rgba(255,110,20,.85),inset 0 0 220px 40px rgba(255,60,10,.45);`;
+    parent.append(this.sky, this.glow);
+  }
+
+  set(glow: number, sky: number): void {
+    const g = Math.round(glow * 50) / 50;
+    const s = Math.round(sky * 50) / 50;
+    if (g !== this.lastGlow) {
+      this.lastGlow = g;
+      this.glow.style.display = g > 0 ? 'block' : 'none';
+      this.glow.style.opacity = String(g);
+    }
+    if (s !== this.lastSky) {
+      this.lastSky = s;
+      this.sky.style.display = s > 0 ? 'block' : 'none';
+      this.sky.style.opacity = String(s);
+    }
+  }
+}

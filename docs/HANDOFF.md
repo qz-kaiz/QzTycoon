@@ -180,6 +180,18 @@ Amber Golem, Will-o'-Wisp, Mud Titan). Sim medians (5 seeds, two 45-min sessions
 player Grand Forge day 5.3, casual (25% idle) day 6.0, slow (40% idle) day 7.2; Jungle day ~2, Swamp
 day ~4.6, first Mythic day 6-8; a second run takes about a third of the first.
 
+## Phase 7 status: polish (wave 2)
+Effects for the plan's five moments (`world/MomentFx.ts`, pooled, quality-aware): revive (bones fly
+in, snap flash and ring, rarity confetti), buying (coins fly into the button, machine pops in),
+a new dropper's first block (`FirstDropTracker`), the eruption warning (edge glow, ash, red sky,
+camera shake; Settings has "Reduce camera shake"), a stolen dino (puff and streak). Also hit sparks,
+damage numbers, knockout stars, level-up ring, rare-dino glow, footstep dust. Performance:
+`?preview=stress` (8 full plots, 160 roaming dinos, dwarfs, squads, mobs) and `__dwarfland.perf`;
+static plot meshes baked per plot (`world/bake.ts`), far dinos/dwarfs frozen or simplified, a shadow
+box that follows the player; software-GL draw calls in the stress view fell from ~11,400 to ~600
+(Medium). Bundle: `vendor-three` and `vendor-net` chunks, entry 165 KB gzip (was one 375 KB chunk).
+The sound board (`?preview=music`) also works on the live site. Playtest `/grant` takes `fossils`.
+
 ## Headless playtest recipe
 `npm run dev`; register with `POST /auth/register` (Origin http://localhost:5173), put the token in
 localStorage `dwarfland.session`, click Play, wait ~2 s, probe S and D (W can be blocked by the gold rock at (17.5, 0)) to learn directions, then drive the game with

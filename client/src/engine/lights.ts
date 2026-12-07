@@ -27,3 +27,24 @@ export function addLights(scene: THREE.Scene): SceneLights {
   scene.add(sun);
   return { hemi, sun };
 }
+
+/**
+ * Keep the sun's shadow box around `(x, z)` (the player), `range` blocks to each side. The centre snaps to the
+ * shadow-map texel grid so shadows do not shimmer while moving. Casters outside the box are not drawn in the shadow pass.
+ */
+export function followSun(sun: THREE.DirectionalLight, x: number, z: number, range: number): void {
+  const cam = sun.shadow.camera;
+  if (cam.right !== range) {
+    cam.left = -range;
+    cam.right = range;
+    cam.top = range;
+    cam.bottom = -range;
+    cam.updateProjectionMatrix();
+  }
+  const step = (2 * range) / Math.max(1, sun.shadow.mapSize.x);
+  const sx = Math.round(x / step) * step;
+  const sz = Math.round(z / step) * step;
+  if (sun.target.position.x === sx && sun.target.position.z === sz) return;
+  sun.target.position.set(sx, 0, sz);
+  sun.position.set(sx + 50, 80, sz + 30);
+}
