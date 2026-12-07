@@ -27,6 +27,17 @@ import {
   ISLANDS,
   ISLAND_REGIONS,
   type TravelMessage,
+  type PartyInvitedMessage,
+  type PartyRespondMessage,
+  type LeaderboardMessage,
+  type LeaderboardRequestMessage,
+  type IslandId,
+  PARTY_SHARE_RANGE,
+  DOCK_RANGE,
+  isLeaderboardId,
+  isLeaderboardPeriod,
+  splitCash,
+  weekKey,
   PLAYER_RADIUS,
   REGIONS,
   RESPAWN_MS,
@@ -127,6 +138,8 @@ import { createMob, createWildMob, damageMob, isWild, knockBackMob, tickMob, typ
 import { checkBuyBombs, checkEquip, checkMount, checkThrow, inBlast, validWeapon, PLAYER_BLAST_RADIUS } from '../systems/weapons.js';
 import { applyTame, tamerOfMob } from '../systems/wild.js';
 import { planTravel } from '../systems/travel.js';
+import { PartyBook, tamingPool } from '../systems/parties.js';
+import { leaderboardCacheFor, type LeaderboardSource } from '../systems/leaderboards.js';
 import { ERUPTION_CHAT, eruptionActions, eruptionNow } from '../systems/eruption.js';
 import {
   addFound,
@@ -170,6 +183,8 @@ interface PlayerRuntime {
   lastBombAt: number;
   lastBlockedNoticeAt: number;
   bombLimiter: RateLimiter;
+  partyLimiter: RateLimiter;
+  boardLimiter: RateLimiter;
   lastSquadAt: number;
   /** Last time this player took or dealt damage (regen waits REGEN_DELAY_MS after it). */
   lastCombatAt: number;
@@ -310,15 +325,15 @@ const NOTICE_TEXT: Record<NoticeCode, string> = {
   hat_locked: "You haven't unlocked that hat yet.",
   hat_set: 'Hat changed.',
   dex_island_complete: 'You found every dino of an island! +5% income forever.',
-  party_invite_sent: 'Party invite sent.',
+  party_invite_sent: 'Invite sent.',
   party_invite_failed: "Couldn't invite that player.",
   party_full: 'That party is full.',
   party_joined: 'You joined the party.',
   party_left: 'You left the party.',
-  party_declined: 'The invite was declined.',
+  party_declined: 'They said no thanks.',
   party_expired: 'The party invite expired.',
-  attack_party: "You can't hurt a party member.",
-  party_sailed: 'Your party sailed together.',
+  attack_party: "You can't hurt your party.",
+  party_sailed: 'You sailed with your party.',
 };
 
 /**
@@ -332,6 +347,7 @@ export function createIslandRoom(
 ) {
   return class AuthedIslandRoom extends IslandRoom {
     protected override saveStore: SaveStore = saves;
+    protected override leaderboardSource: LeaderboardSource | null = auth.store;
     static override async onAuth(token: string, _options: unknown, context: AuthContext): Promise<IslandAuthData | false> {
       if (!originOk(context.headers.get('origin'))) return false;
       try {
@@ -354,6 +370,9 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private chat = new ChatLog();
   /** Replaced per server by createIslandRoom. */
   protected saveStore: SaveStore = new MemoryStore();
+  /** Where leaderboard rows come from (the account store); null answers with empty boards. */
+  protected leaderboardSource: LeaderboardSource | null = null;
+  private parties = new PartyBook();
   private saveQueue!: SaveQueue;
   private plotRuntime = new Map<number, PlotRuntime>();
   private detached = new Map<string, Detached>();
@@ -446,6 +465,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.onMessage(C2S.REFORGE, (client) => this.handleReforge(client));
     this.onMessage(C2S.BUY_EMBER, (client, message: unknown) => this.handleBuyEmber(client, message));
     this.onMessage(C2S.SET_HAT, (client, message: unknown) => this.handleSetHat(client, message));
+    this.onMessage(C2S.PARTY_INVITE, (client, message: unknown) => this.handlePartyInvite(client, message));
+    this.onMessage(C2S.PARTY_RESPOND, (client, message: unknown) => this.handlePartyRespond(client, message));
+    this.onMessage(C2S.PARTY_LEAVE, (client) => this.handlePartyLeave(client));
+    this.onMessage(C2S.LEADERBOARD, (client, message: unknown) => this.handleLeaderboard(client, message));
   }
 
   override async onDispose(): Promise<void> {
@@ -783,6 +806,8 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       lastBombAt: 0,
       lastBlockedNoticeAt: 0,
       bombLimiter: new RateLimiter(5),
+      partyLimiter: new RateLimiter(5),
+      boardLimiter: new RateLimiter(1),
       lastSquadAt: 0,
       lastCombatAt: 0,
       koAt: 0,
@@ -823,8 +848,116 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       // A held plot keeps producing; its owner's other progress waits here until they return or it expires.
       if (index >= 0) this.detached.set(rt.accountId, this.snapshotPlayer(player, rt));
     }
+    this.leavePartyOnExit(sessionId, player?.name ?? '');
     this.state.players.delete(sessionId);
     this.runtime.delete(sessionId);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Parties and leaderboards
+  // -------------------------------------------------------------------------------------------
+
+  private syncParty(ids: Iterable<string>): void {
+    for (const id of ids) {
+      const p = this.state.players.get(id);
+      if (p) p.party = this.parties.partyOf(id);
+    }
+  }
+
+  private noticeTo(id: string, code: NoticeCode, error: boolean, text?: string): void {
+    const c = this.clients.getById(id);
+    if (c) this.notify(c, code, error, text);
+  }
+
+  /** Someone left their party (or the room): tell those who stay, and the leaver if still here. */
+  private announceLeave(res: { remaining: string[]; disbanded: boolean }, leaverId: string, name: string, tellLeaver: boolean): void {
+    for (const id of res.remaining) this.noticeTo(id, 'party_left', false, `${name} left the party.`);
+    if (tellLeaver) this.noticeTo(leaverId, 'party_left', false, 'You left the party.');
+    this.syncParty([leaverId, ...res.remaining]);
+  }
+
+  private leavePartyOnExit(sessionId: string, name: string): void {
+    const res = this.parties.removePlayer(sessionId);
+    if (res) this.announceLeave(res, sessionId, name, false);
+  }
+
+  private handlePartyInvite(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const me = this.state.players.get(client.sessionId);
+    if (!rt || !me || !rt.partyLimiter.allow(this.now())) return;
+    const targetId = (message as { target?: unknown } | null)?.target;
+    if (typeof targetId !== 'string' || targetId.length > 64) return;
+    const target = this.state.players.get(targetId);
+    if (!target) return;
+    const res = this.parties.invite(me.id, target.id, this.now());
+    if (!res.ok) {
+      if (res.code === 'party_invite_failed') this.notify(client, res.code, true, `${target.name} is already in a party.`);
+      else if (res.code === 'party_full') this.notify(client, res.code, true);
+      return;
+    }
+    const invited: PartyInvitedMessage = { from: me.id, name: me.name, expiresInMs: res.expiresInMs };
+    this.clients.getById(target.id)?.send(S2C.PARTY_INVITE, invited);
+    this.notify(client, 'party_invite_sent', false, `Invite sent to ${target.name}.`);
+  }
+
+  private handlePartyRespond(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const me = this.state.players.get(client.sessionId);
+    if (!rt || !me || !rt.partyLimiter.allow(this.now())) return;
+    const m = message as Partial<PartyRespondMessage> | null;
+    if (typeof m?.from !== 'string' || m.from.length > 64 || typeof m.accept !== 'boolean') return;
+    const res = this.parties.respond(me.id, m.from, m.accept, this.now());
+    switch (res.kind) {
+      case 'ignore':
+        return;
+      case 'expired':
+        this.notify(client, 'party_expired', true);
+        return;
+      case 'busy':
+        this.notify(client, 'party_invite_failed', true, 'Leave your party first.');
+        return;
+      case 'declined':
+        this.noticeTo(res.inviter, 'party_declined', false, `${me.name} said no thanks.`);
+        return;
+      case 'full':
+        this.notify(client, 'party_full', true);
+        this.noticeTo(res.inviter, 'party_full', true);
+        return;
+      case 'joined':
+        this.syncParty(res.members);
+        for (const id of res.members) {
+          this.noticeTo(id, 'party_joined', false, id === me.id ? 'You joined the party.' : `${me.name} joined the party.`);
+        }
+        return;
+    }
+  }
+
+  private handlePartyLeave(client: Client): void {
+    const rt = this.runtime.get(client.sessionId);
+    const me = this.state.players.get(client.sessionId);
+    if (!rt || !me || !rt.partyLimiter.allow(this.now())) return;
+    const res = this.parties.leave(me.id);
+    if (res) this.announceLeave(res, me.id, me.name, true);
+  }
+
+  private handleLeaderboard(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    if (!rt || !rt.boardLimiter.allow(this.now())) return;
+    const m = message as Partial<LeaderboardRequestMessage> | null;
+    if (!isLeaderboardId(m?.board) || !isLeaderboardPeriod(m?.period)) return;
+    const board = m.board;
+    const period = m.period;
+    const accountId = rt.accountId;
+    const now = this.now();
+    const source = this.leaderboardSource;
+    const reply = (msg: LeaderboardMessage) => {
+      if (this.clients.getById(client.sessionId)) client.send(S2C.LEADERBOARD, msg);
+    };
+    if (!source) {
+      reply({ board, period, week: weekKey(now), entries: [], me: null });
+      return;
+    }
+    void leaderboardCacheFor(source).get(board, period, accountId, now).then(reply);
   }
 
   private handleClaim(client: Client, message: unknown): void {
@@ -1210,23 +1343,42 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       this.notify(client, 'island_unlocked', false, `Welcome to ${name}!`);
       this.systemChat(`${player.name} sailed to ${name} for the first time!`);
     }
+    const from = player.region as RegionId;
     this.placePlayer(client.sessionId, plan.region, plan.x, plan.z, 'boat');
     if (plan.willUnlock) this.savePlayer(client.sessionId);
+    this.sailPartyAlong(player, from, plan.to);
+  }
+
+  /** Party members standing at the same dock who can sail without buying a ticket go along. */
+  private sailPartyAlong(leader: PlayerState, from: RegionId, to: IslandId): void {
+    for (const id of this.parties.membersOf(leader.id)) {
+      if (id === leader.id) continue;
+      const m = this.state.players.get(id);
+      const mrt = this.runtime.get(id);
+      if (!m || !mrt || m.ko || m.region !== from) continue;
+      const plan = planTravel(
+        { region: from, x: mrt.motion.x, z: mrt.motion.z, ko: m.ko, islands: [...m.islands], power: m.power, cash: m.cash },
+        to,
+      );
+      if (!plan.ok || plan.willUnlock) continue;
+      this.placePlayer(id, plan.region, plan.x, plan.z, 'boat');
+      this.noticeTo(id, 'party_sailed', false, `You sailed with ${leader.name}.`);
+    }
   }
 
   private combatant(p: PlayerState) {
-    return { id: p.id, region: p.region as RegionId, x: p.x, z: p.z, ko: p.ko };
+    return { id: p.id, region: p.region as RegionId, x: p.x, z: p.z, ko: p.ko, party: p.party };
   }
 
   /** Resolves a target id to a live mob or player this attacker may hit right now (range not checked). */
-  private resolveTarget(attacker: PlayerState, id: string): { mob: Mob } | { player: PlayerState } | { refused: 'attack_no_pvp' } | null {
+  private resolveTarget(attacker: PlayerState, id: string): { mob: Mob } | { player: PlayerState } | { refused: 'attack_no_pvp' | 'attack_party' } | null {
     const mob = this.mobs.get(id);
     if (mob) return canHitMob(this.combatant(attacker), { region: mob.region, alive: mob.alive }) ? { mob } : null;
     const other = this.state.players.get(id);
     if (!other) return null;
     const ok = canHitPlayer(this.combatant(attacker), this.combatant(other), (i) => this.plotHasBorders(i));
     if (ok.ok) return { player: other };
-    return ok.code === 'attack_no_pvp' ? { refused: 'attack_no_pvp' } : null;
+    return ok.code === 'attack_no_pvp' || ok.code === 'attack_party' ? { refused: ok.code } : null;
   }
 
   private handleAttack(client: Client, message: unknown): void {
@@ -1326,38 +1478,60 @@ export class IslandRoom extends Room<{ state: IslandState }> {
 
   private mobKilled(mob: Mob, killer: PlayerState): void {
     const def = mob.def;
-    const client = this.clients.getById(killer.id);
     const rt0 = this.runtime.get(killer.id);
     if (rt0 && rt0.target === mob.id) rt0.target = '';
     if (isWild(mob)) {
       this.wildTamed(mob, killer);
       return;
     }
-    this.earn(killer, def.cash);
-    const loot: MobLootMessage = { mob: mob.id, cash: def.cash };
-    client?.send(S2C.MOB_LOOT, loot);
-    const rt = this.runtime.get(killer.id);
-    if (rt && rt.target === mob.id) rt.target = '';
-    if (this.rand() < def.fossilChance) {
-      const found = mobFossil(killer, def.fossilOdds, this.rand);
-      client?.send(S2C.FOSSIL_FOUND, found);
+    const sharers = this.shareMembers(killer, mob);
+    const cash = splitCash(def.cash, sharers.length);
+    for (const p of sharers) {
+      this.earn(p, cash);
+      const c = this.clients.getById(p.id);
+      const loot: MobLootMessage = { mob: mob.id, cash };
+      c?.send(S2C.MOB_LOOT, loot);
+      if (this.rand() < def.fossilChance) {
+        const found = mobFossil(p, def.fossilOdds, this.rand);
+        c?.send(S2C.FOSSIL_FOUND, found);
+      }
     }
     if (def.boss) this.systemChat(`${killer.name} defeated the ${def.name}!`);
   }
 
-  /** A wild dino was beaten: it joins the top damager (no cash, no fossil roll). */
+  /** The killer's party members (the killer always) who are up, in the mob's region and within share range. */
+  private shareMembers(killer: PlayerState, mob: Mob): PlayerState[] {
+    const out: PlayerState[] = [killer];
+    for (const id of this.parties.membersOf(killer.id)) {
+      if (id === killer.id) continue;
+      const p = this.state.players.get(id);
+      if (p && !p.ko && p.region === mob.region && Math.hypot(p.x - mob.x, p.z - mob.z) <= PARTY_SHARE_RANGE) out.push(p);
+    }
+    return out;
+  }
+
+  /**
+   * A wild dino was beaten: it joins the party (or solo player) that did the most damage. Every
+   * member nearby tames a copy; the top damager's copy is the wild model itself (no cash, no fossil roll).
+   */
   private wildTamed(mob: Mob, killer: PlayerState): void {
-    const tamerId = tamerOfMob(mob, killer.id);
-    const tamer = this.state.players.get(tamerId);
+    const pool = tamingPool(mob.damageBy, killer.id, (id) => this.parties.partyOf(id));
     mob.damageBy.clear();
-    if (!tamer) return;
+    const top = pool ? this.state.players.get(pool.topDamager) : undefined;
+    if (!pool || !top) return;
+    const tamers = this.shareMembers(top, mob);
+    for (const t of tamers) this.tameFor(t, mob, t.id === top.id);
+  }
+
+  private tameFor(tamer: PlayerState, mob: Mob, wild: boolean): void {
     const res = applyTame(tamer, mob.species);
     const name = DINO_BY_ID.get(mob.species)?.name ?? 'dino';
-    const client = this.clients.getById(tamerId);
+    const client = this.clients.getById(tamer.id);
     this.noteFound(tamer, mob.species);
     tamer.power = powerOf(tamer.dinos);
     this.refreshSquad(tamer);
-    const msg: DinoGainedMessage = { player: tamerId, id: mob.species, level: res.kind === 'tamed' ? res.level : DINO_MAX_LEVEL, how: 'tamed', wild: mob.id };
+    const msg: DinoGainedMessage = { player: tamer.id, id: mob.species, level: res.kind === 'tamed' ? res.level : DINO_MAX_LEVEL, how: 'tamed' };
+    if (wild) msg.wild = mob.id;
     if (res.kind === 'maxed') {
       msg.dust = res.dust;
       if (client) this.notify(client, 'tamed_maxed', false, `You tamed a wild ${name}, but it's already at top level. You got ${res.dust} bone dust instead.`);
@@ -1369,7 +1543,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       }
     }
     this.broadcast(S2C.DINO_GAINED, msg);
-    this.savePlayer(tamerId);
+    this.savePlayer(tamer.id);
   }
 
   /** A player ran out of HP: ore, dino theft, KNOCKOUT broadcast, respawn timer. */

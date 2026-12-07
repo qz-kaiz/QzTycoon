@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { SaveData } from '@qztycoon/shared';
 import { sanitizeSave, type SaveStore } from '../saves/saveStore.js';
+import type { LeaderboardRow } from '../systems/leaderboards.js';
 
 export interface AccountRecord {
   id: string;
@@ -30,6 +31,8 @@ export interface AccountStore extends SaveStore {
   updateSessionExpiry(tokenHash: string, expiresAt: number): Promise<void>;
   deleteSession(tokenHash: string): Promise<void>;
   deleteSessionsForAccount(accountId: string): Promise<void>;
+  /** Every account's leaderboard inputs (accounts with a save only). */
+  leaderboardRows(): Promise<LeaderboardRow[]>;
   close(): Promise<void>;
 }
 
@@ -92,6 +95,23 @@ export class MemoryStore implements AccountStore {
 
   async save(accountId: string, data: SaveData): Promise<void> {
     this.saves.set(accountId, JSON.stringify(data));
+  }
+
+  async leaderboardRows(): Promise<LeaderboardRow[]> {
+    const rows: LeaderboardRow[] = [];
+    for (const [accountId, raw] of this.saves) {
+      const acc = this.accounts.get(accountId);
+      if (!acc) continue;
+      const d = sanitizeSave(JSON.parse(raw));
+      if (!d) continue;
+      rows.push({
+        accountId,
+        name: acc.name,
+        stats: { power: d.power, bestNetWorth: d.bestNetWorth, earned: d.earned, species: d.found.length },
+        week: { ...d.week },
+      });
+    }
+    return rows;
   }
 
   async close(): Promise<void> {}
