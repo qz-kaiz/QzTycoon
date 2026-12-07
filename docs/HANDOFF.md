@@ -103,11 +103,32 @@ replaceable `timeSource` for tests. Client: `world/mine.ts`, `world/mobs.ts`, `w
 the Gold Dropper; Phase 5 should switch the requirement to unlocking the Jungle.
 Dev preview: `/?preview=mine&at=<z>`.
 
+## Phase 5 status: Jungle and Swamp, weapons, riding
+Six regions in the one room: `volcano` (0,0), `volcano_mine` (1000,0), `jungle` (2000,0),
+`jungle_mine` (2000,400), `swamp` (3000,0), `swamp_mine` (3000,400). Boats: `ISLANDS` (power gate +
+one-time ticket, `dock`, `arrive`) and `travelCheck` in `shared/src/world.ts`; server
+`systems/travel.ts`. Unlocked islands are in player `islands` (saves v4). Island-gated upgrades use
+`requiresIsland` (`visibleUpgrades(owned, islands)`, `buyRefusal(..., islands)`); Plot Borders now need
+the Jungle. All three mines share one cavern template (`MINE_ORIGINS`, `MOB_SPAWNS` from
+`MINE_MONSTERS`). Wild dinos are mobs with kind `wild_dino` + `species` (one per `WILD_SPAWNS`),
+passive, tamed by the top damager (`tamerOf`), rerolled on respawn (`rollWildSpecies`); server
+`systems/wild.ts` + `mobs.ts`. Weapons (`WEAPONS`, damage = pickaxe hit × mult × strength), lava bombs
+(`BOMB_*`), riding (`canRide`, `mountRefusal`, `MOUNT_SPEED_MULT`) in shared; server
+`systems/weapons.ts`. Client: `world/outerIsland*`/landmarks/docks, themed mines, travel panel, weapon
+bar, bomb aiming, riding. Previews: `?preview=jungle|swamp|volcano&view=orbit|tree|cave|dock|wild`,
+`?preview=mine&island=jungle|swamp&at=<z>`, `?panel=travel`, `?preview=weapons&view=hammer|bomb|bolt|rack`,
+`?preview=ride&dino=<id>`. Dev hook: the ridden dino is `__dwarfland.mounted` (`mount(id)` sends).
+
 ## Headless playtest recipe
 `npm run dev`; register with `POST /auth/register` (Origin http://localhost:5173), put the token in
 localStorage `dwarfland.session`, click Play, wait ~2 s, probe S and D (W can be blocked by the gold rock at (17.5, 0)) to learn directions, then drive the game with
 `window.__dwarfland.net.*` (dev only: mine, deposit, collect, buy, revive, craftPiece, buyDino).
 Launch Chromium with `--use-gl=angle --use-angle=swiftshader`.
+To jump ahead (cash, dinos, islands, upgrades, teleports) run the playtest server instead of the dev
+server: `npx tsx --tsconfig server/tsconfig.json tools/playtest/server.ts` (real game server on 2567,
+in-memory accounts) plus `npm run dev -w client`, then `POST 127.0.0.1:2599/grant` with
+`{"name": "...", "cash": ..., "dinos": {...}, "squad": [...], "islands": [...], "owned": [...]}`
+(see the header of `tools/playtest/server.ts`). It is a local tool only and is never deployed.
 
 ## Coordinator notes
 - Subagents run in manual worktrees (`git worktree add -b <branch> /home/user/wt-<side> HEAD`), then the
