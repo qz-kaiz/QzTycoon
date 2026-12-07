@@ -1680,7 +1680,7 @@ if (devMode !== null) {
     };
   } else if (devMode === 'herd') {
     const view = plotViews[0]!;
-    view.setState({ index: 0, ownerId: 'dev', ownerName: 'Tester', ownerColor: 0x44aaff, reserved: false, owned: [], vault: 0, furnace: new Map() });
+    view.setState({ index: 0, ownerId: 'dev', ownerName: 'Tester', ownerColor: 0x44aaff, reserved: false, owned: (q.get('owned') ?? '').split(',').filter(Boolean), vault: 0, furnace: new Map() });
     plotOwner[0] = 'dev';
     const picks = DINOS.filter((_, i) => i % 13 === 0).slice(0, 22).map((d, i) => [d.id, 1 + (i % 10)] as [string, number]);
     view.dinos.setDinos(topDinos(picks), false);
