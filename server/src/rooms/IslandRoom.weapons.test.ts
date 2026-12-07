@@ -152,31 +152,34 @@ describe('equip and weapon attacks (room)', () => {
     await wait(80);
     const mob = park(room, sp.id, sp.x, sp.z, 1_000_000);
     const pick = pickaxeDamage(['war_hammer']);
+    const playerHits = () => log.hits.filter((h) => h.kind === 'player');
+    // Hits arrive over the socket: wait for the ones we expect; short sleeps only prove an absence.
+    const hitCount = (n: number) => until(() => (playerHits().length >= n ? true : undefined));
     // Pickaxe: 500 ms cooldown.
     c.send(C2S.ATTACK, { target: sp.id });
-    await wait(60);
-    expect(log.hits.at(-1)).toMatchObject({ kind: 'player', weapon: 'pickaxe', damage: weaponHitDamage('pickaxe', pick, 0) });
-    const n0 = log.hits.filter((h) => h.kind === 'player').length;
+    await hitCount(1);
+    expect(playerHits().at(-1)).toMatchObject({ kind: 'player', weapon: 'pickaxe', damage: weaponHitDamage('pickaxe', pick, 0) });
+    const n0 = playerHits().length;
     c.send(C2S.ATTACK, { target: sp.id });
     await wait(60);
-    expect(log.hits.filter((h) => h.kind === 'player').length).toBe(n0);
+    expect(playerHits().length).toBe(n0);
     clock.now += 500;
     st.weapon = 'hammer';
     // Swapping weapons does not dodge the cooldown of the last swing...
     c.send(C2S.ATTACK, { target: sp.id });
-    await wait(60);
-    expect(log.hits.filter((h) => h.kind === 'player').length).toBe(n0 + 1);
-    expect(log.hits.at(-1)).toMatchObject({ weapon: 'hammer', damage: weaponHitDamage('hammer', pick, 0) });
+    await hitCount(n0 + 1);
+    expect(playerHits().length).toBe(n0 + 1);
+    expect(playerHits().at(-1)).toMatchObject({ weapon: 'hammer', damage: weaponHitDamage('hammer', pick, 0) });
     // ...and the hammer then needs 1200 ms.
     clock.now += 1000;
     park(room, sp.id, mob.x, mob.z);
     c.send(C2S.ATTACK, { target: sp.id });
     await wait(60);
-    expect(log.hits.filter((h) => h.kind === 'player').length).toBe(n0 + 1);
+    expect(playerHits().length).toBe(n0 + 1);
     clock.now += 250;
     c.send(C2S.ATTACK, { target: sp.id });
-    await wait(60);
-    expect(log.hits.filter((h) => h.kind === 'player').length).toBe(n0 + 2);
+    await hitCount(n0 + 2);
+    expect(playerHits().length).toBe(n0 + 2);
     // Beyond hammer reach: too far.
     clock.now += 1300;
     park(room, sp.id, st.x + WEAPONS.hammer.range + 0.8 + 0.5 + 1.2, st.z);
@@ -203,8 +206,9 @@ describe('equip and weapon attacks (room)', () => {
     clock.now += 1000;
     park(room, sp.id, pillar.x + pillar.r + 4, pillar.z + 2 * pillar.r + 3);
     c.send(C2S.ATTACK, { target: sp.id });
-    await wait(80);
-    expect(log.hits.at(-1)).toMatchObject({ kind: 'player', weapon: 'crossbow', damage: weaponHitDamage('crossbow', pickaxeDamage(['war_hammer', 'crossbow']), 0) });
+    // The hit arrives over the socket after the server handles the attack: wait for it, don't sleep.
+    const shot = await until(() => log.hits.find((h) => h.kind === 'player'));
+    expect(shot).toMatchObject({ kind: 'player', weapon: 'crossbow', damage: weaponHitDamage('crossbow', pickaxeDamage(['war_hammer', 'crossbow']), 0) });
     await c.leave();
   });
 

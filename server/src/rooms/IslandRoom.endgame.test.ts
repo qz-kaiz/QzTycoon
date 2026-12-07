@@ -370,7 +370,10 @@ describe('Reforge, Ember shop and hats (room)', () => {
       const s = await auth.store.load(a.accountId);
       return s && s.reforges === 1 ? s : undefined;
     });
-    expect(saved).toMatchObject({ v: 5, embers: expected, owned: ['borders'], bestNetWorth: nw, cash: 0 });
+    expect(saved).toMatchObject({ v: 5, embers: expected, owned: ['borders'], cash: 0 });
+    // The plot keeps producing until the Reforge lands (a tick may run first), so allow a little growth.
+    expect(saved!.bestNetWorth).toBeGreaterThanOrEqual(nw);
+    expect(saved!.bestNetWorth).toBeLessThan(nw * 1.001);
     // Reforge again without a Grand Forge is refused.
     clock.now += 500;
     a.c.send(C2S.REFORGE);
