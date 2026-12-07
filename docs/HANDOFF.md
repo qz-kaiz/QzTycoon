@@ -1,4 +1,4 @@
-# Dwarfland (repo: QzTycoon): handoff context (updated 2026-12-06, Phase 1)
+# Dwarfland (repo: QzTycoon): handoff context (updated 2026-12-07, Phase 3)
 
 Use this file to pick the project up in a new session. Design and roadmap are in `PLAN.md`, team rules in `CLAUDE.md`.
 
@@ -74,3 +74,33 @@ Until `DATABASE_URL` is set, accounts live in server memory and vanish whenever 
 2. Merge PRs #1–#4 in order, then wire `SERVER_URL` and play the live link with two browsers.
 3. **Phase 2 (tycoon loop):** start with `shared/src/economy.ts`. Buy buttons reuse `HoverButton` (icon, price label, info card, ghost preview via `onHoverChange`).
 4. **Optional quick wins:** code splitting, a two-browser Playwright smoke test in CI (the dev hook makes it easy), more scripted characters (the friendly dinos from the style references).
+
+## The new plan (Phases 2 to 7)
+The roadmap in `PLAN.md` §5 (arena, raids) is replaced by the "Dwarfland: Dinos, Areas & Mines Plan" doc
+(https://claude.ai/artifact/QxkJYkC4vpTrrR8VkaaKBt): dinos are power, three islands (Volcano, Jungle,
+Swamp) gated by power, PvP only in mines (a kill steals one random squad dino unless the killer's squad
+power is 3x yours), eruptions every 20 min, Reforge keeps dinos. Order: P2 saves + money loop, P3 dinos,
+P4 combat + volcano mine, P5 Jungle + Swamp, P6 eruptions/parties/leaderboards/Reforge/offline, P7 polish.
+
+## Phase 2 status: merged (PR #5)
+Ore rocks, hand mining, backpack, furnace, vault, Collect, 17 hover-button upgrades, droppers unlocked
+by mining an ore 25 times, saves (`dwarfland.saves`, JSON, v2 since Phase 3). All rules in
+`shared/src/economy.ts`.
+
+## Phase 3 status: dinos
+264 species (`tools/data/dinosaurs.json` → `python3 -I tools/gen_dinos.py` → `shared/src/dinoData.ts`),
+rules in `shared/src/dinos.ts`. Fossils from hand-broken rocks (12%, pity 10), Fossil Lab on every plot
+(revive, craft pieces with bone dust), daily 4-species Dino Shop stall, levels from duplicates, power
+→ income bonus (cap +50%), Dino-dex (key B). Dinos are code-built (12 body types,
+`client/src/entities/dino/`), no Blender. Dev previews without a server: `/?dinos=all|every|herd|shop|dex|lab|hud`.
+
+## Headless playtest recipe
+`npm run dev`; register with `POST /auth/register` (Origin http://localhost:5173), put the token in
+localStorage `dwarfland.session`, click Play, probe WASD to learn directions, then drive the game with
+`window.__dwarfland.net.*` (dev only: mine, deposit, collect, buy, revive, craftPiece, buyDino).
+Launch Chromium with `--use-gl=angle --use-angle=swiftshader`.
+
+## Coordinator notes
+- Subagents run in manual worktrees (`git worktree add -b <branch> /home/user/wt-<side> HEAD`), then the
+  coordinator merges both into its branch, runs typecheck/test/build, playtests, opens and merges the PR.
+- The session's proxy cannot reach onrender.com, so live server health can't be checked from here.
