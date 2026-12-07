@@ -360,6 +360,9 @@ export function createIslandRoom(
   };
 }
 
+/** `state.serverTime` is refreshed this often (and at once on a join or an eruption phase change). */
+const SERVER_TIME_SYNC_MS = 250;
+
 /** Plot production (droppers, furnace, auto-collector) runs on every this-many-th tick (4 Hz at 20 Hz). */
 const PLOT_TICK_EVERY = 5;
 
@@ -400,6 +403,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private lastPartySweepAt = 0;
   private lastPlotTickAt = 0;
   private tickNo = 0;
+  private lastTimeSyncAt = -Infinity;
   private lastShopCheckAt = 0;
   /** Set when something changes who owns or powers a plot (an owner leaves): the next tick runs the plot pass. */
   private plotPassSoon = false;
@@ -503,9 +507,16 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     await this.saveQueue.flush();
   }
 
+  private syncServerTime(now: number): void {
+    this.lastTimeSyncAt = now;
+    this.state.serverTime = now - this.startedAt;
+  }
+
   /** Simulation step: rocks, production, saves, reservation expiry. */
   private tick(now: number): void {
-    this.state.serverTime = now - this.startedAt;
+    // The clock field changes at 4 Hz, not 20: a player who stands still then gets 4 patches a second,
+    // not 20. Clients only use it to anchor the eruption countdown (they re-anchor after 400 ms of drift).
+    if (now - this.lastTimeSyncAt >= SERVER_TIME_SYNC_MS || now < this.lastTimeSyncAt) this.syncServerTime(now);
     const dt = Math.min(Math.max((now - this.lastTickAt) / 1000, 0), 2);
     this.lastTickAt = now;
 
@@ -718,6 +729,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const authData = client.auth as IslandAuthData | undefined;
     if (!authData) throw new Error('unauthenticated');
     const { accountId, name } = authData;
+    this.syncServerTime(this.now()); // the newcomer's first state carries a fresh clock
 
     // One avatar per account: a newer tab/device replaces the older connection.
     for (const [sessionId, rt] of this.runtime) {
@@ -1895,7 +1907,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const serverTime = this.now() - this.startedAt;
     this.state.eruptionCycle = st.cycle;
     const endsAt = serverTime + st.endsInMs;
-    if (Math.abs(endsAt - this.state.eruptionEndsAt) >= 1) this.state.eruptionEndsAt = endsAt;
+    if (Math.abs(endsAt - this.state.eruptionEndsAt) >= 1) {
+      this.state.eruptionEndsAt = endsAt;
+      this.syncServerTime(this.now()); // the clock and the end time must reach clients together
+    }
     const prev = this.state.eruptionPhase as EruptionPhase;
     if (st.phase === prev) return;
     this.state.eruptionPhase = st.phase;

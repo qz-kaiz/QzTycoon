@@ -149,3 +149,20 @@ describe('sleeping regions (room)', () => {
     expect(inner(room).awakeRegions.has('crater')).toBe(false);
   });
 });
+
+describe('state churn (room)', () => {
+  it('the clock field changes about 4 times a second, so a player standing still gets few patches', async () => {
+    const room = await newRoom();
+    const A = await join(room.roomId, 'Churn_A');
+    await until(() => room.state.players.get(A.sessionId));
+    expect(room.state.serverTime).toBeGreaterThan(0);
+    const seen = new Set<number>();
+    const end = Date.now() + 1000;
+    while (Date.now() < end) {
+      seen.add(room.state.serverTime);
+      await wait(10);
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(3);
+    expect(seen.size).toBeLessThanOrEqual(6);
+  });
+});
