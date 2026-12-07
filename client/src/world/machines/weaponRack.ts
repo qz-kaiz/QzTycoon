@@ -10,6 +10,15 @@ export function hammerMesh(): THREE.Group {
   g.add(block(0.98, 0.14, 0.78, mat(C.iron), 0, 0.72, 0, 0.04));
   g.add(block(0.98, 0.14, 0.78, mat(C.iron), 0, 1.18, 0, 0.04));
   g.add(block(0.2, 0.2, 0.2, mat(C.gold, 0.4), 0, -1.05, 0, 0.05));
+  // A glowing rune on both faces of the head (a little lava-orange "X" of blocks).
+  const rune = mat(0xff8a2a, 1.1);
+  for (const z of [-0.37, 0.37]) {
+    for (const r of [Math.PI / 4, -Math.PI / 4]) {
+      const bar = block(0.42, 0.07, 0.05, rune, 0, 0.95, z, 0.02);
+      bar.rotation.z = r;
+      g.add(bar);
+    }
+  }
   return g;
 }
 

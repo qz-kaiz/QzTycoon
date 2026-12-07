@@ -12,7 +12,9 @@ import {
   ORE_IDS,
   PLOT_BUTTON_HEIGHT,
   VAULT_THEFT_SHARE,
+  BOMB_PRICE,
 } from '@qztycoon/shared';
+import { bombButtonView } from '../logic/weapons';
 import { MAX_INGOTS, describeCarried, carriedTotal, ingotPileCount, pileOre, pileSlot, upgradeButtonView, type OreCounts } from '../logic/econ';
 import { boxGeo, C, mat, toGhost } from './blocks';
 import { HoverButton, type ButtonInfo } from './HoverButton';
@@ -33,6 +35,11 @@ export interface StationsContext {
   steal(plot: number): void;
   /** The local player may attempt a theft right now (alive, on the surface). */
   canSteal(): boolean;
+  /** Lava bombs the local player carries, and forge `count` more (Phase 5). */
+  bombs(): number;
+  buyBombs(count: number): void;
+  /** Was shift held for the click that is being handled? (shift-click forges as many as fit) */
+  shiftHeld(): boolean;
   addButton(b: HoverButton): void;
   removeButton(b: HoverButton): void;
 }
@@ -107,6 +114,9 @@ export class PlotStations {
   private readonly collectBtn: HoverButton;
   private readonly labBtn: HoverButton;
   private readonly stealBtn: HoverButton;
+  private readonly bombBtn: HoverButton;
+  private bombAdded = false;
+  private readonly bombSpot = new THREE.Group();
   private stealAdded = false;
   private readonly labSpot = new THREE.Group();
   private readonly stealSpot = new THREE.Group();
@@ -178,6 +188,19 @@ export class PlotStations {
       keepIconWhenLocked: true,
       danger: true,
     });
+    this.bombBtn = new HoverButton({
+      icon: '💣',
+      label: formatCash(BOMB_PRICE),
+      info: () => this.bombInfo(),
+      onActivate: () => this.forgeBombs(),
+      size: BUTTON_SIZE,
+      keepIconWhenLocked: true,
+    });
+    const rack = PLOT_SLOTS.weapon_rack!;
+    this.bombSpot.position.set(rack.x - 2.4, 0, rack.z);
+    this.bombSpot.add(this.bombBtn.root);
+    this.bombBtn.root.visible = false;
+    group.add(this.bombSpot);
     this.stealSpot.position.set(PLOT_SLOTS.vault!.x, 0, PLOT_SLOTS.vault!.z - 2.6);
     this.stealSpot.add(this.stealBtn.root);
     this.stealBtn.root.visible = false;
@@ -220,6 +243,20 @@ export class PlotStations {
     if (this.vaultValue < 1) return { title, body: 'This vault is empty.', action: 'Nothing to steal', state: 'locked' };
     if (!this.ctx.canSteal()) return { title, body: `You could take ${formatCash(amount)}.`, action: 'Not possible right now', state: 'locked' };
     return { title, body: `You take ${formatCash(amount)} from this plot's vault. The owner is alerted, and the vault is safe for a while afterwards.`, action: 'Click or press E to steal', state: 'ready' };
+  }
+
+  private bombView() {
+    return bombButtonView(this.owned.has('war_hammer'), this.ctx.bombs(), this.ctx.stats().cash);
+  }
+
+  private bombInfo(): ButtonInfo {
+    const v = this.bombView();
+    return { title: v.title, body: v.body, action: v.action, state: v.state };
+  }
+
+  private forgeBombs(): void {
+    const v = this.bombView();
+    this.ctx.buyBombs(this.ctx.shiftHeld() ? Math.max(1, v.many) : 1);
   }
 
   private collectInfo(): ButtonInfo {
@@ -355,6 +392,16 @@ export class PlotStations {
       this.ctx.removeButton(this.stealBtn);
       this.stealAdded = false;
     }
+    const showBomb = mine && this.owned.has('war_hammer');
+    this.bombBtn.root.visible = showBomb;
+    this.bombBtn.enabled = showBomb;
+    if (showBomb && !this.bombAdded) {
+      this.ctx.addButton(this.bombBtn);
+      this.bombAdded = true;
+    } else if (!showBomb && this.bombAdded) {
+      this.ctx.removeButton(this.bombBtn);
+      this.bombAdded = false;
+    }
     const want = mine ? visibleUpgrades(this.owned, this.islands) : [];
     const wantIds = new Set(want.map((u) => u.id));
     for (const [id, ub] of this.upgradeBtns) {
@@ -458,6 +505,11 @@ export class PlotStations {
     this.depositBtn.update(dt, time, camera, 2.5);
     this.collectBtn.update(dt, time, camera, 2.5);
     this.labBtn.update(dt, time, camera, BUTTON_HEIGHTS.fossil_lab!);
+    if (this.bombBtn.root.visible) {
+      const v = this.bombView();
+      this.bombBtn.setState(v.state, v.label);
+      this.bombBtn.update(dt, time, camera, 3.0);
+    }
     for (const ub of this.upgradeBtns.values()) {
       const view = upgradeButtonView(ub.def, buyRefusal(ub.def.id, this.owned, st.mined, st.cash, this.islands), st.mined);
       ub.button.setState(view.state, view.label);
@@ -529,6 +581,8 @@ export class PlotStations {
     }
     this.upgradeBtns.clear();
     if (this.stealAdded) this.ctx.removeButton(this.stealBtn);
+    if (this.bombAdded) this.ctx.removeButton(this.bombBtn);
+    this.bombBtn.dispose();
     this.stealBtn.dispose();
     this.depositBtn.dispose();
     this.collectBtn.dispose();

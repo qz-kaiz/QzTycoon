@@ -1,7 +1,11 @@
 import * as THREE from 'three';
-import { CHAT_BUBBLE_MS, PLAYER_WALK_SPEED } from '@qztycoon/shared';
+import { CHAT_BUBBLE_MS, MOUNT_SPEED_MULT, PLAYER_WALK_SPEED, isWeaponId, type DinoDef, type WeaponId } from '@qztycoon/shared';
 import { pickaxeMesh } from '../world/machines/tools';
+import { crossbowMesh, hammerMesh } from '../world/machines/weaponRack';
+import { saddle } from '../world/machines/saddleWorkshop';
 import { hpColor } from '../logic/combat';
+import { seatOffset, swingSeconds } from '../logic/weapons';
+import { DinoRig } from './dino/DinoModel';
 import { instantiateDwarf, loadDwarf } from './dwarfModel';
 
 type Anim = 'Idle' | 'Walk' | 'Jump';
@@ -11,6 +15,11 @@ const FADE_S = 0.15;
 const WALK_RATE_AT_FULL_SPEED = 1.7;
 const TURN_RATE = 14; // how fast the body turns to face its heading (1/s)
 const LABEL_Y = 2.45;
+/** How far the dwarf's feet hang below the saddle point when seated (his hips are about this high). */
+const SIT_DROP = 0.4;
+/** Mounts are drawn bigger than the same dino roaming a plot, and the seated dwarf a bit smaller, so he looks like he sits on a big beast. */
+const MOUNT_SCALE = 1.5;
+const RIDER_SCALE = 0.85;
 
 /** A player's dwarf avatar with a floating nameplate and Idle/Walk/Jump animation blending. */
 export class PlayerView {
@@ -28,10 +37,30 @@ export class PlayerView {
   private snapYaw = true;
   private bubble: { sprite: THREE.Sprite; tex: THREE.CanvasTexture; until: number } | null = null;
   private readonly showLabel: boolean;
+  /** Carries the dwarf and the held weapon; lifted into the saddle when riding. */
+  private readonly rider = new THREE.Group();
   private readonly tool = new THREE.Group();
   private toolMesh: THREE.Object3D | null = null;
   private toolTier = 0;
   private swingT = 0;
+  private swingKind: WeaponId = 'pickaxe';
+  private swingDur = 0.32;
+  private impacted = false;
+  /** The weapon the player has equipped, and the one currently drawn in the hand. */
+  private weapon: WeaponId = 'pickaxe';
+  private shown: WeaponId | '' = '';
+  private readonly weaponMeshes = new Map<WeaponId, THREE.Object3D>();
+  /** Called once per swing at the moment of impact (hammer smash, crossbow shot, pick strike). */
+  onImpact: ((kind: WeaponId) => void) | null = null;
+  private mountRig: DinoRig | null = null;
+  private saddleMesh: THREE.Group | null = null;
+  private mountId = '';
+  private mountPhase = 0;
+  private seatY = 0;
+  private seatZ = 0;
+  private sitBlend = 0;
+  private legL: THREE.Object3D | null = null;
+  private legR: THREE.Object3D | null = null;
   private hpBg: THREE.Sprite | null = null;
   private hpFg: THREE.Sprite | null = null;
 
@@ -47,16 +76,19 @@ export class PlayerView {
     this.label.visible = showLabel;
     this.showLabel = showLabel;
     this.root.add(this.label);
-    // Pickaxe held at the right hand; swung procedurally (the dwarf clips have no mining motion).
+    this.root.add(this.rider);
+    // Weapon held at the right hand; swung procedurally (the dwarf clips have no mining motion).
     this.tool.position.set(-0.55, 1.05, 0.25);
-    this.root.add(this.tool);
+    this.rider.add(this.tool);
     this.setPickaxe(1);
 
     void loadDwarf().then((t) => {
       if (this.disposed) return;
       const { root, tunic } = instantiateDwarf(t, color);
       this.tunic = tunic;
-      this.root.add(root);
+      this.rider.add(root);
+      this.legL = root.getObjectByName('leg.L') ?? null;
+      this.legR = root.getObjectByName('leg.R') ?? null;
       this.mixer = new THREE.AnimationMixer(root);
       for (const clip of t.clips) {
         const action = this.mixer.clipAction(clip);
@@ -89,25 +121,8 @@ export class PlayerView {
     this.yaw += d * (1 - Math.exp(-TURN_RATE * dt));
     this.root.rotation.y = this.yaw;
 
-    if (this.swingT > 0) this.swingT = Math.max(0, this.swingT - dt / 0.32);
-    // Wind up (raise), then chop forward and down; rests tilted back.
-    let ang = -0.5;
-    let lift = 0;
-    if (this.swingT > 0) {
-      const t = 1 - this.swingT;
-      if (t < 0.35) {
-        const u = t / 0.35;
-        ang = -0.5 - 0.9 * u;
-        lift = 0.3 * u;
-      } else {
-        const u = Math.min(1, (t - 0.35) / 0.4);
-        const e = u * u;
-        ang = -1.4 + 2.6 * e - (t > 0.75 ? ((t - 0.75) / 0.25) * 0.5 : 0);
-        lift = 0.3 * (1 - e);
-      }
-    }
-    this.tool.rotation.x = ang;
-    this.tool.position.y = 1.05 + lift;
+    this.animateTool(dt);
+    this.animateMount(dt, speed, airborne);
     if (this.bubble) {
       const left = this.bubble.until - performance.now();
       if (left <= 0) this.clearBubble();
@@ -115,20 +130,236 @@ export class PlayerView {
     }
 
     if (!this.mixer) return;
-    const want: Anim = airborne ? 'Jump' : speed > 0.6 ? 'Walk' : 'Idle';
+    const riding = this.mountRig !== null;
+    const want: Anim = riding ? 'Idle' : airborne ? 'Jump' : speed > 0.6 ? 'Walk' : 'Idle';
     if (want !== this.current) this.play(want);
     const walk = this.actions.get('Walk');
     if (walk) walk.timeScale = THREE.MathUtils.clamp(speed / PLAYER_WALK_SPEED, 0.5, 1.3) * WALK_RATE_AT_FULL_SPEED;
     this.mixer.update(dt);
+    // Sit in the saddle: legs forward (after the clip has posed the bones).
+    this.sitBlend += ((riding ? 1 : 0) - this.sitBlend) * (1 - Math.exp(-dt * 10));
+    if (this.sitBlend > 0.01 && this.legL && this.legR) {
+      this.legL.rotation.x = -1.35 * this.sitBlend;
+      this.legR.rotation.x = -1.35 * this.sitBlend;
+      this.legL.rotation.z = 0.12 * this.sitBlend;
+      this.legR.rotation.z = -0.12 * this.sitBlend;
+    }
+  }
+
+  /** Swing animation of the held weapon (and the idle pose of each weapon). */
+  private animateTool(dt: number): void {
+    const tool = this.tool;
+    const kind = this.swingKind;
+    if (this.swingT > 0) {
+      this.swingT = Math.max(0, this.swingT - dt / this.swingDur);
+      if (this.swingT === 0) this.finishSwing();
+    }
+    const t = this.swingT > 0 ? 1 - this.swingT : -1;
+    // Resting pose per weapon.
+    let ang = -0.5;
+    let lift = 0;
+    let px = -0.55;
+    let pz = 0.25;
+    let roll = 0;
+    if (kind === 'crossbow') {
+      // Held out front, level, pointing forward (+z).
+      ang = 0;
+      px = -0.35;
+      pz = 0.55;
+    }
+    if (kind === 'hammer') ang = -0.35;
+    if (t >= 0) {
+      if (kind === 'pickaxe') {
+        if (t < 0.35) {
+          const u = t / 0.35;
+          ang = -0.5 - 0.9 * u;
+          lift = 0.3 * u;
+        } else {
+          const u = Math.min(1, (t - 0.35) / 0.4);
+          const e = u * u;
+          ang = -1.4 + 2.6 * e - (t > 0.75 ? ((t - 0.75) / 0.25) * 0.5 : 0);
+          lift = 0.3 * (1 - e);
+        }
+        this.fireImpact(t > 0.6, kind);
+      } else if (kind === 'hammer') {
+        // Slow overhead smash: heave up and back, hang for a beat, then slam down hard.
+        if (t < 0.5) {
+          const u = t / 0.5;
+          const e = 1 - (1 - u) * (1 - u);
+          ang = -0.35 - 2.3 * e;
+          lift = 0.9 * e;
+        } else if (t < 0.62) {
+          ang = -2.65;
+          lift = 0.9;
+        } else {
+          const u = Math.min(1, (t - 0.62) / 0.14);
+          const e = u * u;
+          ang = -2.65 + 3.55 * e;
+          lift = 0.9 * (1 - e);
+          if (t > 0.9) ang -= ((t - 0.9) / 0.1) * 0.2;
+        }
+        this.fireImpact(t > 0.74, kind);
+      } else {
+        // Crossbow: a quick kick back when it fires.
+        const u = t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8;
+        ang = -0.12 * u;
+        pz -= 0.22 * u;
+        lift = 0.05 * u;
+        roll = 0.04 * u;
+        this.fireImpact(true, kind);
+      }
+    }
+    tool.rotation.x = ang;
+    tool.rotation.z = roll;
+    tool.position.set(px, 1.05 + lift, pz);
+  }
+
+  private fireImpact(reached: boolean, kind: WeaponId): void {
+    if (!reached || this.impacted) return;
+    this.impacted = true;
+    this.onImpact?.(kind);
+  }
+
+  private finishSwing(): void {
+    this.swingKind = this.weapon;
+    if (this.shown !== this.weapon) this.showWeapon(this.weapon);
+  }
+
+  /** Draws `id` in the hand (models are built once per player and swapped in and out). */
+  private showWeapon(id: WeaponId): void {
+    if (this.toolMesh) this.tool.remove(this.toolMesh);
+    if (this.bombMesh) this.tool.remove(this.bombMesh);
+    let m = this.weaponMeshes.get(id);
+    if (!m) {
+      if (id === 'hammer') {
+        m = hammerMesh();
+        m.scale.setScalar(0.6);
+        m.position.y = 0.05;
+      } else if (id === 'crossbow') {
+        m = crossbowMesh();
+        m.scale.setScalar(0.62);
+      } else {
+        m = pickaxeMesh(this.toolTier || 1, 0.75);
+      }
+      this.weaponMeshes.set(id, m);
+    }
+    this.toolMesh = m;
+    this.tool.add(m);
+    this.shown = id;
+    // A crossbow points forward; the others hang down from the hand.
+    this.tool.rotation.order = 'XYZ';
+  }
+
+  /** Lob a lava bomb: a glowing ball in the hand and an overhand throw. */
+  toss(): void {
+    if (!this.bombMesh) {
+      this.bombMesh = new THREE.Group();
+      const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 1), new THREE.MeshStandardMaterial({ color: 0xff5a14, emissive: 0xff7a1a, emissiveIntensity: 1.5, flatShading: true }));
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), new THREE.MeshBasicMaterial({ color: 0xffe08a }));
+      this.bombMesh.add(ball, core);
+      this.bombMesh.position.set(0, 0.6, 0.2);
+    }
+    this.swing('pickaxe');
+    this.swingDur = 0.42;
+    if (this.toolMesh) this.tool.remove(this.toolMesh);
+    this.tool.add(this.bombMesh);
+    this.shown = '';
+  }
+  private bombMesh: THREE.Group | null = null;
+
+  /** Equip `id` (for remote players too). Unknown ids fall back to the pickaxe. */
+  setWeapon(id: string): void {
+    const w: WeaponId = isWeaponId(id) ? id : 'pickaxe';
+    this.weapon = w;
+    if (this.swingT <= 0) {
+      this.swingKind = w;
+      if (this.shown !== w) this.showWeapon(w);
+    }
+  }
+
+  get equipped(): WeaponId {
+    return this.weapon;
+  }
+
+  /** Put a dino under the dwarf (or take it away with null). `level` sets its size like everywhere else. */
+  setMount(def: DinoDef | null, level = 1): void {
+    const id = def?.id ?? '';
+    if (id === this.mountId && (!this.mountRig || this.mountRig.currentLevel === level)) return;
+    if (this.mountRig && id === this.mountId) {
+      this.mountRig.setLevel(level);
+      this.placeSeat();
+      return;
+    }
+    this.mountRig?.dispose();
+    this.mountRig = null;
+    this.saddleMesh?.removeFromParent();
+    this.saddleMesh = null;
+    this.mountId = id;
+    if (!def) {
+      this.rider.position.set(0, 0, 0);
+      this.rider.scale.setScalar(1);
+      this.rider.rotation.x = 0;
+      this.setLabelLift(0);
+      return;
+    }
+    const rig = new DinoRig(def, level);
+    rig.root.scale.setScalar(MOUNT_SCALE);
+    this.root.add(rig.root);
+    this.mountRig = rig;
+    this.placeSeat();
+  }
+
+  get mounted(): boolean {
+    return this.mountRig !== null;
+  }
+
+  private placeSeat(): void {
+    const rig = this.mountRig;
+    if (!rig) return;
+    const seat = seatOffset(rig.def.body, rig.torsoBox, rig.bodyLift, rig.worldScale);
+    this.seatY = seat.y * MOUNT_SCALE;
+    this.seatZ = seat.z * MOUNT_SCALE;
+    // The dwarf's hips sit about 0.55 above where the feet are when seated.
+    if (!this.saddleMesh) {
+      this.saddleMesh = saddle(0.5);
+      this.saddleMesh.rotation.y = -Math.PI / 2;
+      this.root.add(this.saddleMesh);
+    }
+    this.saddleMesh.position.set(0, this.seatY - 0.1, this.seatZ);
+    this.rider.scale.setScalar(RIDER_SCALE);
+    this.rider.position.set(0, this.seatY - SIT_DROP, this.seatZ);
+    this.setLabelLift(this.seatY);
+  }
+
+  private setLabelLift(lift: number): void {
+    this.label.position.y = LABEL_Y + lift;
+    if (this.hpBg && this.hpFg) this.hpBg.position.y = this.hpFg.position.y = LABEL_Y + lift + (this.showLabel ? 0.45 : 0.1);
+    this.lift = lift;
+  }
+  private lift = 0;
+
+  private animateMount(dt: number, speed: number, airborne: boolean): void {
+    const rig = this.mountRig;
+    if (!rig) return;
+    const full = PLAYER_WALK_SPEED * MOUNT_SPEED_MULT;
+    const walk = THREE.MathUtils.clamp(speed / (full * 0.55), 0, 1);
+    this.mountPhase += speed * dt * 1.5 / Math.max(0.6, rig.worldScale * 3.2);
+    const t = performance.now() / 1000;
+    rig.pose({ walk, phase: this.mountPhase, time: t, look: 0, hop: airborne ? 0.3 : 0 });
+    // Gentle bob in the saddle that follows the stride.
+    const bob = Math.abs(Math.sin(this.mountPhase)) * 0.07 * walk + Math.sin(t * 2) * 0.012;
+    this.rider.position.y = this.seatY - SIT_DROP + bob;
+    this.rider.position.z = this.seatZ;
+    this.rider.rotation.x = Math.sin(this.mountPhase) * 0.03 * walk;
   }
 
   /** Show the pickaxe of this tier (1..4) in the hand. */
   setPickaxe(tier: number): void {
-    if (tier === this.toolTier) return;
+    if (tier === this.toolTier && this.shown !== '') return;
     this.toolTier = tier;
-    if (this.toolMesh) this.tool.remove(this.toolMesh);
-    this.toolMesh = pickaxeMesh(tier, 0.75);
-    this.tool.add(this.toolMesh);
+    this.weaponMeshes.delete('pickaxe');
+    if (this.shown === 'pickaxe' || this.shown === '') this.showWeapon('pickaxe');
+    if (this.weapon !== 'pickaxe' && this.swingT <= 0) this.showWeapon(this.weapon);
   }
 
   /** Show an HP bar over the head (0..1), or hide it with null. */
@@ -144,7 +375,7 @@ export class PlayerView {
       this.hpFg = new THREE.Sprite(fgM);
       this.hpBg.scale.set(1.34, 0.24, 1);
       this.hpFg.center.set(0, 0.5);
-      this.hpBg.position.y = this.hpFg.position.y = LABEL_Y + (this.showLabel ? 0.45 : 0.1);
+      this.hpBg.position.y = this.hpFg.position.y = LABEL_Y + this.lift + (this.showLabel ? 0.45 : 0.1);
       this.hpFg.position.x = -0.6;
       this.hpBg.renderOrder = 8;
       this.hpFg.renderOrder = 9;
@@ -161,9 +392,16 @@ export class PlayerView {
     this.targetYaw = Math.atan2(x - this.root.position.x, z - this.root.position.z);
   }
 
-  /** Start a pickaxe swing. */
-  swing(): void {
+  /**
+   * Start a swing of `kind` (default: the equipped weapon). Mining passes 'pickaxe' so the pickaxe
+   * is swapped into the hand for the swing and the weapon comes back after.
+   */
+  swing(kind: WeaponId = this.weapon): void {
+    this.swingKind = kind;
+    this.swingDur = swingSeconds(kind);
     this.swingT = 1;
+    this.impacted = false;
+    if (this.shown !== kind) this.showWeapon(kind);
   }
 
   /** Show a speech bubble above the dwarf for CHAT_BUBBLE_MS. */
@@ -174,7 +412,7 @@ export class PlayerView {
     const sprite = new THREE.Sprite(mat);
     const h = 0.62 * (tex.image.height / 64);
     sprite.scale.set(h * (tex.image.width / tex.image.height), h, 1);
-    sprite.position.y = (this.showLabel ? LABEL_Y + 0.3 : LABEL_Y - 0.1) + h / 2;
+    sprite.position.y = (this.showLabel ? LABEL_Y + 0.3 : LABEL_Y - 0.1) + h / 2 + this.lift;
     sprite.renderOrder = 11;
     this.root.add(sprite);
     this.bubble = { sprite, tex, until: now + CHAT_BUBBLE_MS };
@@ -199,6 +437,16 @@ export class PlayerView {
 
   dispose(): void {
     this.disposed = true;
+    this.mountRig?.dispose();
+    this.mountRig = null;
+    this.saddleMesh?.removeFromParent();
+    this.bombMesh?.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+      }
+    });
     this.clearBubble();
     this.root.removeFromParent();
     this.mixer?.stopAllAction();
