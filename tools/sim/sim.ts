@@ -143,8 +143,8 @@ export const POLICY = {
   utilitySeconds: 120,
   /** ...and at most this share of cash. Same cash cap for dino shop purchases. */
   cashShare: 0.5,
-  /** Ember shop: buy in this order, skipping what can't be afforded (hats are cosmetic and skipped). */
-  emberOrder: ['head_start', 'ember_anvil', 'ember_bellows', 'memory_stone', 'lucky_pick'] as string[],
+  /** Ember shop: buy in this order, skipping what can't be afforded: income first (hats are cosmetic and skipped). */
+  emberOrder: ['ember_anvil', 'ember_bellows', 'head_start', 'memory_stone', 'lucky_pick'] as string[],
 };
 
 /** Mean seconds one other player takes to tame a wild dino standing on its spot (see Sim.claimDelay). */

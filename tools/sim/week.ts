@@ -49,7 +49,7 @@
  *  - Not modelled: PvP (theft, raids), parties, lava bombs, other players on the islands (except in
  *    the crater), lag, breaks, menus, chat, and a player's mistakes.
  */
-import { DINO_COUNT, ISLANDS, MINE_SWING_MS } from '@qztycoon/shared';
+import { DINO_COUNT, EMBER_ITEM_BY_ID, ISLANDS } from '@qztycoon/shared';
 import { Sim, fmt, POLICY, type DayRow, type Milestone, type PowerBreakdown, type SimOptions, type SimResult } from './sim.js';
 import { KNOB_FLAGS, SCALE_KNOBS, applyKnobs, defaultKnobs, defaultSweepValues, describeKnobs, type Knobs } from './knobs.js';
 
@@ -69,6 +69,8 @@ interface Cli {
   trace: boolean;
   /** Sweeps: each row is the median of this many seeds, from --seed on. */
   seeds: number;
+  /** Ember shop buying order after the Reforge. */
+  emberOrder: string[];
   sweep: { key: keyof Knobs | 'seed'; flag: string; values: number[] | null } | null;
 }
 
@@ -84,7 +86,7 @@ function num(flag: string, v: string): number {
 }
 
 function parseArgs(argv: string[]): Cli {
-  const cli: Cli = { knobs: defaultKnobs(), seed: 1, plot: 0, starts: null, maxDays: 14, days2: 7, trace: false, seeds: 1, sweep: null };
+  const cli: Cli = { knobs: defaultKnobs(), seed: 1, plot: 0, starts: null, maxDays: 14, days2: 7, trace: false, seeds: 1, emberOrder: [...POLICY.emberOrder], sweep: null };
   for (const arg of argv) {
     if (!arg.startsWith('--')) fail(`unexpected argument "${arg}"`);
     const eq = arg.indexOf('=');
@@ -97,6 +99,10 @@ function parseArgs(argv: string[]): Cli {
     if (flag === 'trace') cli.trace = true;
     else if (flag === 'seed') cli.seed = Math.trunc(num(flag, val));
     else if (flag === 'seeds') cli.seeds = Math.max(1, Math.trunc(num(flag, val)));
+    else if (flag === 'ember-order') {
+      cli.emberOrder = val.split(',').map((x) => x.trim()).filter((x) => x !== '');
+      for (const id of cli.emberOrder) if (!EMBER_ITEM_BY_ID.has(id)) fail(`--ember-order: unknown Ember item "${id}" (${[...EMBER_ITEM_BY_ID.keys()].join(', ')})`);
+    }
     else if (flag === 'plot') cli.plot = Math.max(0, Math.min(7, Math.trunc(num(flag, val))));
     else if (flag === 'days') cli.maxDays = Math.max(1, Math.trunc(num(flag, val)));
     else if (flag === 'days2') cli.days2 = Math.max(0, Math.trunc(num(flag, val)));
@@ -146,7 +152,7 @@ function simOptions(cli: Cli, knobs: Knobs): SimOptions {
     starts: cli.starts ?? defaultStarts(knobs.sessions, knobs.minutes),
     maxDays: cli.maxDays,
     days2: cli.days2,
-    emberOrder: POLICY.emberOrder,
+    emberOrder: cli.emberOrder,
     trace: cli.trace,
   };
 }
@@ -345,8 +351,9 @@ function report(cli: Cli): void {
   console.log(
     `Schedule: ${starts.length} x ${k.minutes} min a day, starting ${starts.map((h) => clock(h * 3600)).join(' and ')}; ` +
       `machines earn ${(res.machineWeight).toFixed(2)}x per second of play counting offline pay; ` +
-      `swing ${(MINE_SWING_MS / 1000).toFixed(1)} s; ${k.others} other players in the crater. Simulated in ${(ms / 1000).toFixed(1)} s.`,
+      `${k.others} other players around (crater rocks, wild dinos)${k.idle > 0 ? `; ${Math.round(k.idle * 100)}% of each session idle` : ''}.`,
   );
+  console.error(`(simulated in ${(ms / 1000).toFixed(1)} s)`);
   console.log(`Islands: Jungle gate ${ISLANDS.jungle.powerGate.toLocaleString('en-US')} power + ${fmtCash(ISLANDS.jungle.ticket)}, Swamp gate ${ISLANDS.swamp.powerGate.toLocaleString('en-US')} power + ${fmtCash(ISLANDS.swamp.ticket)}.`);
   console.log('');
   printTimeline(res, k);
@@ -412,8 +419,8 @@ function dayCell(x: number | null): string {
 }
 const dec = (x: number | null) => (x === null ? '-' : x.toFixed(1));
 
-function sweepRow(label: string, n: RunNums, secs: number | null): string {
-  return `  ${lpad(label, 12)} ${n.cols.map((c) => lpad(dayCell(c), 6)).join(' ')} ${lpad(dec(n.gfPlay), 6)} ${lpad(dec(n.run2Days), 6)} ${lpad(dec(n.run2Play), 6)} ${lpad(String(Math.round(n.embers)), 6)} ${lpad(secs === null ? '' : secs.toFixed(1), 5)}`;
+function sweepRow(label: string, n: RunNums): string {
+  return `  ${lpad(label, 12)} ${n.cols.map((c) => lpad(dayCell(c), 6)).join(' ')} ${lpad(dec(n.gfPlay), 6)} ${lpad(dec(n.run2Days), 6)} ${lpad(dec(n.run2Play), 6)} ${lpad(String(Math.round(n.embers)), 6)}`;
 }
 
 function sweep(cli: Cli): void {
@@ -424,24 +431,20 @@ function sweep(cli: Cli): void {
   const seeds = key === 'seed' ? [0] : Array.from({ length: cli.seeds }, (_, i) => cli.seed + i);
   const seedText = key === 'seed' ? '' : seeds.length > 1 ? `median of seeds ${seeds[0]}-${seeds[seeds.length - 1]}, ` : `seed ${cli.seed}, `;
   console.log(`SWEEP --${sw.flag}  (${seedText}knobs: ${describeKnobs(cli.knobs)})`);
-  const perDay = simOptions(cli, cli.knobs).starts.length;
+  console.log('Cells: day.d = calendar day, then tenths of that day\'s play time already played (3.4 = day 3, 40% into its play); "-" = not reached.');
   console.log(
-    `Cells: day.d = calendar day, then tenths of that day's play already played (${perDay} x ${cli.knobs.minutes} min: ${((perDay * cli.knobs.minutes) / 10).toFixed(0)} min each); "-" = not reached.`,
-  );
-  console.log(
-    `  ${lpad(sw.flag, 12)} ${SWEEP_COLS.map((c) => lpad(c.head, 6)).join(' ')} ${lpad('GF h', 6)} ${lpad('run2', 6)} ${lpad('run2 h', 6)} ${lpad('embers', 6)} ${lpad('secs', 5)}`,
+    `  ${lpad(sw.flag, 12)} ${SWEEP_COLS.map((c) => lpad(c.head, 6)).join(' ')} ${lpad('GF h', 6)} ${lpad('run2', 6)} ${lpad('run2 h', 6)} ${lpad('embers', 6)}`,
   );
   const all: RunNums[] = [];
   for (const v of values) {
     const knobs: Knobs = key === 'seed' ? { ...cli.knobs } : { ...cli.knobs, [key]: v };
-    const t0 = Date.now();
     const runs = (key === 'seed' ? [v] : seeds).map((seed) => runNums(runOnce({ ...cli, seed }, knobs).res));
     const n = medianNums(runs);
     all.push(...runs);
     const label = key === 'seed' ? String(v) : scale ? `x${v}` : v >= 1e5 ? `${key.startsWith('ticket') || key === 'forge' ? '$' : ''}${fmt(v)}` : String(v);
-    console.log(sweepRow(label, n, (Date.now() - t0) / 1000));
+    console.log(sweepRow(label, n));
   }
-  if (key === 'seed' && all.length > 1) console.log(sweepRow('median', medianNums(all), null));
+  if (key === 'seed' && all.length > 1) console.log(sweepRow('median', medianNums(all)));
   console.log('  Columns: first dropper, first mine trip, Jungle power gate met, Jungle ticket, Saddle Workshop, Swamp power gate,');
   console.log('  Swamp ticket, first Legendary, first Mythic, every ore automated, Grand Forge; GF h = hours of play to the');
   console.log('  Grand Forge; run2 = days (and hours of play) from the Reforge to the second Grand Forge; embers = from the Reforge.');
@@ -452,5 +455,8 @@ function sweep(cli: Cli): void {
 // ---------------------------------------------------------------------------------------------
 
 const cli = parseArgs(process.argv.slice(2));
-if (cli.sweep) sweep(cli);
-else report(cli);
+const started = Date.now();
+if (cli.sweep) {
+  sweep(cli);
+  console.error(`(sweep took ${((Date.now() - started) / 1000).toFixed(1)} s)`);
+} else report(cli);
