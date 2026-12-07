@@ -249,8 +249,8 @@ export class PlayerView {
 
   private freezeModel(): void {
     if (!this.model || this.modelBake) return;
-    this.modelBake = bakeStatic(this.model, () => true);
-    if (this.modelBake) this.model.add(this.modelBake.group);
+    this.modelBake = bakeStatic(this.rider, () => true);
+    if (this.modelBake) this.rider.add(this.modelBake.group);
   }
 
   private thawModel(): void {

@@ -8,6 +8,8 @@ import { DinoRig } from '../entities/dino/DinoModel';
 import { BLACK, DEATH_COLOR, WHITE, addEyes, buildAmberGolem, buildBeetle, buildCreeper, buildLurker, buildMudTitan, buildWisp, ownMat, type Model } from './monsterModels';
 import { wildLabel } from '../logic/world';
 import type { Fx } from './Fx';
+import { bakeStatic, type Baked } from './bake';
+import { isFar, lod, lodD2 } from '../logic/lod';
 
 function buildSlime(): Model {
   const mats: THREE.MeshStandardMaterial[] = [];
@@ -231,6 +233,9 @@ class MobActor {
   /** Seconds left of the taming celebration (hop, hearts, then the poof). */
   tameT = 0;
   hopT = 0;
+  /** Far from the camera and calm: the model's pose merged into a few meshes (see bake.ts). */
+  far = false;
+  bake: Baked | null = null;
   constructor(readonly track: MobTrack) {
     this.def = defFor(track);
     this.species = track.species;
@@ -266,8 +271,13 @@ class MobActor {
     this.popT = 0;
   }
   private disposeModel(): void {
+    this.thaw();
     for (const m of this.model.mats) m.dispose();
     this.model.dispose?.();
+  }
+  thaw(): void {
+    this.bake?.dispose();
+    this.bake = null;
   }
   setBar(): void {
     const t = this.track;
@@ -476,6 +486,16 @@ export class MobField {
       a.yaw += d * (1 - Math.exp(-dt * 10));
       a.root.position.set(a.pose.x, 0, a.pose.z);
       a.root.rotation.y = a.yaw;
+      // Far and calm: freeze the model into a merged mesh and skip its animation.
+      const calm = a.hitT <= 0 && a.attackT <= 0 && a.tameT <= 0 && a.deathT <= 0 && a.popT >= 1 && alive;
+      a.far = calm && isFar(a.far, lodD2(a.pose.x, a.pose.z), lod.dinoDist);
+      if (a.far) {
+        if (!a.bake) {
+          a.bake = bakeStatic(a.model.root, () => true);
+          if (a.bake) a.model.root.add(a.bake.group);
+        }
+        if (a.bake) continue;
+      } else if (a.bake) a.thaw();
       if (alive) {
         if (a.popT < 1) {
           a.popT = Math.min(1, a.popT + dt / 0.45);
