@@ -38,6 +38,16 @@ interface Entry {
   visible: boolean;
 }
 
+interface Runaway {
+  rig: DinoRig;
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  t: number;
+  done(x: number, z: number): void;
+}
+
 const _off = { x: 0, z: 0 };
 
 /**
@@ -48,6 +58,7 @@ const _off = { x: 0, z: 0 };
 export class Squads {
   readonly group = new THREE.Group();
   private readonly entries = new Map<string, Entry>();
+  private readonly runaways: Runaway[] = [];
 
   /** Make `owner`'s squad exactly `ids` (levels from `copies`). */
   setSquad(owner: string, ids: readonly string[], copies: (id: string) => number): void {
@@ -131,8 +142,36 @@ export class Squads {
     return this.entries.get(owner)?.members.length ?? 0;
   }
 
+  /** A stolen dino bolts away from (x, z) along (dx, dz), then `done` fires where it vanished. */
+  runAway(id: string, copies: number, x: number, z: number, dx: number, dz: number, done: (x: number, z: number) => void): void {
+    const def = DINO_BY_ID.get(id);
+    if (!def) {
+      done(x, z);
+      return;
+    }
+    const rig = new DinoRig(def, dinoLevel(copies));
+    rig.root.position.set(x, 0, z);
+    rig.root.rotation.y = Math.atan2(dx, dz);
+    this.group.add(rig.root);
+    const len = Math.hypot(dx, dz) || 1;
+    this.runaways.push({ rig, x, z, dx: dx / len, dz: dz / len, t: 0, done });
+  }
+
   /** `poseOf(owner)` returns the owner's current pose, or null when they are not around. */
   update(dt: number, time: number, poseOf: (owner: string) => OwnerPose | null): void {
+    for (let i = this.runaways.length - 1; i >= 0; i--) {
+      const r = this.runaways[i]!;
+      r.t += dt;
+      r.x += r.dx * 11 * dt;
+      r.z += r.dz * 11 * dt;
+      r.rig.root.position.set(r.x, 0, r.z);
+      r.rig.pose({ walk: 1, phase: r.t * 22, time, look: 0, hop: 0 });
+      if (r.t > 1.1) {
+        r.done(r.x, r.z);
+        r.rig.dispose();
+        this.runaways.splice(i, 1);
+      }
+    }
     for (const [owner, e] of this.entries) {
       if (!e.visible) continue;
       const pose = poseOf(owner);
@@ -217,6 +256,8 @@ export class Squads {
   }
 
   clear(): void {
+    for (const r of this.runaways) r.rig.dispose();
+    this.runaways.length = 0;
     for (const owner of [...this.entries.keys()]) this.removeOwner(owner);
   }
 

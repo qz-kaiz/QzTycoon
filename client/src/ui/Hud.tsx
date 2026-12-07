@@ -3,6 +3,9 @@ import { ORES, ORE_IDS, formatCash, powerIncomeMultiplier } from '@qztycoon/shar
 import { carriedTotal, discoveryProgress, type OreCounts } from '../logic/econ';
 import type { ConnectionStatus } from '../net/NetClient';
 import { DexBook } from './DexBook';
+import { SquadPanel } from './SquadPanel';
+import { hpColor, type PvpStatus } from '../logic/combat';
+import combatStyles from './Combat.module.css';
 import { LabPanel } from './LabPanel';
 import dinoStyles from './Dino.module.css';
 import styles from './Hud.module.css';
@@ -12,6 +15,29 @@ export interface Toast {
   text: string;
   error: boolean;
 }
+
+/** Combat-related HUD state (Phase 4). */
+export interface CombatHud {
+  hp: number;
+  maxHp: number;
+  squadPower: number;
+  strength: number;
+  /** The saved squad (dino ids). */
+  squad: string[];
+  inMine: boolean;
+  pvp: PvpStatus;
+  /** 0..1 strength of the red low-HP vignette. */
+  vignette: number;
+  boss: { name: string; hp: number; maxHp: number } | null;
+  /** Knocked out: who did it and when the respawn happens (performance.now ms). */
+  ko: { by: string; until: number } | null;
+}
+
+export function defaultCombat(): CombatHud {
+  return { hp: 100, maxHp: 100, squadPower: 0, strength: 1, squad: [], inMine: false, pvp: 'safe', vignette: 0, boss: null, ko: null };
+}
+
+export type PanelId = 'none' | 'lab' | 'dex' | 'squad';
 
 export interface HudState {
   status: ConnectionStatus;
@@ -29,13 +55,15 @@ export interface HudState {
   boneDust: number;
   dinos: Record<string, number>;
   fossils: Record<string, number>;
-  panel: 'none' | 'lab' | 'dex';
+  panel: PanelId;
+  combat: CombatHud;
   banner: { id: number; text: string; color: number } | null;
 }
 
 export interface HudActions {
   onLogout(): void;
-  onPanel(panel: 'none' | 'lab' | 'dex'): void;
+  onPanel(panel: PanelId): void;
+  onSaveSquad(ids: string[]): void;
   onRevive(id: string): void;
   onCraft(id: string): void;
 }
@@ -81,7 +109,7 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
   retrying: 'Disconnected – retrying',
 };
 
-export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, banner, onLogout, onPanel, onRevive, onCraft }: HudState & HudActions) {
+export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, combat, banner, onLogout, onPanel, onSaveSquad, onRevive, onCraft }: HudState & HudActions) {
   const bonus = Math.round((powerIncomeMultiplier(power) - 1) * 100);
   return (
     <div class={styles.hud}>
@@ -103,6 +131,9 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
       <button class={styles.dexBtn} onClick={() => onPanel(panel === 'dex' ? 'none' : 'dex')} title="Dino-dex (B)">
         📖 Dino-dex <kbd>B</kbd>
       </button>
+      <button class={combatStyles.squadBtn} onClick={() => onPanel(panel === 'squad' ? 'none' : 'squad')} title="Squad (K)">
+        🦖 Squad <kbd>K</kbd>
+      </button>
       <div class={styles.hint}>WASD move, Space jump, drag to look, scroll to zoom. Click and hold a rock to mine it.</div>
       <div class={styles.econ}>
         <div class={styles.cash} id="cash-counter">
@@ -116,6 +147,23 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
           </div>
           <div class={styles.dust} title="Bone dust: craft missing fossil pieces at your Fossil Lab.">
             🦴 <b>{shortNumber(boneDust)}</b>
+          </div>
+        </div>
+        <div class={combatStyles.hpBox} title="Your health. Squad power makes you tougher.">
+          <div class={combatStyles.hpRow}>
+            <span>❤️</span>
+            <div class={combatStyles.hpTrack}>
+              <div class={combatStyles.hpFill} style={{ width: `${Math.max(0, Math.min(100, (combat.hp / Math.max(1, combat.maxHp)) * 100))}%`, background: hex(hpColor(combat.hp / Math.max(1, combat.maxHp))) }} />
+            </div>
+            <span class={combatStyles.hpNums}>
+              {Math.ceil(combat.hp)} / {combat.maxHp}
+            </span>
+            <span class={`${combatStyles.badge} ${combat.pvp === 'pvp' ? combatStyles.pvp : combatStyles.safe}`}>{combat.pvp === 'pvp' ? '⚔ PvP' : '🛡 Safe'}</span>
+          </div>
+          <div class={combatStyles.hpSub}>
+            <span>⚡ Squad {shortNumber(combat.squadPower)}</span>
+            <span>💪 x{combat.strength.toFixed(2)}</span>
+            <span>🦖 {combat.squad.length} in squad</span>
           </div>
         </div>
         <div class={`${styles.pack} ${carriedTotal(carried) >= capacity ? styles.packFull : ''}`}>
@@ -141,13 +189,44 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
         </div>
       )}
       {panel === 'lab' && <LabPanel dinos={dinos} fossils={fossils} boneDust={boneDust} onRevive={onRevive} onCraft={onCraft} onClose={() => onPanel('none')} />}
+      {panel === 'squad' && <SquadPanel dinos={dinos} squad={combat.squad} inMine={combat.inMine} onSave={onSaveSquad} onClose={() => onPanel('none')} />}
       {panel === 'dex' && <DexBook dinos={dinos} fossils={fossils} onClose={() => onPanel('none')} />}
+      {combat.pvp === 'pvp' && <div class={combatStyles.edge} />}
+      {combat.vignette > 0.01 && <div class={combatStyles.vignette} style={{ opacity: combat.vignette }} />}
+      {combat.boss && (
+        <div class={combatStyles.boss}>
+          <div class={combatStyles.bossName}>☠ {combat.boss.name}</div>
+          <div class={combatStyles.bossTrack}>
+            <div class={combatStyles.bossFill} style={{ width: `${Math.max(0, Math.min(100, (combat.boss.hp / Math.max(1, combat.boss.maxHp)) * 100))}%` }} />
+          </div>
+        </div>
+      )}
+      {combat.ko && <KoOverlay by={combat.ko.by} until={combat.ko.until} />}
       <div class={styles.toasts}>
         {toasts.map((t) => (
           <div key={t.id} class={`${styles.toast} ${t.error ? styles.toastError : ''}`}>
             {t.text}
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** "Knocked out by Bob" with a countdown to the respawn. */
+function KoOverlay({ by, until }: { by: string; until: number }) {
+  const [now, setNow] = useState(performance.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(performance.now()), 100);
+    return () => clearInterval(t);
+  }, []);
+  const left = Math.max(0, Math.ceil((until - now) / 1000));
+  return (
+    <div class={combatStyles.ko}>
+      <div class={combatStyles.koCard}>
+        <div class={combatStyles.koTitle}>Knocked out!</div>
+        <div class={combatStyles.koBy}>by {by}</div>
+        <div class={combatStyles.koCount}>{left > 0 ? left : '…'}</div>
       </div>
     </div>
   );

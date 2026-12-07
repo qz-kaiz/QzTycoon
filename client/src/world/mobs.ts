@@ -343,7 +343,7 @@ export class MobField {
     out.length = 0;
     for (const a of this.actors.values()) {
       if (!a.track.alive || !a.hasPose || !visibleInRegion(a.track.region, this.region)) continue;
-      out.push({ kind: 'mob', id: a.track.id, x: a.pose.x, z: a.pose.z, radius: a.def.radius });
+      out.push({ kind: 'mob', id: a.track.id, x: a.pose.x, z: a.pose.z, radius: a.def.radius, cy: a.model.height * 0.45 + (a.def.kind === 'cave_bat' ? 0.3 : 0), pickR: Math.max(a.def.radius * 1.1, a.model.height * 0.4) });
     }
     return out;
   }

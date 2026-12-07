@@ -18,6 +18,9 @@ export interface HitCandidate {
   x: number;
   z: number;
   radius: number;
+  /** Height of the pick sphere's centre and its radius (for the camera ray). */
+  cy?: number;
+  pickR?: number;
 }
 
 export type AttackDecision = { action: 'attack'; target: string } | { action: 'too_far' } | { action: 'none' };
