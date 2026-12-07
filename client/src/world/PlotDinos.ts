@@ -127,6 +127,8 @@ export class PlotDinos {
       a.speed = 1.0 + r() * 0.5;
       rig.root.position.set(a.x, 0, a.z);
       rig.root.rotation.y = a.heading;
+      rig.root.userData.noBake = true;
+      rig.root.userData.kind = "dino";
       this.group.add(rig.root);
       this.actors.set(e.id, a);
     }

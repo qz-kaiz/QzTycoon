@@ -121,6 +121,8 @@ import { RockField } from './world/RockField';
 import { createIsland } from './world/island';
 import { PlotView } from './world/PlotView';
 import { createShowcase, type Showcase } from './dev/showcase';
+import { createStress } from './dev/stress';
+import { PerfMeter } from './logic/perf';
 import { createMine, type Mine } from './world/mine';
 import { createOuterIsland, type OuterIsland } from './world/outerIsland';
 import { createDock } from './world/docks';
@@ -2319,6 +2321,7 @@ const pose: Pose = { x: 0, y: 0, z: 0, rotY: 0 };
 let last = performance.now();
 let menuYaw = 0;
 
+const perfMeter = new PerfMeter();
 function frame(): void {
   const now = performance.now();
   const dt = Math.min((now - last) / 1000, 0.1);
@@ -2451,6 +2454,7 @@ function frame(): void {
 
   updateAudio(now);
   renderer.render(scene, camera);
+  perfMeter.add(now, performance.now() - now, renderer.info.render.calls, renderer.info.render.triangles);
   fpsFrames++;
   if (now - fpsAt >= 500) {
     if (settings.showFps) fpsEl.textContent = `${Math.round((fpsFrames * 1000) / (now - fpsAt))} FPS`;
@@ -2538,6 +2542,14 @@ if (import.meta.env.DEV) {
       /** The dino being ridden ('' = on foot). (`mount(id)` below sends the request.) */
       get mounted() {
         return myMount;
+      },
+      get scene() {
+        return scene;
+      },
+      /** Averages over the last second: draw calls, triangles, CPU ms per frame (update + render submit), quality. */
+      get perf() {
+        const m = renderer.info.memory;
+        return { ...perfMeter.last, quality: settings.quality, geometries: m.geometries, textures: m.textures, programs: renderer.info.programs?.length ?? 0 };
       },
       get camera() {
         return { x: camera.position.x, y: camera.position.y, z: camera.position.z, pitch: followCam.pitch, yaw: followCam.yaw };
@@ -3267,7 +3279,7 @@ const phase6Mode = ((): string | null => {
   const pv = sp.get('preview') ?? '';
   if (pv === 'music') return 'music';
   if (['loading', 'tutorial'].includes(pv) || (!pv && ['menu', 'settings', 'controls'].includes(sp.get('panel') ?? ''))) return 'p7';
-  if (['crater', 'eruption', 'grandforge', 'hats'].includes(pv)) return pv;
+  if (['crater', 'eruption', 'grandforge', 'hats', 'stress'].includes(pv)) return pv;
   if (['minimap', 'invite', 'playercard'].includes(pv) || (!pv && ['party', 'leaderboard'].includes(sp.get('panel') ?? ''))) return 'social';
   return sp.get('panel') === 'embers' && !pv ? 'embers' : null;
 })();
@@ -3308,6 +3320,11 @@ if (devMode === null && musicPreview) {
     showcase = createEruptionPreview(q);
   } else if (devMode === 'grandforge') {
     showcase = createGrandForgePreview(q);
+  } else if (devMode === 'stress') {
+    devPreview = true;
+    applyRegion('volcano');
+    hud = previewHud('volcano', { plot: -1 });
+    showcase = createStress(scene, plotViews, fx);
   } else if (devMode === 'hats') {
     showcase = createHatsPreview();
   } else if (devMode === 'embers') {
