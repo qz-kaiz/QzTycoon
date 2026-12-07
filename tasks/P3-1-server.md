@@ -59,3 +59,11 @@ dino shop sells 4 named species. Dinos add up to **power**, which boosts income.
 
 ## How to test / report
 As Phase 2. Append "Report (server-dev)" to this file. Commit often, don't push.
+
+## Report (server-dev)
+- Done: all 8 brief items. Schema (player `dinos/fossils/boneDust/power/shopBought`, island `shopDay`); fossil roll on hand-broken rocks via injectable `room.rand` (pity counter in player runtime, first-find flag, max-level pieces become dust with pieces=0); REVIVE / CRAFT_PIECE (own plot + near `fossil_lab`) / BUY_DINO (near `DINO_SHOP_POS`) with notices and system chat; shop day rollover in tick clears every online player's `shopBought`; power income via `PlotRuntime.power` (live owner power, last known/detached power while the plot is held); saves v2 (v1 upgrades, sanitized, shopBought kept only for today, power recomputed on load). Pure rules in `server/src/systems/dinos.ts`. 81 tests pass; typecheck (shared+server) passes; `npm run dev -w server` starts.
+- Not done / untested: no Postgres run (saves are a JSON column, no migration needed). Reserved-plot owner whose dinos changed only while offline is n/a. Chat line for a bought dino is "X bought a Y!". Room test for crafting is covered by unit tests only.
+- How to try it: `npm test -w server`; set `room.rand = () => 0` in tests for deterministic finds.
+- Proposed shared changes: move `plotLocalToWorld` / `slotWorld` / `nearSlot` into shared logic (still in `server/src/systems/stations.ts`); export a `DinoHolder`-style helper for `totalPower` over a Map if wanted.
+- New dependencies (and why): none.
+- New env vars: none.

@@ -10,10 +10,11 @@ import {
   shopFor,
   shopPrice,
 } from '@qztycoon/shared';
-import { buyDino, craftPiece, findFossil, powerOf, reviveDino, type DinoHolder } from './dinos.js';
+import { buyDino, craftPiece, findFossil, powerOf, reviveDino } from './dinos.js';
 import { createPlotRuntime, tickPlot } from './economy.js';
 
-function holder(over: Partial<DinoHolder> = {}): DinoHolder {
+type H = { dinos: Map<string, number>; fossils: Map<string, number>; boneDust: number };
+function holder(over: Partial<H> = {}): H {
   return { dinos: new Map(), fossils: new Map(), boneDust: 0, ...over };
 }
 /** rand that always lets the 12% roll succeed, then picks the first entry of each list. */

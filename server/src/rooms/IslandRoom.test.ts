@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
-import { AUTH_ROUTES, C2S, CLOSE_CODE, PLAYER_COLORS, PLOT_RESERVE_MS, rockLayout, ROOM, S2C, plotLayout, type ChatMessage, type NoticeMessage } from '@qztycoon/shared';
+import { DINO_SHOP_POS, DINO_BY_ID, PLOT_SLOTS, dinoPower, piecesNeeded, powerIncomeMultiplier, shopDay, shopFor, shopPrice, AUTH_ROUTES, C2S, CLOSE_CODE, PLAYER_COLORS, PLOT_RESERVE_MS, rockLayout, ROOM, S2C, plotLayout, type ChatMessage, type NoticeMessage } from '@qztycoon/shared';
+import { RateLimiter } from '../systems/movement.js';
 import { slotWorld } from '../systems/stations.js';
 import { createGameServer } from '../app.js';
 import { AuthService } from '../auth/service.js';
@@ -231,7 +232,7 @@ describe('HTTP auth + origin checks', () => {
   });
 });
 
-type Rt = { motion: { x: number; z: number }; lastSwingAt: number; accountId: string };
+type Rt = { motion: { x: number; z: number }; lastSwingAt: number; accountId: string; actionLimiter: unknown };
 function runtime(room: unknown, sessionId: string): Rt {
   return (room as { runtime: Map<string, Rt> }).runtime.get(sessionId)!;
 }
@@ -351,5 +352,150 @@ describe('money loop (room)', () => {
     expect(saved?.cash).toBe(777);
     expect(saved?.owned).toEqual(['furnace_2']);
     expect(saved?.vault).toBe(12);
+  });
+});
+
+describe('dinos (room)', () => {
+  it('finds fossils, revives at the lab, and keeps the dino and power across a rejoin', async () => {
+    const room = await t.createRoom(ROOM.ISLAND);
+    room.autoDispose = false;
+    (room as unknown as { rand: () => number }).rand = () => 0; // every break drops the first common
+    const reg = await auth.register('Fossil_Hunter', 'correcthorse', 'ip-fossil');
+    const a = await joinAs(room.roomId, reg.token);
+    const notices: NoticeMessage[] = [];
+    const found: { id: string; pieces: number; need: number; firstFind: boolean }[] = [];
+    const gained: { id: string; level: number; how: string }[] = [];
+    a.onMessage(S2C.NOTICE, (m: NoticeMessage) => notices.push(m));
+    a.onMessage(S2C.FOSSIL_FOUND, (m: never) => found.push(m));
+    a.onMessage(S2C.DINO_GAINED, (m: never) => gained.push(m));
+    const me = () => room.state.players.get(a.sessionId)!;
+
+    const p2 = plotLayout(2);
+    teleport(room, a.sessionId, p2.spawnX, p2.spawnZ);
+    a.send(C2S.CLAIM_PLOT, { plot: 2 });
+    await wait(100);
+    expect(me().plot).toBe(2);
+
+    const rock = 1;
+    const rl = rockLayout(rock);
+    teleport(room, a.sessionId, rl.x, rl.z);
+    let id = '';
+    for (let n = 0; n < 3; n++) {
+      for (let i = 0; i < 3; i++) {
+        runtime(room, a.sessionId).lastSwingAt = 0;
+        a.send(C2S.MINE, { rock });
+        await wait(30);
+      }
+      const r = room.state.rocks[rock]!;
+      r.alive = true;
+      r.hp = 3;
+      me().carried.clear(); // keep the backpack from filling
+      await wait(20);
+    }
+    await wait(100);
+    expect(found).toHaveLength(3);
+    id = found[0]!.id;
+    expect(found.map((f) => f.pieces)).toEqual([1, 2, 3]);
+    expect(found[0]!.firstFind).toBe(true);
+    expect(found[1]!.firstFind).toBe(false);
+    expect(me().fossils.get(id)).toBe(3);
+    expect(me().boneDust).toBeGreaterThan(0);
+
+    // Too far from the lab: refused.
+    a.send(C2S.REVIVE, { id });
+    await wait(100);
+    expect(notices.pop()?.code).toBe('station_too_far');
+
+    const lab = slotWorld(2, 'fossil_lab')!;
+    expect(PLOT_SLOTS.fossil_lab).toBeDefined();
+    teleport(room, a.sessionId, lab.x, lab.z);
+    a.send(C2S.REVIVE, { id: 'nonsense' });
+    await wait(60);
+    runtime(room, a.sessionId).actionLimiter = new RateLimiter(100);
+    a.send(C2S.REVIVE, { id });
+    await wait(150);
+    expect(gained).toEqual([{ player: a.sessionId, id, level: 1, how: 'revived' }].map((g) => expect.objectContaining(g)));
+    expect(me().dinos.get(id)).toBe(1);
+    expect(me().fossils.has(id)).toBe(false);
+    expect(me().power).toBe(dinoPower(id, 1));
+    expect(piecesNeeded(id)).toBe(3);
+
+    // Not enough pieces for another.
+    a.send(C2S.REVIVE, { id });
+    await wait(100);
+    expect(notices.pop()?.code).toBe('dino_not_enough_pieces');
+
+    const power = me().power;
+    await a.leave();
+    await wait(150);
+    const again = await joinAs(room.roomId, reg.token);
+    await wait(150);
+    const me2 = room.state.players.get(again.sessionId)!;
+    expect(me2.dinos.get(id)).toBe(1);
+    expect(me2.power).toBe(power);
+    await again.leave();
+    // And across a full save/load (no held plot): the store has it too.
+    const saved = await auth.store.load(reg.account.id);
+    expect(saved?.dinos[id]).toBe(1);
+  });
+
+  it('sells shop dinos in range, once per day, and clears purchases on a new day', async () => {
+    const room = await t.createRoom(ROOM.ISLAND);
+    room.autoDispose = false;
+    const reg = await auth.register('Shopper', 'correcthorse', 'ip-shop');
+    const a = await joinAs(room.roomId, reg.token);
+    const notices: NoticeMessage[] = [];
+    a.onMessage(S2C.NOTICE, (m: NoticeMessage) => notices.push(m));
+    const me = () => room.state.players.get(a.sessionId)!;
+    runtime(room, a.sessionId).actionLimiter = new RateLimiter(100);
+    const [cheap] = shopFor(room.state.shopDay);
+    expect(room.state.shopDay).toBe(shopDay(Date.now()));
+    me().cash = shopPrice(cheap!) * 3;
+
+    a.send(C2S.BUY_DINO, { id: cheap });
+    await wait(80);
+    expect(notices.pop()?.code).toBe('station_too_far');
+
+    teleport(room, a.sessionId, DINO_SHOP_POS.x, DINO_SHOP_POS.z);
+    a.send(C2S.BUY_DINO, { id: 'nope' });
+    a.send(C2S.BUY_DINO, { id: cheap });
+    await wait(120);
+    expect(me().dinos.get(cheap!)).toBe(1);
+    expect(me().cash).toBe(shopPrice(cheap!) * 2);
+    expect([...me().shopBought]).toEqual([cheap]);
+    expect(me().power).toBe(dinoPower(cheap!, 1));
+
+    a.send(C2S.BUY_DINO, { id: cheap });
+    await wait(80);
+    expect(notices.pop()?.code).toBe('shop_already_bought');
+
+    // Day rolls over: purchases clear and it can be bought again (level 2) if still in the shop.
+    room.state.shopDay = '2000-01-01';
+    await wait(150);
+    expect(room.state.shopDay).toBe(shopDay(Date.now()));
+    expect(me().shopBought.length).toBe(0);
+    a.send(C2S.BUY_DINO, { id: cheap });
+    await wait(100);
+    expect(me().dinos.get(cheap!)).toBe(2);
+    expect(DINO_BY_ID.get(cheap!)).toBeDefined();
+    await a.leave();
+  });
+
+  it('boosts a held plot with the last known power while the owner is offline', async () => {
+    const room = await t.createRoom(ROOM.ISLAND);
+    room.autoDispose = false;
+    const reg = await auth.register('Power_Owner', 'correcthorse', 'ip-pow');
+    const a = await joinAs(room.roomId, reg.token);
+    const p6 = plotLayout(6);
+    teleport(room, a.sessionId, p6.spawnX, p6.spawnZ);
+    a.send(C2S.CLAIM_PLOT, { plot: 6 });
+    await wait(100);
+    room.state.players.get(a.sessionId)!.dinos.set('stegosaurus', 1);
+    room.state.players.get(a.sessionId)!.power = dinoPower('stegosaurus', 1);
+    await a.leave();
+    await wait(150);
+    const rt = (room as unknown as { plotRuntime: Map<number, { power: number }> }).plotRuntime.get(6)!;
+    expect(rt.power).toBe(dinoPower('stegosaurus', 1));
+    expect(powerIncomeMultiplier(rt.power)).toBeGreaterThan(1);
   });
 });
