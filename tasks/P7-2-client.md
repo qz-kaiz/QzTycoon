@@ -65,7 +65,11 @@ bundle so the first load is lighter, and fix a few small things from the last pl
      tutorial shows that step, the chip should just say "No plot yet".
    - The edge arrow's label can sit on top of the weapon bar (seen as "Free plot" over the
      weapon slots); keep the arrow clear of the bottom bar and the bottom-right buttons.
-6. **Dev hook:** `window.__dwarfland.perf` (`{ drawCalls, triangles, cpuMs, quality }`, averaged over
+6. **Sound board on the live site:** today `?preview=music` only works in dev builds, so the owner
+   can't listen to the tracks on the live page. Make that sound board (only that preview) work in
+   production builds too, lazy-loaded so it adds nothing to the first load, with a link back to the
+   game. It needs no server.
+7. **Dev hook:** `window.__dwarfland.perf` (`{ drawCalls, triangles, cpuMs, quality }`, averaged over
    the last second) and previews for each moment: `?preview=revive&rarity=<r>`, `?preview=buyfx`,
    `?preview=firstdrop`, `?preview=eruption&phase=warning` (existing, now with the new effects),
    `?preview=stolen`.
