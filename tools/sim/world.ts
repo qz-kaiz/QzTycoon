@@ -274,22 +274,3 @@ export function buildAreas(plot: number): Record<AreaId, AreaDef> {
     s_mine: buildArea('s_mine', 'swamp', 'mine', plot),
   };
 }
-
-export function areaOfRegion(region: RegionId): AreaId | null {
-  switch (region) {
-    case 'volcano':
-      return 'v_surf';
-    case 'volcano_mine':
-      return 'v_mine';
-    case 'jungle':
-      return 'j_surf';
-    case 'jungle_mine':
-      return 'j_mine';
-    case 'swamp':
-      return 's_surf';
-    case 'swamp_mine':
-      return 's_mine';
-    default:
-      return null;
-  }
-}

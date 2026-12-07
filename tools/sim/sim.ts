@@ -69,7 +69,6 @@ import {
   shopPrice,
   totalPower,
   valueMultiplier,
-  visibleUpgrades,
   wildDinoDef,
   type IslandId,
   type MobDef,
@@ -86,7 +85,6 @@ import { combatStats, fight, RISK, safeFight, type CombatStats, type FightResult
 import {
   TIMING,
   estimateArea,
-  guardDefs,
   initEstimates,
   mobFossilPower,
   plotIncome,
@@ -104,7 +102,6 @@ import {
   AREA_NAMES,
   CRATER_ROCKS,
   POINTS,
-  areaOfRegion,
   buildAreas,
   homePoint,
   rockPt,
@@ -130,6 +127,11 @@ export const POLICY = {
   gateHorizon: 1800,
   /** ...but one power point is never worth more than this many seconds of income. */
   maxPowerValue: 120,
+  /**
+   * Power is always worth at least this many seconds of income per point (a stronger squad, the
+   * leaderboard), also once the income bonus is capped and every island is open.
+   */
+  powerFloor: 0.05,
   /** A species never owned before (Dino-dex) is worth this many seconds of income on top of its power. */
   newSpecies: 120,
   /**
@@ -170,6 +172,8 @@ export interface Milestone {
   /** Seconds of play so far on that day. */
   dayPlay: number;
   day: number;
+  /** Cash in hand at that moment. */
+  cash: number;
 }
 
 export interface DayRow {
@@ -570,7 +574,7 @@ export class Sim {
   // -------------------------------------------------------------------------------------------
 
   private hit(key: string): void {
-    const m: Milestone = { key, run: this.run, t: this.t, play: this.play, dayPlay: this.dayPlay, day: Math.floor(this.t / DAY_S) + 1 };
+    const m: Milestone = { key, run: this.run, t: this.t, play: this.play, dayPlay: this.dayPlay, day: Math.floor(this.t / DAY_S) + 1, cash: this.cash };
     if (!this.milestones.has(key)) {
       this.milestones.set(key, m);
       this.log(`MILESTONE ${key}`);
@@ -790,7 +794,7 @@ export class Sim {
       const gap = ISLANDS[next].powerGate - this.power;
       if (gap > 0) lambda += Math.min(this.R * POLICY.maxPowerValue, (this.R * POLICY.gateHorizon) / gap);
     }
-    this.lambda = lambda;
+    this.lambda = Math.max(lambda, this.R * POLICY.powerFloor);
     this.newSpeciesValue = this.R * POLICY.newSpecies;
     this.refreshDiscovery();
   }
@@ -978,6 +982,8 @@ export class Sim {
     if (u.id === 'enchanter') this.hit('enchanter');
     if (u.reforge) this.hit('grand_forge');
     if (DROPPERS.every((id) => this.ownedSet.has(id))) this.hit('all_droppers');
+    const forge = buyRefusal('grand_forge', this.ownedSet, this.mined, Infinity, this.islands);
+    if (forge === null) this.hit('forge_ready');
   }
 
   // -------------------------------------------------------------------------------------------

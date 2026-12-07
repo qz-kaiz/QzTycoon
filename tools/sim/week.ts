@@ -1,33 +1,34 @@
 /**
  * Dwarfland week simulation (P7-1). Plays a casual player's first week, Reforges at the Grand
  * Forge, then plays a second run, using the game's real numbers and rules, and prints when each
- * milestone is reached next to the design doc's target pacing.
+ * milestone is reached next to the design doc's target pacing. See README.md.
  *
  *   npx tsx --tsconfig server/tsconfig.json tools/sim/week.ts [flags]
  *
  * Flags (all optional):
- *   --seed=1                 random seed (fossils, monster loot, wild dino species); same seed, same output
+ *   --seed=1                   random seed (fossils, monster loot, wild dinos); same seed, same output
  *   --minutes=45 --sessions=2  schedule: minutes per session, sessions per day
- *   --starts=16,19.5         session start times (hours after midnight); default from --sessions
- *   --days=14                give up on the first run after this many days
- *   --days2=10               days the second run may take
- *   --plot=0                 which plot the player claims (0..7; changes walking distances)
- *   --trace                  log every decision (purchases, trips, dinos...)
- *   --sweep=<knob>[:v1,v2]   run once per value of one knob and print the milestone days
- *   Knobs (scale = x today's numbers): --ore --prices --fossil --drop --shop --dust --wild --power
- *   (scales); --offline=0.25 --embers=10 --others=2 --gate.jungle=1500 --gate.swamp=15000
- *   --ticket.jungle=250000 --ticket.swamp=25000000 --forge=1e10 (absolute values).
+ *   --starts=16,19.5           session start times (hours after midnight); default from --sessions
+ *   --days=14                  give up on the first run after this many days
+ *   --days2=7                  days the second run (after the Reforge) lasts
+ *   --plot=0                   which plot the player claims (0..7; changes walking distances)
+ *   --ember-order=a,b,...      Ember shop buying order (default: sim.ts POLICY.emberOrder)
+ *   --trace                    log every decision (purchases, trips, dinos...)
+ *   --sweep=<knob>[:v1,v2,...] run once per value of one knob (or `seed`) and print milestone days
+ *   --seeds=5                  with --sweep: each row is the median of seeds --seed .. --seed+4
+ *   Knobs: see knobs.ts and README.md (--ore, --prices, --fossil, --gate.jungle, --forge, ...).
  *
  * PLAYER MODEL ASSUMPTIONS (details in README.md; numbers in estimate.ts TIMING, sim.ts POLICY,
  * combat.ts and world.ts):
- *  - Schedule: `sessions` sessions of `minutes` a day, starting 3.5 h apart and ending at 20:15
+ *  - Schedule: `sessions` sessions of `minutes` a day, starting 3.5 h apart, the last at 19:30
  *    (two sessions: 16:00 and 19:30). Offline in between: the real offline earnings (25% speed,
  *    4 h cap, nothing under 1 min), and the plot keeps working for the 60 s it is held after leaving.
- *  - Online, the clock moves in small steps (a swing, a walk leg, a fight); the plot runs the real
- *    server tick (droppers, furnace queue and rate, auto-collector) once per simulated second.
+ *  - Online, the clock moves in small steps (a swing sequence, a walk leg, a fight); the plot runs the
+ *    real server tick (droppers, furnace queue and rate, auto-collector) once per simulated second.
  *  - Mining by hand: the real rock HP, pickaxe damage and tier, 0.42 s per swing (MINE_SWING_MS plus
  *    5%), 0.4 s per rock to re-aim and pick up, real backpack size and rock respawn times. Rocks are
- *    picked greedily by value per second (walk + wait + fight + swing), counting fossils and loot.
+ *    picked greedily by value per second (walk + wait + fight + swing), counting fossils, loot and
+ *    ores still to be discovered. Rocks are not shared with other players (except in the crater).
  *  - Walking: real walking speed (8 blocks/s) at 80% efficiency, straight lines with detours around
  *    the volcano, the outer islands' landmark and through the mines' wall gaps (APPROXIMATION).
  *    Riding (Saddle Workshop + a Rare-or-better big dino) is 1.6x on surfaces.
@@ -36,18 +37,21 @@
  *    a fight that would cost more than 70% of its health and waits for health to regenerate first.
  *  - Spending (sim.ts POLICY): the Grand Forge as soon as it can be bought; comfort items (borders,
  *    auto-collector, weapons, saddles) once they cost under 2 minutes of income; everything else by
- *    least (time to afford + payback time), boat tickets included (valued by what the island adds
- *    to income). Dinos and fossils are valued in power: the income bonus it adds, plus a bonus while
- *    the next island's power gate is unmet, plus 2 minutes of income for a new species.
- *  - Dinos: real fossil rolls (by ore, with pity and Lucky Pick), revive every complete set, craft
- *    missing pieces with bone dust (best power per dust), the real daily shop (bought when worth
+ *    least (time to afford + payback time) over purchase plans (an upgrade with the prerequisites
+ *    and furnace upgrades it needs, a boat ticket alone or with what it unlocks).
+ *  - Dinos and fossils are valued in power: the income bonus it adds over an hour, plus a bonus
+ *    while the next island's power gate is unmet, plus 2 minutes of income for a new species.
+ *    Real fossil rolls (by ore, with pity and Lucky Pick), revive every complete set, craft the set
+ *    with the best power per bone dust (saving dust for it), the real daily shop (bought when worth
  *    its price and under half of cash), taming wild dinos it can safely beat, duplicates level up.
  *    The squad is always the 5 strongest dinos.
- *  - Eruptions: when its pickaxe can mine Magma Core and the crater opens during a session, it goes,
- *    and shares the 10 Magma Core rocks with `others` (default 2) equally fast players.
+ *  - Other players (`--others`, default 2): they share the crater's Magma Core rocks and tame wild
+ *    dinos too (a standing wild dino is taken by one of them within 10 min / others on average).
+ *  - Eruptions: when its pickaxe can mine Magma Core and the crater opens during a session, it goes.
  *  - Reforge right after building the Grand Forge; Embers buy Ember items in POLICY.emberOrder.
- *  - Not modelled: PvP (theft, raids), parties, lava bombs, other players on the islands (except in
- *    the crater), lag, breaks, menus, chat, and a player's mistakes.
+ *  - Not modelled: PvP (theft, raids, crater fights), parties, lava bombs, other players on the
+ *    islands' rocks, lag, breaks, menus, chat, learning the game, and a player's mistakes
+ *    (`--idle` adds time spent on other things).
  */
 import { DINO_COUNT, EMBER_ITEM_BY_ID, ISLANDS } from '@qztycoon/shared';
 import { Sim, fmt, POLICY, type DayRow, type Milestone, type PowerBreakdown, type SimOptions, type SimResult } from './sim.js';
@@ -289,6 +293,35 @@ function secondRunVerdict(res: SimResult): string {
   return ratio < 1 ? `faster: ${(ratio * 100).toFixed(0)}% of the first run's play time` : `SLOWER than the first run (${(ratio * 100).toFixed(0)}%)  <<`;
 }
 
+/** What held progress back: cash in hand when each power gate opened, and the wait for the Grand Forge. */
+function printPacing(res: SimResult, k: Knobs): void {
+  console.log('WHAT PACES THE RUN');
+  for (const [island, gate, ticket] of [
+    ['Jungle', 'power_jungle', k.ticketJungle],
+    ['Swamp', 'power_swamp', k.ticketSwamp],
+  ] as const) {
+    const g = res.milestones.get(gate);
+    const t = res.milestones.get(`ticket_${island.toLowerCase()}`);
+    if (!g) {
+      console.log(`  ${island}: power gate not met.`);
+      continue;
+    }
+    const wait = t ? (t.play - g.play) / 60 : null;
+    console.log(
+      `  ${island}: power gate met on day ${g.day} (${(g.play / 3600).toFixed(1)} h of play) holding ${fmtCash(g.cash)}; the ${fmtCash(ticket)} ticket is ` +
+        `${((ticket / Math.max(1, g.cash)) * 100).toFixed(g.cash > ticket * 100 ? 2 : 0)}% of that${wait !== null ? `, bought ${wait.toFixed(0)} min of play later` : ''}.`,
+    );
+  }
+  const ready = res.milestones.get('forge_ready');
+  const gf = res.milestones.get('grand_forge');
+  if (ready) {
+    console.log(
+      `  Grand Forge: every requirement met on day ${ready.day} (${(ready.play / 3600).toFixed(1)} h of play) holding ${fmtCash(ready.cash)}; ` +
+        (gf ? `built ${((gf.play - ready.play) / 60).toFixed(0)} min of play later (day ${gf.day}).` : 'not affordable before the end.'),
+    );
+  }
+}
+
 function printDays(days: DayRow[]): void {
   console.log('PER DAY (end of the day)');
   console.log(
@@ -357,6 +390,8 @@ function report(cli: Cli): void {
   console.log(`Islands: Jungle gate ${ISLANDS.jungle.powerGate.toLocaleString('en-US')} power + ${fmtCash(ISLANDS.jungle.ticket)}, Swamp gate ${ISLANDS.swamp.powerGate.toLocaleString('en-US')} power + ${fmtCash(ISLANDS.swamp.ticket)}.`);
   console.log('');
   printTimeline(res, k);
+  console.log('');
+  printPacing(res, k);
   console.log('');
   printDays(res.days);
   console.log('');
