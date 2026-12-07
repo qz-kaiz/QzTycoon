@@ -123,7 +123,7 @@ bar, bomb aiming, riding. Previews: `?preview=jungle|swamp|volcano&view=orbit|tr
 Eruptions run on a fixed wall-clock schedule (`shared/src/eruption.ts`, `eruptionAt`): every 20 min a
 60 s warning, then the Crater Depths (region `crater`, circle at (1200, 0)) open for 3 min through the
 `crater_in` crack in the Volcano Mine (`eruptionOnly` portal); the seal moves everyone left inside to
-`CRATER_EXIT` with their ore. Crowds of players on any room see the same phase. State:
+`CRATER_EXIT` with their ore. Every room sees the same phase. State:
 `eruptionPhase`, `eruptionEndsAt` (serverTime ms), `eruptionCycle` (seeds the client-only lava rain,
 `lavaDropsBetween`). Magma Core (`magma_core`, $1M ingot, eruption-only, no dropper) sits on the last
 10 rock indices; every Magma Core rock gives a Legendary/Mythic piece (`FOSSIL_CHANCE_BY_ORE`).
