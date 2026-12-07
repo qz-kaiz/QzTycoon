@@ -7,6 +7,8 @@
  * database owner, which bypasses RLS.
  */
 import pg from 'pg';
+import type { SaveDataV1 } from '@qztycoon/shared';
+import { sanitizeSave } from '../saves/saveStore.js';
 import type { AccountRecord, AccountStore, SessionRecord } from './store.js';
 
 const MIGRATION = `
@@ -29,8 +31,15 @@ create table if not exists dwarfland.sessions (
 create index if not exists sessions_account_idx on dwarfland.sessions(account_id);
 create index if not exists sessions_expires_idx on dwarfland.sessions(expires_at);
 
+create table if not exists dwarfland.saves (
+  account_id uuid primary key references dwarfland.accounts(id) on delete cascade,
+  data jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
 alter table dwarfland.accounts enable row level security;
 alter table dwarfland.sessions enable row level security;
+alter table dwarfland.saves enable row level security;
 `;
 
 interface AccountRow {
@@ -135,6 +144,20 @@ export class PgStore implements AccountStore {
 
   async deleteSessionsForAccount(accountId: string): Promise<void> {
     await this.pool.query('delete from dwarfland.sessions where account_id = $1', [accountId]);
+  }
+
+  async load(accountId: string): Promise<SaveDataV1 | null> {
+    const res = await this.pool.query<{ data: unknown }>('select data from dwarfland.saves where account_id = $1', [accountId]);
+    const row = res.rows[0];
+    return row ? sanitizeSave(row.data) : null;
+  }
+
+  async save(accountId: string, data: SaveDataV1): Promise<void> {
+    await this.pool.query(
+      `insert into dwarfland.saves (account_id, data, updated_at) values ($1, $2::jsonb, now())
+       on conflict (account_id) do update set data = excluded.data, updated_at = now()`,
+      [accountId, JSON.stringify(data)],
+    );
   }
 
   async close(): Promise<void> {
