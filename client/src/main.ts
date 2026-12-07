@@ -29,6 +29,7 @@ import {
   PORTAL_RANGE,
   REGIONS,
   ISLAND_CENTERS,
+  PLOT_SLOTS,
   ISLAND_IDS,
   ISLAND_REGIONS,
   ISLANDS,
@@ -1960,6 +1961,21 @@ function createWeaponsPreview(q: URLSearchParams): Showcase {
   hud = { status: 'connected', playerCount: 2, name: 'Tester', plot: 0, toasts: [], cash: 1_250_000, carried: {}, mined: {}, capacity: 20, power: 8800, boneDust: 175, dinos: {}, fossils: {}, panel: 'none', combat: { ...combatHud }, banner: null, place: placeChip('volcano'), goal: null, travel: [], weapons: { owned: ['pickaxe', 'hammer', 'crossbow'], equipped: q.get('equipped') ?? 'hammer', bombs: 4, aiming: q.get('aim') === '1' }, ride: { saddles: false, onSurface: true, mount: '' } };
   followCam.colliders = [];
   const clock = { swing: [0.4, 1.0, 0.7], bomb: 0.2 };
+  // `&view=rack`: your plot with the weapon rack and the forge-bomb hover button (cash and bomb count from &cash= and &carry=).
+  const rackView = q.get('view') === 'rack';
+  if (rackView) {
+    const owned = ['war_hammer', 'crossbow', 'saddle_workshop', 'pickaxe_2'];
+    plotOwner[3] = 'dev';
+    plotOwned[3] = new Set(owned);
+    myPlot = 3;
+    myOwned = new Set(owned);
+    myCash = Number(q.get('cash') ?? 1_250_000);
+    myBombs = Number(q.get('carry') ?? 3);
+    myIslands = ['jungle', 'swamp'];
+    plotViews[3]!.setState({ index: 3, ownerId: 'dev', ownerName: 'Tester', ownerColor: 0x44aaff, reserved: false, owned, vault: 0, furnace: new Map() });
+    plotViews[3]!.stations.setIslands(myIslands);
+    hud!.weapons.bombs = myBombs;
+  }
   return {
     rigs: [],
     names: [],
@@ -1995,6 +2011,15 @@ function createWeaponsPreview(q: URLSearchParams): Showcase {
         bolt: [7.5, -5.5, 1, -4.5, 3.4],
         all: [1, 15, 0.5, -3, 8],
       };
+      if (rackView) {
+        const rack = PLOT_SLOTS.weapon_rack!;
+        const w = plotViews[3]!.group.localToWorld(new THREE.Vector3(rack.x, 0, rack.z));
+        const dir = plotViews[3]!.group.rotation.y;
+        cam.position.set(w.x - Math.sin(dir) * 9 - Math.cos(dir) * 4, 4.5, w.z - Math.cos(dir) * 9 + Math.sin(dir) * 4);
+        cam.lookAt(w.x - Math.cos(dir) * 1.2, 2.2, w.z + Math.sin(dir) * 1.2);
+        myPos.set(w.x, 0, w.z + 3);
+        return;
+      }
       const [cu, cv, tu, tv, ch] = spots[view] ?? spots.all!;
       const cp = at(cu, cv);
       const tg = at(tu, tv);
