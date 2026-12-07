@@ -6,7 +6,7 @@
  *   npx tsx tools/playtest/server.ts
  *   curl -s -X POST localhost:2599/grant -d '{"name":"Kaiz","cash":1e6,"dinos":{"tyrannosaurus":3}}'
  *
- * Fields of /grant (all optional): cash, vault, dinos {id: copies}, squad [ids], islands [ids],
+ * Fields of /grant (all optional): cash, vault, dinos {id: copies}, fossils {id: pieces}, squad [ids], islands [ids],
  * owned [upgrade ids] (added to the player's plot), mined {ore: n}, bombs, hp,
  * embers, embersEarned, emberItems [ids], found ('all' | [island ids] | [species ids]), hat,
  * teleport {region, x, z}. Responds with the player's resulting cash/power/islands/region.
@@ -56,6 +56,7 @@ const admin = http.createServer(async (req, res) => {
       if (typeof body.cash === 'number') player.cash = body.cash;
       if (body.dinos) for (const [id, n] of Object.entries(body.dinos)) player.dinos.set(id, n as number);
       if (body.mined) for (const [ore, n] of Object.entries(body.mined)) player.mined.set(ore, n as number);
+      if (body.fossils) for (const [id, n] of Object.entries(body.fossils)) player.fossils.set(id, n as number);
       if (Array.isArray(body.islands)) for (const i of body.islands) if (!player.islands.includes(i)) player.islands.push(i);
       if (typeof body.bombs === 'number') player.bombs = body.bombs;
       if (typeof body.embers === 'number') player.embers = body.embers;
