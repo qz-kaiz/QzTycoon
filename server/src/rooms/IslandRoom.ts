@@ -400,6 +400,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private lastPartySweepAt = 0;
   private lastPlotTickAt = 0;
   private tickNo = 0;
+  private lastShopCheckAt = 0;
   /** Set when something changes who owns or powers a plot (an owner leaves): the next tick runs the plot pass. */
   private plotPassSoon = false;
   /** Random source for fossil finds (tests replace it). */
@@ -512,10 +513,14 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     respawnRocks(this.state.rocks, this.rockRespawnAt, now);
     this.tickCombat(now, dt);
 
-    const today = shopDay(now);
-    if (today !== this.state.shopDay) {
-      this.state.shopDay = today;
-      this.state.players.forEach((p) => p.shopBought.clear());
+    // The shop day only turns at midnight: look every 100 ms, not every tick (shopDay formats a date).
+    if (now - this.lastShopCheckAt >= 100 || now < this.lastShopCheckAt) {
+      this.lastShopCheckAt = now;
+      const today = shopDay(now);
+      if (today !== this.state.shopDay) {
+        this.state.shopDay = today;
+        this.state.players.forEach((p) => p.shopBought.clear());
+      }
     }
 
     // Machines run at 4 Hz with the time they banked: the same income, a fifth of the work and patches.
