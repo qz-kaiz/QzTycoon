@@ -122,3 +122,12 @@ chunky, warm cartoon style with glowing lava contrast.
 
 ## Report
 Append "Report (client-dev)" to this file. Commit often (usage limits may cut you off), don't push.
+
+## Report (client-dev)
+- Done: all 14 items. Crater Depths region (basalt bowl, lava cracks, magma pillar, pools, pulsing Magma Core rocks), crack in Volcano Mine (calm/warning/open + "Crater Depths" button), eruption banner/chip/camera shake/smoke/fountain/lava rain with scorch marks, lava push (slides via collideRegion with walking paused), crater_sealed big toast, Magma Core in ore lists, Grand Forge model and Reforge button/card/confirm, REFORGED burst and overlay, Ember shop panel (H) with Hats, Ember Anvil/Bellows models, hats on dwarfs (cap hidden, attached to head bone), name-tag badges, Dino-dex reward progress from `found`, Welcome back popup, Income line with breakdown, dev hook fields/methods. PlotStations now removes machines, buttons, droppers, conveyor blocks and tower floors when the owned list shrinks; Grand Forge purchase button returns.
+- Tests (107 before -> 130 after): countdown/banner text, lava push, Reforge text/estimate, Ember card states, hat states, dex reward progress, welcome text.
+- Not done / untested: Phase 5 server in the worktree has none of the new state, so against the real server I only verified the game loads and plays with the fields undefined (no console errors; calm eruption, 0 embers). The crack in the mine, the live eruption, real Reforge shrink and lava push were seen only via previews/unit tests, not end to end. Headless runs ~5 fps so animation feel, shake strength and lava-rain timing are unjudged. The hats preview name labels overlap HUD text (preview only).
+- How to try it: `?preview=crater`, `?preview=eruption&phase=warning|open`, `?preview=grandforge`, `?preview=grandforge&reforge=1`, `?preview=hats`, `?panel=embers`, plus `&welcome=1|2` and `&overlay=1` on the grandforge preview. Keys: H Ember shop, E on hover buttons. Dev hook: `__dwarfland.eruption/embers/embersEarned/emberItems/hat/found`, `reforge()`, `buyEmber(id)`, `setHat(id)`.
+- Proposed shared changes: none.
+- New dependencies: none.
+- Bundle size: main chunk 1,245.67 kB, 353.73 kB gzipped (CSS 7.43 kB gzipped).
