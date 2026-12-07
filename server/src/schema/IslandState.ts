@@ -35,6 +35,14 @@ export class PlayerState extends Schema implements PlayerStateShape {
   @type('string') weapon = 'pickaxe';
   @type('uint8') bombs = 0;
   @type('string') mount = '';
+  @type(['string']) found = new ArraySchema<string>();
+  @type('uint32') embers = 0;
+  @type('uint32') embersEarned = 0;
+  @type(['string']) emberItems = new ArraySchema<string>();
+  @type('uint16') reforges = 0;
+  @type('string') hat = '';
+  /** Wave 2 (parties): always '' for now. */
+  @type('string') party = '';
 }
 
 /** Field names/types mirror MobStateShape in @qztycoon/shared exactly. */
@@ -79,4 +87,7 @@ export class IslandState extends Schema implements IslandStateShape {
   @type({ map: MobState }) mobs = new MapSchema<MobState>();
   @type('float64') serverTime = 0;
   @type('string') shopDay = '';
+  @type('string') eruptionPhase = 'calm';
+  @type('float64') eruptionEndsAt = 0;
+  @type('uint32') eruptionCycle = 0;
 }

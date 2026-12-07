@@ -223,10 +223,17 @@ export interface PlotRuntime {
   autoNotifiedAt: number;
   /** Owner's dino power, last known (kept while the owner is offline and the plot is held). */
   power: number;
+  /**
+   * Owner's full income multiplier (power, Dino-dex, Embers, Ember Anvil), last known. When null the
+   * multiplier comes from `power` alone (before the room has set it).
+   */
+  incomeMult: number | null;
+  /** Dropper speed multiplier (Ember Bellows), last known. */
+  dropperSpeed: number;
 }
 
 export function createPlotRuntime(): PlotRuntime {
-  return { dropAcc: {}, smeltAcc: 0, autoAcc: 0, autoPending: 0, autoNotifiedAt: 0, power: 0 };
+  return { dropAcc: {}, smeltAcc: 0, autoAcc: 0, autoPending: 0, autoNotifiedAt: 0, power: 0, incomeMult: null, dropperSpeed: 1 };
 }
 
 /** Ores from most to least valuable per ore (stable for equal values). */
@@ -242,14 +249,14 @@ export const AUTO_COLLECT_MS = 1000;
 export function tickPlot(plot: PlotEcon, rt: PlotRuntime, dtSec: number): { autoCollectDue: boolean } {
   if (!(dtSec > 0)) return { autoCollectDue: false };
   const owned = [...plot.owned];
-  const incomeMultiplier = powerIncomeMultiplier(rt.power);
+  const incomeMultiplier = rt.incomeMult ?? powerIncomeMultiplier(rt.power);
 
   // Droppers
   const rates = dropperRates(owned);
   for (const ore of ORE_IDS) {
     const rate = rates[ore];
     if (!rate) continue;
-    const acc = (rt.dropAcc[ore] ?? 0) + rate * dtSec;
+    const acc = (rt.dropAcc[ore] ?? 0) + rate * rt.dropperSpeed * dtSec;
     const whole = Math.floor(acc + 1e-9);
     rt.dropAcc[ore] = acc - whole;
     if (whole <= 0) continue;

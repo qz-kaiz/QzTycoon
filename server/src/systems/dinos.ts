@@ -41,8 +41,8 @@ export function powerOf(dinos: NumMap): number {
  * A hand-broken rock: maybe turns up a fossil piece. `since.sinceFossil` is the pity counter and is
  * updated here. Returns the FOSSIL_FOUND message, or null when nothing was found.
  */
-export function findFossil(p: DinoHolder, since: { sinceFossil: number }, ore: OreId, rand: () => number): FossilFoundMessage | null {
-  const id = rollFossil(ore, since.sinceFossil, rand);
+export function findFossil(p: DinoHolder, since: { sinceFossil: number }, ore: OreId, rand: () => number, luck = 1): FossilFoundMessage | null {
+  const id = rollFossil(ore, since.sinceFossil, rand, luck);
   if (!id) {
     since.sinceFossil += 1;
     return null;
