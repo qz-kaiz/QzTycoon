@@ -16,6 +16,8 @@ export interface Settings {
   camSens: number;
   showFps: boolean;
   hideTips: boolean;
+  /** No camera shake (eruption rumble, hits, explosions). */
+  reduceShake: boolean;
 }
 
 export const CAM_SENS_MIN = 0.4;
@@ -30,6 +32,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   camSens: 1,
   showFps: false,
   hideTips: false,
+  reduceShake: false,
 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -51,6 +54,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     camSens: num(r.camSens, CAM_SENS_MIN, CAM_SENS_MAX, d.camSens),
     showFps: bool(r.showFps, d.showFps),
     hideTips: bool(r.hideTips, d.hideTips),
+    reduceShake: bool(r.reduceShake, d.reduceShake),
   };
 }
 

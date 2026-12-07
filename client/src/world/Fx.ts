@@ -22,7 +22,7 @@ export class Fx {
   private readonly s = new THREE.Vector3();
   private readonly p = new THREE.Vector3();
   private readonly col = new THREE.Color();
-  private texts: { sprite: THREE.Sprite; tex: THREE.CanvasTexture; t: number; y0: number; aspect: number }[] = [];
+  private texts: { sprite: THREE.Sprite; tex: THREE.CanvasTexture; t: number; y0: number; aspect: number; scale: number }[] = [];
 
   constructor() {
     this.mesh = new THREE.InstancedMesh(this.geo, this.material, MAX);
@@ -61,7 +61,7 @@ export class Fx {
   }
 
   /** Floating text that rises and fades ("+2 Copper"). */
-  text(text: string, color: string, x: number, y: number, z: number): void {
+  text(text: string, color: string, x: number, y: number, z: number, scale = 1): void {
     const c = document.createElement('canvas');
     const g = c.getContext('2d')!;
     const font = '900 56px system-ui, sans-serif';
@@ -80,12 +80,12 @@ export class Fx {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
-    const h = 0.9;
+    const h = 0.9 * scale;
     sprite.scale.set((h * c.width) / c.height, h, 1);
     sprite.position.set(x, y, z);
     sprite.renderOrder = 20;
     this.group.add(sprite);
-    this.texts.push({ sprite, tex, t: 0, y0: y, aspect: c.width / c.height });
+    this.texts.push({ sprite, tex, t: 0, y0: y, aspect: c.width / c.height, scale });
   }
 
   update(dt: number): void {
@@ -122,11 +122,11 @@ export class Fx {
       const t = this.texts[i]!;
       t.t += dt;
       const k = t.t / 1.3;
-      t.sprite.position.y = t.y0 + 1.6 * (1 - (1 - k) * (1 - k));
+      t.sprite.position.y = t.y0 + 1.6 * t.scale * (1 - (1 - k) * (1 - k));
       (t.sprite.material as THREE.SpriteMaterial).opacity = k < 0.6 ? 1 : Math.max(0, 1 - (k - 0.6) / 0.4);
       const pop = k < 0.12 ? 0.6 + (k / 0.12) * 0.5 : 1.1 - Math.min(0.1, (k - 0.12) * 0.5);
-      t.sprite.scale.x = t.aspect * 0.9 * pop;
-      t.sprite.scale.y = 0.9 * pop;
+      t.sprite.scale.x = t.aspect * 0.9 * t.scale * pop;
+      t.sprite.scale.y = 0.9 * t.scale * pop;
       if (k >= 1) {
         t.sprite.removeFromParent();
         (t.sprite.material as THREE.SpriteMaterial).dispose();

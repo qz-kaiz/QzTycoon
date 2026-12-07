@@ -82,6 +82,7 @@ export function SettingsView({ settings: s, onChange, onBack, onClose }: { setti
         <Check label="Show FPS" checked={s.showFps} onChange={(v) => onChange({ showFps: v })} />
         <div class={styles.group}>Controls and help</div>
         <Slider label="Camera speed" value={s.camSens} min={CAM_SENS_MIN} max={CAM_SENS_MAX} step={0.05} show={(v) => `${v.toFixed(2)}x`} onInput={(v) => onChange({ camSens: v })} />
+        <Check label="Reduce camera shake" checked={s.reduceShake} onChange={(v) => onChange({ reduceShake: v })} />
         <Check label="Hide tips for new players" checked={s.hideTips} onChange={(v) => onChange({ hideTips: v })} />
       </div>
     </div>

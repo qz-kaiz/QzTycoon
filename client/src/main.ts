@@ -293,6 +293,7 @@ function applySettings(): void {
   lod.dwarfDist = q.dwarfDetailDist;
   lod.plotDist = q.plotLiveDist;
   plotLod.liveDist = q.plotLiveDist;
+  followCam.shakeEnabled = !settings.reduceShake;
   fpsEl.style.display = settings.showFps ? 'block' : 'none';
 }
 function changeSettings(patch: Partial<Settings>): void {
@@ -2466,7 +2467,7 @@ function frame(): void {
   updateSocial(now);
   if (!showcase || devPreview) syncEndgameHud(now);
   // Eruption rumble: shake the final camera pose a little (the follow camera and previews rebuild it every frame).
-  const rumble = rumbleFor(eruptionClock.known ? eruptionClock.phase : 'calm', myRegion);
+  const rumble = rumbleFor(eruptionClock.known ? eruptionClock.phase : 'calm', myRegion) * rumbleScale(settings.reduceShake);
   if (rumble > 0) {
     camera.position.x += (Math.random() - 0.5) * 2 * rumble;
     camera.position.y += (Math.random() - 0.5) * 2 * rumble;
