@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { SaveData } from '@qztycoon/shared';
 import { sanitizeSave, type SaveStore } from '../saves/saveStore.js';
-import type { LeaderboardRow } from '../systems/leaderboards.js';
+import { mapLeaderboardRow, type LeaderboardRow } from '../systems/leaderboards.js';
 
 export interface AccountRecord {
   id: string;
@@ -102,14 +102,23 @@ export class MemoryStore implements AccountStore {
     for (const [accountId, raw] of this.saves) {
       const acc = this.accounts.get(accountId);
       if (!acc) continue;
-      const d = sanitizeSave(JSON.parse(raw));
-      if (!d) continue;
-      rows.push({
-        accountId,
-        name: acc.name,
-        stats: { power: d.power, bestNetWorth: d.bestNetWorth, earned: d.earned, species: d.found.length },
-        week: { ...d.week },
-      });
+      // Same fields the Postgres query reads, straight from the stored JSON.
+      const d = JSON.parse(raw) as Record<string, any>;
+      const week = d.week && typeof d.week === 'object' ? d.week : {};
+      rows.push(
+        mapLeaderboardRow({
+          account_id: accountId,
+          name: acc.name,
+          power: d.power,
+          best_net_worth: d.bestNetWorth,
+          earned: d.earned,
+          species: Array.isArray(d.found) ? d.found.length : 0,
+          week_id: week.id,
+          week_power: week.power,
+          week_species: week.species,
+          week_earned: week.earned,
+        }),
+      );
     }
     return rows;
   }
