@@ -127,7 +127,7 @@ import { createMob, createWildMob, damageMob, isWild, knockBackMob, tickMob, typ
 import { checkBuyBombs, checkEquip, checkMount, checkThrow, inBlast, validWeapon, PLAYER_BLAST_RADIUS } from '../systems/weapons.js';
 import { applyTame, tamerOfMob } from '../systems/wild.js';
 import { planTravel } from '../systems/travel.js';
-import { ERUPTION_CHAT, eruptionAction, eruptionNow } from '../systems/eruption.js';
+import { ERUPTION_CHAT, eruptionActions, eruptionNow } from '../systems/eruption.js';
 import {
   addFound,
   checkEmberBuy,
@@ -1631,19 +1631,21 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     if (st.phase === prev) return;
     this.state.eruptionPhase = st.phase;
     if (silent) return;
-    const action = eruptionAction(prev, st.phase);
-    if (action === 'warn') this.systemChat(ERUPTION_CHAT.warn);
-    else if (action === 'open') {
-      this.state.rocks.forEach((rock, i) => {
-        if (!isCraterRock(i)) return;
-        rock.hp = ORES[rock.ore as OreId].rockHp;
-        rock.alive = true;
-        this.rockRespawnAt[i] = 0;
-      });
-      this.systemChat(ERUPTION_CHAT.open);
-    } else if (action === 'seal') {
-      this.sealCrater();
-      this.systemChat(ERUPTION_CHAT.seal);
+    for (const action of eruptionActions(prev, st.phase)) {
+      if (action === 'seal') {
+        this.sealCrater();
+        this.systemChat(ERUPTION_CHAT.seal);
+      } else if (action === 'warn') {
+        this.systemChat(ERUPTION_CHAT.warn);
+      } else {
+        this.state.rocks.forEach((rock, i) => {
+          if (!isCraterRock(i)) return;
+          rock.hp = ORES[rock.ore as OreId].rockHp;
+          rock.alive = true;
+          this.rockRespawnAt[i] = 0;
+        });
+        this.systemChat(ERUPTION_CHAT.open);
+      }
     }
   }
 

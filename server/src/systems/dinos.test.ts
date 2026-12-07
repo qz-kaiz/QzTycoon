@@ -145,3 +145,19 @@ describe('power income', () => {
     expect(boosted.vault).toBeCloseTo(1.1, 6);
   });
 });
+
+describe('findFossil luck and Magma Core', () => {
+  it('Magma Core always gives a Legendary or Mythic piece', () => {
+    for (const r of [0, 0.5, 0.84, 0.86, 0.99]) {
+      const p = holder();
+      const got = findFossil(p, { sinceFossil: 0 }, 'magma_core', () => r)!;
+      expect(got).not.toBeNull();
+      expect(['legendary', 'mythic']).toContain(DINOS.find((d) => d.id === got.id)!.rarity);
+    }
+  });
+  it('luck raises the 12% chance', () => {
+    const roll = () => 0.14;
+    expect(findFossil(holder(), { sinceFossil: 0 }, 'stone', roll)).toBeNull();
+    expect(findFossil(holder(), { sinceFossil: 0 }, 'stone', roll, 1.25)).not.toBeNull();
+  });
+});

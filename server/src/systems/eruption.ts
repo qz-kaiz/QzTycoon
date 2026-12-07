@@ -9,17 +9,19 @@ export function eruptionNow(nowMs: number, offsetMs: number): EruptionStatus {
   return eruptionAt(nowMs + offsetMs);
 }
 
-export type EruptionAction = 'warn' | 'open' | 'seal' | null;
+export type EruptionAction = 'seal' | 'warn' | 'open';
 
 /**
- * What happens when the phase goes from `prev` to `next`. Entering `warning` warns, entering `open`
- * opens the crater, and anything that leaves `open` seals it. No change (or a calm start) is null.
+ * What happens when the phase goes from `prev` to `next`, in order: leaving `open` seals the crater,
+ * entering `warning` warns, entering `open` opens it. No change (or a quiet calm start) is empty.
  */
-export function eruptionAction(prev: EruptionPhase, next: EruptionPhase): EruptionAction {
-  if (prev === next) return null;
-  if (next === 'warning') return 'warn';
-  if (next === 'open') return 'open';
-  return prev === 'open' ? 'seal' : null;
+export function eruptionActions(prev: EruptionPhase, next: EruptionPhase): EruptionAction[] {
+  if (prev === next) return [];
+  const out: EruptionAction[] = [];
+  if (prev === 'open') out.push('seal');
+  if (next === 'warning') out.push('warn');
+  if (next === 'open') out.push('open');
+  return out;
 }
 
 export const ERUPTION_CHAT = {
