@@ -16,6 +16,16 @@ import type { IslandRoom } from './IslandRoom.js';
 let t: ColyseusTestServer;
 const auth = new AuthService(new MemoryStore());
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Poll until `get` returns something (messages arrive over the socket after state changes). */
+async function until<T>(get: () => T | undefined, timeoutMs = 2000): Promise<T | undefined> {
+  const end = Date.now() + timeoutMs;
+  let v = get();
+  while (v === undefined && Date.now() < end) {
+    await wait(10);
+    v = get();
+  }
+  return v;
+}
 /** Notices travel over the socket after the state change: poll for the expected one (slow CI). */
 async function expectNoticeCode(log: { notices: NoticeMessage[] }, code: string, timeoutMs = 2000): Promise<void> {
   const end = Date.now() + timeoutMs;
@@ -534,7 +544,9 @@ describe('weapons, bombs and taming, end to end (room)', () => {
     c.send(C2S.THROW_BOMB, { x: wild.x, z: wild.z });
     await wait(80);
     expect(st.bombs).toBe(0);
-    expect(log.hits.at(-1)).toMatchObject({ kind: 'bomb', target: spawn.id, killed: false });
+    // The dino fights back right away, so look for the bomb hit rather than the last hit.
+    const bombHit = await until(() => log.hits.find((h) => h.kind === 'bomb' && h.target === spawn.id));
+    expect(bombHit).toMatchObject({ kind: 'bomb', target: spawn.id, killed: false });
     expect(wild.hp).toBe(Math.floor(hammer / 2));
     expect(wild.damageBy.get(c.sessionId)).toBe(bomb);
 
@@ -544,9 +556,10 @@ describe('weapons, bombs and taming, end to end (room)', () => {
     clock.now += 2000;
     c.send(C2S.ATTACK, { target: spawn.id });
     await wait(100);
-    expect(log.hits.at(-1)).toMatchObject({ kind: 'player', weapon: 'hammer', killed: true });
+    const finisher = await until(() => log.hits.find((h) => h.kind === 'player' && h.target === spawn.id && h.killed));
+    expect(finisher).toMatchObject({ kind: 'player', weapon: 'hammer', killed: true });
     expect(st.dinos.get(species)).toBe(1);
-    expect(log.gained.at(-1)).toMatchObject({ id: species, how: 'tamed' });
+    expect(await until(() => log.gained.find((g) => g.how === 'tamed'))).toMatchObject({ id: species, how: 'tamed' });
     await c.leave();
   });
 });
