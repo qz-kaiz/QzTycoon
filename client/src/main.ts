@@ -36,6 +36,7 @@ import {
   DINOS,
   DINO_BY_ID,
   DINO_SHOP_POS,
+  SQUAD_STYLE_BY_BODY,
   RARITY_INFO,
   plotLayout,
   clampToIsland,
@@ -101,11 +102,13 @@ import { Chat, type ChatLine } from './ui/Chat';
 import { defaultEndgame, type EndgameHud } from './ui/Endgame';
 import { Hud, defaultCombat, type CombatHud, type HudState, type PanelId } from './ui/Hud';
 import { DinoTag } from './ui/DinoTag';
-import { fossilToast, gainBanner, topDinos } from './logic/dinos';
+import { fossilToast, gainBanner } from './logic/dinos';
 import { BoneFx } from './world/BoneFx';
 import { DinoShop } from './world/DinoShop';
 import { tickShiny } from './entities/dino/DinoModel';
 import { PlotDinos, type DinoHit } from './world/PlotDinos';
+import { hitStyle } from './logic/squadStyle';
+import { rankDinos } from './logic/barn';
 import { InfoCard } from './ui/InfoCard';
 import { audio } from './audio/engine';
 import { rumbleLevel, trackFor } from './audio/tracks';
@@ -248,6 +251,14 @@ const mobField = new MobField(fx);
 scene.add(mobField.group);
 const squads = new Squads();
 scene.add(squads.group);
+squads.onImpact = (i) => {
+  if (i.style === 'heavy') {
+    // A ground thump: a small dust ring, and a light nudge of the camera for your own squad (the shake setting silences it).
+    moments.ring(i.x, 0.12, i.z, 0xd9c7a3, 2.2, 0.5);
+    moments.dust(i.x, 0.2, i.z, true);
+    if (i.owner === (net?.sessionId ?? '')) followCam.shake(0.1, 0.22);
+  } else if (i.style === 'dive') moments.dust(i.x, 0.2, i.z, false);
+};
 const cave = createCaveEntrance(PORTALS[0]!);
 island.group.add(cave.group);
 const fadeEl = document.createElement('div');
@@ -474,6 +485,7 @@ for (let i = 0; i < PLOT_COUNT; i++) {
     myPlot: () => myPlot,
     myColor: () => myColor,
     claim: (index) => net?.claimPlot(index),
+    openSquad: () => openPanel('squad'),
     stats: () => ({ cash: myCash, carried: myCarried, mined: myMined, capacity: capacity(), lab: labSummary() }),
     openLab: () => openPanel('lab'),
     askReforge: () => setHud({ eg: setEg({ confirm: reforgeEstimate(myCash, plotVault[myPlot] ?? 0, myOwned) }) }),
@@ -1167,7 +1179,7 @@ function syncPlotDinos(index: number): void {
   const list = dinosByPlayer.get(owner);
   if (!list) return;
   const seen = dinoSeenAt.get(owner) ?? performance.now();
-  view.dinos.setDinos(topDinos(list), performance.now() - seen > 2500);
+  view.dinos.setHerd(rankDinos(list), performance.now() - seen > 2500);
 }
 const _ownerLocal = { x: 0, z: 0 };
 const _ownerW = new THREE.Vector3();
@@ -1672,23 +1684,41 @@ function onOwnedChanged(): void {
 
 
 // ---------- Combat events ----------
+/** Dev only: the last squad HITs (which dino, which attack style), for headless checks. */
+const devHitLog: { t: number; dino: string; style: string }[] = [];
 const _hp = new THREE.Vector3();
 const _hp2 = new THREE.Vector3();
 function onHit(h: import('@qztycoon/shared').HitMessage): void {
+  if (import.meta.env.DEV && h.kind === 'squad') {
+    devHitLog.push({ t: Math.round(performance.now()), dino: h.dino ?? '', style: hitStyle(h.dino) });
+    if (devHitLog.length > 60) devHitLog.shift();
+  }
   const selfId = net?.sessionId ?? '';
   const targetRegion = net?.mobs.get(h.target)?.region ?? regionOfPlayer(h.target);
   if (targetRegion !== myRegion) return;
   const tp = entityPos(h.target, _hp);
   const side = classifyHit(h, selfId);
-  if (side === 'taken') audio.play('hit_taken');
-  else if (side === 'mine') audio.play('hit_land');
-  else if (side === 'squad') audio.play('hit_land', { vol: 0.6 });
-  else if (tp) audio.play('hit_land', { x: tp.x, z: tp.z, vol: 0.8 });
-  if (tp) {
-    const dmg = damageText(side, h.damage);
-    fx.text(dmg.text, dmg.color, tp.x + (Math.random() - 0.5) * 0.6, tp.y + 1.1, tp.z, damageScale(h.damage));
-    moments.hitSparks(tp.x, tp.y, tp.z, side === 'taken' ? 0xff4d5e : side === 'squad' ? 0xffa13a : 0xffe08a, h.damage);
-  }
+  const squadHit = h.kind === 'squad';
+  const tx = tp?.x ?? 0;
+  const ty = tp?.y ?? 0;
+  const tz = tp?.z ?? 0;
+  const hasTp = !!tp;
+  // Sound, number and sparks. A squad dino's strike shows them when it lands (after its wind-up), the rest at once.
+  const hitFx = (): void => {
+    const style = hitStyle(h.dino);
+    if (side === 'taken') audio.play('hit_taken');
+    else if (side === 'mine') audio.play('hit_land');
+    else if (side === 'squad') audio.play(style === 'heavy' ? 'hit_heavy' : 'hit_land', { vol: style === 'heavy' ? 0.7 : 0.6 });
+    else if (hasTp) audio.play('hit_land', { x: tx, z: tz, vol: 0.8 });
+    if (hasTp) {
+      const dmg = damageText(side, h.damage);
+      fx.text(dmg.text, dmg.color, tx + (Math.random() - 0.5) * 0.6, ty + 1.1, tz, damageScale(h.damage));
+      moments.hitSparks(tx, ty, tz, side === 'taken' ? 0xff4d5e : side === 'squad' ? 0xffa13a : 0xffe08a, h.damage);
+    }
+  };
+  if (squadHit && hasTp) {
+    if (!squads.lunge(h.attacker, h.dino, tx, tz, hitFx)) hitFx();
+  } else hitFx();
   if (net?.mobs.has(h.target)) mobField.onHit(h.target);
   const weapon: WeaponId = h.weapon && isWeaponId(h.weapon) ? h.weapon : 'pickaxe';
   if (net?.mobs.has(h.attacker)) mobField.onAttack(h.attacker);
@@ -1707,7 +1737,6 @@ function onHit(h: import('@qztycoon/shared').HitMessage): void {
     else weaponFx.onShake?.(tp.x, tp.z, 0.16, 0.25);
     if (!h.killed) fx.burst(tp.x, 0.3, tp.z, 0xbfae98, 8, 2.6, 0.26, 0.6, 1.4);
   }
-  if (h.kind === 'squad' && tp) squads.lunge(h.attacker, h.dino, tp.x, tp.z);
   if (h.killed && h.kind !== 'mob') squads.celebrate(h.attacker);
   if (side === 'taken') {
     hitPulse = 1;
@@ -2659,6 +2688,9 @@ if (import.meta.env.DEV) {
       get cam() {
         return camera;
       },
+      get hitLog() {
+        return devHitLog;
+      },
       /** Averages over the last second: draw calls, triangles, CPU ms per frame (update + render submit), quality. */
       get perf() {
         const m = renderer.info.memory;
@@ -2785,6 +2817,144 @@ if (import.meta.env.DEV) {
   });
 }
 
+
+/**
+ * Dev preview of the Dino Barn: ?preview=barn. A fully built plot with 35 dinos (20 roam, 15 rest in the barn, one swaps every
+ * few seconds). `&view=card` shows the barn's hover card, `&view=close` looks at the barn from the door side, `&swap=1`
+ * swaps quickly.
+ */
+function createBarnPreview(q: URLSearchParams): Showcase {
+  devPreview = true;
+  applyRegion('volcano');
+  const owned = q.get('full') === '0' ? ['furnace', 'vault', 'pickaxe', 'backpack', 'conveyor', 'dropper_stone', 'dropper_copper'] : UPGRADES.map((u) => u.id);
+  const view = plotViews[0]!;
+  plotOwner[0] = 'dev';
+  plotOwned[0] = new Set(owned);
+  myPlot = 0;
+  myOwned = new Set(owned);
+  view.setState({ index: 0, ownerId: 'dev', ownerName: 'Tester', ownerColor: 0x44aaff, reserved: false, owned, vault: 1000, furnace: new Map() });
+  view.refresh();
+  const count = Math.max(0, Math.min(DINOS.length, Number(q.get('count') ?? 35)));
+  const picks = DINOS.filter((_, i) => i % 7 === 0).slice(0, count).map((d, i) => [d.id, 1 + (i % 6)] as [string, number]);
+  const dinos: Record<string, number> = {};
+  for (const [id, c] of picks) dinos[id] = c;
+  myDinos = dinos;
+  hud = previewHud('volcano', { plot: 0, cash: 5000 });
+  hud = { ...hud, dinos, panel: q.get('panel') === 'squad' ? 'squad' : 'none' };
+  view.dinos.setHerd(rankDinos(picks), false);
+  if (q.get('swap') === '1') view.dinos.speedUpSwaps();
+  const lay = plotLayout(0);
+  const mode = q.get('view') ?? 'plot';
+  if (mode === 'card') previewHover = view.barn.button;
+  const dwarf = new PlayerView('Tester', 0x44aaff, false);
+  scene.add(dwarf.root);
+  dwarf.setPose(lay.x + 1, 0, lay.z + 3, 0.5);
+  previewPos.set(lay.x + 1, 0, lay.z + 3);
+  const pos = new THREE.Vector3();
+  const look = new THREE.Vector3();
+  return {
+    rigs: [],
+    names: [],
+    update: (dt, _t, cam) => {
+      dwarf.update(dt, 0, false);
+      if (mode === 'top') {
+        view.group.localToWorld(pos.set(0, 30, 0.1));
+        cam.position.copy(pos);
+        view.group.localToWorld(look.set(0, 0, 0));
+        cam.lookAt(look);
+      } else if (mode === 'close' || mode === 'card') {
+        const cp = (q.get('cam') ?? '-2,11,6').split(',').map(Number);
+        view.group.localToWorld(pos.set(cp[0]!, cp[1]!, cp[2]!));
+        cam.position.copy(pos);
+        view.group.localToWorld(look.set(-7.5, 1.6, -1.0));
+        cam.lookAt(look);
+      } else {
+        view.group.localToWorld(pos.set(6, 17, 19));
+        cam.position.copy(pos);
+        view.group.localToWorld(look.set(-1.5, 0, 0));
+        cam.lookAt(look);
+      }
+    },
+  };
+}
+
+/**
+ * Dev preview of the squad attack styles: ?preview=squadstyles. Four dummies in a row, one squad dino per style (heavy,
+ * steady, quick, dive); each takes a strike in turn, forever. `&only=heavy|steady|quick|dive` loops one style.
+ */
+function createSquadStylesPreview(q: URLSearchParams): Showcase {
+  devPreview = true;
+  const mineRegion = ISLAND_REGIONS.volcano.mine;
+  applyRegion(mineRegion);
+  const origin = REGIONS[mineRegion].origin;
+  const styles = ['heavy', 'steady', 'quick', 'dive'] as const;
+  const want = q.get('only');
+  const picks = styles.map((st) => DINOS.find((d) => SQUAD_STYLE_BY_BODY[d.body] === st && d.rarity === 'epic') ?? DINOS.find((d) => SQUAD_STYLE_BY_BODY[d.body] === st)!);
+  const ids = picks.map((d) => d.id);
+  const dinos: Record<string, number> = {};
+  for (const id of ids) dinos[id] = 3;
+  myDinos = dinos;
+  meView?.dispose();
+  meView = null;
+  const dwarf = new PlayerView('Tester', 0x44aaff, false);
+  scene.add(dwarf.root);
+  const cx = origin.x;
+  const cz = origin.z + 20;
+  dwarf.setPose(cx, 0, cz, 0);
+  previewPos.set(cx, 0, cz);
+  previewRot = 0;
+  squads.setSquad('dev', ids, () => 3);
+  squads.setVisible('dev', true);
+  hud = previewHud(mineRegion, { plot: 0 });
+  const mobIds: string[] = [];
+  const spots: [number, number][] = [];
+  styles.forEach((_, i) => {
+    const id = `dummy${i}`;
+    const def = MOBS.magma_slime;
+    mobField.setMob({ id, kind: 'magma_slime', region: mineRegion, buffer: new SnapshotBuffer(100), hp: def.hp, maxHp: def.hp, alive: true, target: '', species: '' });
+    const sx = cx + (i - 1.5) * 4.6;
+    const sz = cz + 6.5;
+    mobField.setPose(id, sx, sz, Math.PI);
+    mobIds.push(id);
+    spots.push([sx, sz]);
+  });
+  followCam.yaw = Math.PI;
+  followCam.distance = 15;
+  followCam.pitch = 0.5;
+  followCam.snapTo(previewPos);
+  let clock = 0;
+  let step = 0;
+  const _p = new THREE.Vector3();
+  return {
+    rigs: [],
+    names: [],
+    update: (dt, t) => {
+      dwarf.update(dt, 0, false);
+      followCam.update(dt, previewPos);
+      mobIds.forEach((id, i) => mobField.setPose(id, spots[i]![0], spots[i]![1], Math.PI));
+      clock += dt;
+      if (clock > 1.7) {
+        clock = 0;
+        const i = want ? Math.max(0, styles.indexOf(want as (typeof styles)[number])) : step % 4;
+        step++;
+        const id = mobIds[i]!;
+        if (mobField.position(id, _p)) {
+          const tx = _p.x;
+          const tz = _p.z;
+          const landed = () => {
+            mobField.onHit(id);
+            const dm = damageText('squad', 12 + i * 3);
+            fx.text(dm.text, dm.color, tx, 1.8, tz);
+            moments.hitSparks(tx, 0.8, tz, 0xffa13a, 12 + i * 3);
+            audio.play(styles[i] === 'heavy' ? 'hit_heavy' : 'hit_land', { vol: 0.6 });
+          };
+          squads.lunge('dev', ids[i], tx, tz, landed);
+        }
+      }
+      mobField.update(dt, performance.now(), t, false);
+    },
+  };
+}
 
 /**
  * Dev preview of the mine, no server needed: ?preview=mine (or ?dinos=mine). A dwarf with a squad
@@ -3467,7 +3637,7 @@ const phase6Mode = ((): string | null => {
   const pv = sp.get('preview') ?? '';
   if (pv === 'music') return 'music';
   if (['loading', 'tutorial'].includes(pv) || (!pv && ['menu', 'settings', 'controls'].includes(sp.get('panel') ?? ''))) return 'p7';
-  if (['crater', 'eruption', 'grandforge', 'hats', 'stress', 'revive', 'buyfx', 'firstdrop', 'stolen'].includes(pv)) return pv;
+  if (['crater', 'eruption', 'grandforge', 'hats', 'stress', 'revive', 'buyfx', 'firstdrop', 'stolen', 'barn', 'squadstyles'].includes(pv)) return pv;
   if (['minimap', 'invite', 'playercard'].includes(pv) || (!pv && ['party', 'leaderboard'].includes(sp.get('panel') ?? ''))) return 'social';
   return sp.get('panel') === 'embers' && !pv ? 'embers' : null;
 })();
@@ -3510,6 +3680,10 @@ if (devMode === null && musicPreview) {
     showcase = createGrandForgePreview(q);
   } else if (devMode === 'revive' || devMode === 'buyfx' || devMode === 'firstdrop' || devMode === 'stolen') {
     showcase = createMomentPreview(devMode, q);
+  } else if (devMode === 'barn') {
+    showcase = createBarnPreview(q);
+  } else if (devMode === 'squadstyles') {
+    showcase = createSquadStylesPreview(q);
   } else if (devMode === 'stress') {
     devPreview = true;
     applyRegion('volcano');
@@ -3558,7 +3732,7 @@ if (devMode === null && musicPreview) {
     view.setState({ index: 0, ownerId: 'dev', ownerName: 'Tester', ownerColor: 0x44aaff, reserved: false, owned: (q.get('owned') ?? '').split(',').filter(Boolean), vault: 0, furnace: new Map() });
     plotOwner[0] = 'dev';
     const picks = DINOS.filter((_, i) => i % 13 === 0).slice(0, 22).map((d, i) => [d.id, 1 + (i % 10)] as [string, number]);
-    view.dinos.setDinos(topDinos(picks), false);
+    view.dinos.setHerd(rankDinos(picks), false);
     const lay = plotLayout(0);
     showcase = {
       rigs: [],

@@ -3,6 +3,7 @@ import { PLOT_BUTTON_HEIGHT, PLOT_SIZE, plotLayout, type PlotStateShape } from '
 import { HoverButton, type ButtonInfo } from './HoverButton';
 import { PALETTE } from './palette';
 import { PlotDinos } from './PlotDinos';
+import { Barn } from './Barn';
 import { PlotStations, type StationsContext } from './PlotStations';
 import type { Fx } from './Fx';
 import { createBorders, type Borders } from './borders';
@@ -22,6 +23,8 @@ export interface PlotContext extends Omit<StationsContext, 'isMine'> {
   myPlot(): number;
   myColor(): number;
   claim(index: number): void;
+  /** The Dino Barn was clicked: open the Squad panel. */
+  openSquad(): void;
   fx: Fx;
 }
 
@@ -31,6 +34,7 @@ export class PlotView {
   readonly button: HoverButton;
   readonly stations: PlotStations;
   readonly dinos: PlotDinos;
+  readonly barn: Barn;
   private readonly signTex: THREE.CanvasTexture;
   private readonly flag: THREE.Mesh;
   private readonly flagMat: THREE.MeshStandardMaterial;
@@ -184,6 +188,8 @@ export class PlotView {
     this.group.add(this.borders.group);
     this.stations = new PlotStations(this.group, index, { ...ctx, isMine: () => ctx.myPlot() === index });
     this.dinos = new PlotDinos(this.group, ctx.fx);
+    this.barn = new Barn(this.group, { isMine: () => ctx.myPlot() === index, openSquad: () => ctx.openSquad(), addButton: (b) => ctx.addButton(b), removeButton: (b) => ctx.removeButton(b) });
+    this.dinos.onResting = (list) => this.barn.setResting(list);
     this.redraw();
   }
 
@@ -213,6 +219,7 @@ export class PlotView {
   /** Re-evaluate things that depend on which plot is mine (call when myPlot changes). */
   refresh(): void {
     this.stations.setState(this.state);
+    this.barn.setState(!!this.state.ownerId, this.ctx.myPlot() === this.index, this.state.ownerName);
   }
 
   private redraw(): void {
@@ -228,6 +235,7 @@ export class PlotView {
       this.ghost.visible = false;
     }
     this.localVersion++;
+    this.barn.setState(owned, this.ctx.myPlot() === this.index, this.state.ownerName);
     this.trimMat.color.setHex(owned ? this.state.ownerColor : this.state.reserved ? 0x777777 : 0x9a9a9a);
     this.trimMat.emissive.setHex(owned ? this.state.ownerColor : 0x000000);
     this.trimMat.emissiveIntensity = owned ? 0.35 : 0;
@@ -281,6 +289,7 @@ export class PlotView {
     this.ghost.rotation.y = flutter;
     this.updateLod(dt, camera);
     this.stations.update(dt, time, camera);
+    this.barn.update(dt, time, camera);
     if (this.borders.group.visible) this.borders.update(time, this.ctx.myPlot() === this.index);
     this.lanternMat.emissiveIntensity = 1.4 + Math.sin(time * 2 + this.index) * 0.3;
   }
@@ -336,6 +345,7 @@ export class PlotView {
     this.baked?.dispose();
     this.stations.dispose();
     this.dinos.dispose();
+    this.barn.dispose();
     this.borders.dispose();
     this.button.dispose();
     this.group.removeFromParent();

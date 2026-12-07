@@ -41,7 +41,6 @@ import {
   PLAYER_RADIUS,
   REGIONS,
   RESPAWN_MS,
-  SQUAD_ATTACK_MS,
   SQUAD_RANGE,
   cleanSquad,
   hasBorders,
@@ -57,6 +56,8 @@ import {
   type BombMessage,
   type WeaponId,
   rockRespawnMs,
+  squadAttackMs,
+  squadHitDamage,
   squadPower as calcSquadPower,
   theftAllowed,
   type FossilFoundMessage,
@@ -130,7 +131,6 @@ import {
   plotAt,
   regenHp,
   scaleHp,
-  squadDamage,
   stealDino,
   transferOre,
 } from '../systems/combat.js';
@@ -185,7 +185,8 @@ interface PlayerRuntime {
   bombLimiter: RateLimiter;
   partyLimiter: RateLimiter;
   boardLimiter: RateLimiter;
-  lastSquadAt: number;
+  /** Next attack time per squad dino id (each dino fights on its own timer). */
+  squadNext: Map<string, number>;
   /** Last time this player took or dealt damage (regen waits REGEN_DELAY_MS after it). */
   lastCombatAt: number;
   koAt: number;
@@ -233,6 +234,10 @@ interface Detached {
   bestNetWorth: number;
   week: SaveData['week'];
 }
+
+/** First squad hit after a target appears, and the extra wait per squad slot (ms). */
+const SQUAD_FIRST_HIT_MS = 250;
+const SQUAD_STAGGER_MS = 150;
 
 const FULL_NOTICE_MS = 3000;
 const RARITY_RANK = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
@@ -858,7 +863,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       bombLimiter: new RateLimiter(5),
       partyLimiter: new RateLimiter(5),
       boardLimiter: new RateLimiter(1),
-      lastSquadAt: 0,
+      squadNext: new Map(),
       lastCombatAt: 0,
       koAt: 0,
       koBy: '',
@@ -1326,7 +1331,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     player.y = 0;
     player.z = z;
     rt.motion = createMotion(x, 0, z, player.rotY, this.now());
-    if (region !== oldRegion) rt.target = '';
+    if (region !== oldRegion) {
+      rt.target = '';
+      rt.squadNext.clear();
+    }
     if (REGIONS[region].kind === 'mine') this.dismount(player, false);
     const msg: TeleportMessage = { region, x, y: 0, z };
     if (via) msg.via = via;
@@ -1343,6 +1351,9 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     player.squad.clear();
     for (const id of squad) player.squad.push(id);
     player.squadPower = calcSquadPower(squad, toIdRecord(player.dinos));
+    // Dinos that stay keep their attack timers; new ones start fresh (no attacking early by swapping).
+    const srt = this.runtime.get(player.id);
+    if (srt) for (const id of [...srt.squadNext.keys()]) if (!squad.includes(id)) srt.squadNext.delete(id);
     const newMax = maxHp(player.squadPower);
     if (!player.ko) player.hp = scaleHp(player.hp, player.maxHp, newMax);
     player.maxHp = newMax;
@@ -1618,6 +1629,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.dismount(victim, false);
     vrt.koAt = now;
     vrt.target = '';
+    vrt.squadNext.clear();
     vrt.koBy = killer ? killer.name : (this.mobs.get(byId)?.def.name ?? 'A monster');
     const krt = killer ? this.runtime.get(killer.id) : undefined;
     if (krt) krt.target = '';
@@ -1737,7 +1749,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   }
 
   private squadAttack(player: PlayerState, rt: PlayerRuntime, now: number): void {
-    if (player.squad.length === 0 || now - rt.lastSquadAt < SQUAD_ATTACK_MS) return;
+    if (player.squad.length === 0) return;
     const dist = (t: { x: number; z: number }) => Math.hypot(player.x - t.x, player.z - t.z);
     let target: { mob: Mob } | { player: PlayerState } | null = null;
     if (rt.target) {
@@ -1758,11 +1770,22 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       if (target) rt.target = target.mob.id;
     }
     if (!target) return;
-    rt.lastSquadAt = now;
     rt.lastCombatAt = now;
-    const squad = [...player.squad];
-    const dino = squad[Math.min(squad.length - 1, Math.floor(this.rand() * squad.length))];
-    this.strike(player, target, squadDamage(squad, player.dinos), 'squad', dino, now);
+    // Each dino strikes on its own timer; a new dino waits a little (staggered by slot) before its first hit.
+    for (let slot = 0; slot < player.squad.length; slot++) {
+      const dino = player.squad[slot]!;
+      let next = rt.squadNext.get(dino);
+      if (next === undefined) {
+        next = now + SQUAD_FIRST_HIT_MS + slot * SQUAD_STAGGER_MS;
+        rt.squadNext.set(dino, next);
+      }
+      if (now < next) continue;
+      const ms = squadAttackMs(dino);
+      rt.squadNext.set(dino, (now - next > ms ? now : next) + ms);
+      this.strike(player, target, squadHitDamage(dino, player.dinos.get(dino) ?? 1), 'squad', dino, now);
+      // The target fell (or the owner got knocked out): the rest wait for the next one.
+      if ('mob' in target ? !target.mob.alive : target.player.ko) break;
+    }
   }
 
   private respawn(player: PlayerState, rt: PlayerRuntime, now: number): void {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DINOS, MOBS, MOB_SPAWNS, PLOT_COUNT, PLOT_ROAM_MAX, UPGRADES, plotLayout } from '@qztycoon/shared';
 import { PlayerView } from '../entities/PlayerView';
 import { SnapshotBuffer } from '../net/interpolation';
-import { topDinos } from '../logic/dinos';
+import { rankDinos } from '../logic/barn';
 import { MobField } from '../world/mobs';
 import { Squads } from '../world/Squads';
 import type { Fx } from '../world/Fx';
@@ -28,7 +28,7 @@ export function createStress(scene: THREE.Scene, plotViews: readonly PlotView[],
       const d = k < 3 ? mythic[(i * 3 + k) % mythic.length]! : DINOS[(i * 17 + k * 7) % DINOS.length]!;
       if (!picks.some((p) => p[0] === d.id)) picks.push([d.id, 1 + ((i + k) % 11)]);
     }
-    view.dinos.setDinos(topDinos(picks), false);
+    view.dinos.setHerd(rankDinos(picks), false);
   }
   const squads = new Squads();
   scene.add(squads.group);
