@@ -17,6 +17,7 @@ import {
   type SetSquadMessage,
   type StealVaultMessage,
   type TeleportMessage,
+  type TravelMessage,
   type VaultStolenMessage,
   type ChatMessage,
   type ChatSendMessage,
@@ -29,6 +30,11 @@ import {
   type OreId,
   type ClaimPlotMessage,
   type CorrectPositionMessage,
+  type BombMessage,
+  type EquipMessage,
+  type ThrowBombMessage,
+  type BuyBombsMessage,
+  type MountMessage,
   type MoveMessage,
   type NoticeMessage,
   type PlayerStateShape,
@@ -56,6 +62,9 @@ export interface CombatState {
   ko: boolean;
   squad: string[];
   squadPower: number;
+  /** Phase 5: equipped weapon (WeaponId) and the dino being ridden ('' = on foot). */
+  weapon: string;
+  mount: string;
 }
 
 /** A mob with its interpolation buffer and the last synced fields. */
@@ -68,6 +77,8 @@ export interface MobTrack {
   maxHp: number;
   alive: boolean;
   target: string;
+  /** For kind 'wild_dino': the species (dino id); '' for monsters. */
+  species: string;
 }
 
 export type OreRecord = Partial<Record<OreId, number>>;
@@ -86,6 +97,11 @@ export interface SelfInventory {
   boneDust: number;
   power: number;
   shopBought: string[];
+  /** Phase 5: islands unlocked by boat ticket, equipped weapon, bombs, ridden dino. */
+  islands: string[];
+  weapon: string;
+  bombs: number;
+  mount: string;
 }
 
 export interface NetEvents {
@@ -130,6 +146,8 @@ export interface NetEvents {
   mobRemoved(id: string): void;
   teleport(msg: TeleportMessage): void;
   hit(msg: HitMessage): void;
+  /** A lava bomb landed (anyone's, in any region: check `region`). */
+  bomb(msg: BombMessage): void;
   knockout(msg: KnockoutMessage): void;
   mobLoot(msg: MobLootMessage): void;
   vaultStolen(msg: VaultStolenMessage): void;
@@ -269,6 +287,7 @@ export class NetClient {
     room.onMessage(S2C.HIT, (m: HitMessage) => this.events.hit(m));
     room.onMessage(S2C.KNOCKOUT, (m: KnockoutMessage) => this.events.knockout(m));
     room.onMessage(S2C.MOB_LOOT, (m: MobLootMessage) => this.events.mobLoot(m));
+    room.onMessage(S2C.BOMB, (m: BombMessage) => this.events.bomb(m));
     room.onMessage(S2C.VAULT_STOLEN, (m: VaultStolenMessage) => this.events.vaultStolen(m));
     room.onMessage(S2C.CHAT, (m: ChatMessage) => this.events.chat(m));
     room.onMessage(S2C.CHAT_HISTORY, (m: ChatMessage[]) => this.events.chatHistory(m));
@@ -366,6 +385,36 @@ export class NetClient {
     this.room?.send(C2S.ENTER_PORTAL, msg);
   }
 
+  /** Phase 5: sail to another island from a dock (the server checks range, power and the ticket price). */
+  travel(island: string): void {
+    const msg: TravelMessage = { island: island as TravelMessage['island'] };
+    this.room?.send(C2S.TRAVEL, msg);
+  }
+
+  /** Phase 5: switch weapon (must be owned). */
+  equip(weapon: string): void {
+    const msg: EquipMessage = { weapon: weapon as EquipMessage['weapon'] };
+    this.room?.send(C2S.EQUIP, msg);
+  }
+
+  /** Phase 5: lob a lava bomb at a spot on the ground. */
+  throwBomb(x: number, z: number): void {
+    const msg: ThrowBombMessage = { x, z };
+    this.room?.send(C2S.THROW_BOMB, msg);
+  }
+
+  /** Phase 5: forge lava bombs at the weapon rack. */
+  buyBombs(count: number): void {
+    const msg: BuyBombsMessage = { count };
+    this.room?.send(C2S.BUY_BOMBS, msg);
+  }
+
+  /** Phase 5: ride one of your dinos, or '' to get off. */
+  mount(id: string): void {
+    const msg: MountMessage = { id };
+    this.room?.send(C2S.MOUNT, msg);
+  }
+
   stealVault(plot: number): void {
     const msg: StealVaultMessage = { plot };
     this.room?.send(C2S.STEAL_VAULT, msg);
@@ -418,12 +467,12 @@ export class NetClient {
         this.events.playerDinos(key, Object.entries(dinos));
       }
       const squad = toArray(p.squad);
-      const ck = `${p.region}|${p.hp}|${p.maxHp}|${p.ko}|${p.squadPower}|${squad.join(',')}`;
+      const ck = `${p.region}|${p.hp}|${p.maxHp}|${p.ko}|${p.squadPower}|${squad.join(',')}|${p.weapon}|${p.mount}`;
       if (this.combatKeys.get(key) !== ck) {
         this.combatKeys.set(key, ck);
         this.events.playerCombat(
           key,
-          { region: p.region || 'volcano', hp: p.hp ?? 0, maxHp: p.maxHp ?? 0, ko: !!p.ko, squad, squadPower: p.squadPower ?? 0 },
+          { region: p.region || 'volcano', hp: p.hp ?? 0, maxHp: p.maxHp ?? 0, ko: !!p.ko, squad, squadPower: p.squadPower ?? 0, weapon: p.weapon || 'pickaxe', mount: p.mount ?? '' },
           key === selfId,
         );
       }
@@ -436,10 +485,11 @@ export class NetClient {
       const dinos = toRecord(me.dinos) as Record<string, number>;
       const fossils = toRecord(me.fossils) as Record<string, number>;
       const shopBought = toArray(me.shopBought);
-      const invKey = `${recordKey(dinos)}|${recordKey(fossils)}|${me.boneDust}|${me.power}|${shopBought.join(',')}`;
+      const islands = toArray(me.islands);
+      const invKey = `${recordKey(dinos)}|${recordKey(fossils)}|${me.boneDust}|${me.power}|${shopBought.join(',')}|${islands.join(',')}|${me.weapon}|${me.bombs}|${me.mount}`;
       if (invKey !== this.invKey) {
         this.invKey = invKey;
-        this.events.selfInventory({ dinos, fossils, boneDust: me.boneDust ?? 0, power: me.power ?? 0, shopBought });
+        this.events.selfInventory({ dinos, fossils, boneDust: me.boneDust ?? 0, power: me.power ?? 0, shopBought, islands, weapon: me.weapon || 'pickaxe', bombs: me.bombs ?? 0, mount: me.mount ?? '' });
       }
       const carried = toRecord(me.carried);
       const mined = toRecord(me.mined);
@@ -460,11 +510,11 @@ export class NetClient {
       seen.add(key);
       let t = this.mobs.get(key);
       if (!t) {
-        t = { id: key, kind: m.kind, region: m.region, buffer: new SnapshotBuffer(INTERPOLATION_DELAY_MS), hp: m.hp, maxHp: m.maxHp, alive: m.alive, target: m.target };
+        t = { id: key, kind: m.kind, region: m.region, buffer: new SnapshotBuffer(INTERPOLATION_DELAY_MS), hp: m.hp, maxHp: m.maxHp, alive: m.alive, target: m.target, species: m.species ?? '' };
         this.mobs.set(key, t);
       }
       t.buffer.push(now, m.x, 0, m.z, m.rotY);
-      const k = `${m.kind}|${m.region}|${m.hp}|${m.maxHp}|${m.alive}|${m.target}`;
+      const k = `${m.kind}|${m.region}|${m.hp}|${m.maxHp}|${m.alive}|${m.target}|${m.species ?? ''}`;
       if (this.mobKeys.get(key) === k) return;
       this.mobKeys.set(key, k);
       t.kind = m.kind;
@@ -473,6 +523,7 @@ export class NetClient {
       t.maxHp = m.maxHp;
       t.alive = m.alive;
       t.target = m.target;
+      t.species = m.species ?? '';
       this.events.mobChanged(t);
     });
     for (const id of [...this.mobs.keys()]) if (!seen.has(id)) this.removeMob(id);

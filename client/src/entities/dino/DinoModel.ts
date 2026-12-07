@@ -174,6 +174,22 @@ export class DinoRig {
     this.pose({ walk: 0, phase: 0, time: 0, look: 0, hop: 0 });
   }
 
+  /** World scale of the rig (species scale and level size). */
+  get worldScale(): number {
+    return this.popBase;
+  }
+
+  /** The body's box in model units (for placing a saddle) and how far the body is lifted off the ground. */
+  get torsoBox(): { minY: number; maxY: number; minZ: number; maxZ: number } {
+    const g = this.spec.torso;
+    g.computeBoundingBox();
+    const b = g.boundingBox!;
+    return { minY: b.min.y, maxY: b.max.y, minZ: b.min.z, maxZ: b.max.z };
+  }
+  get bodyLift(): number {
+    return this.cached.groundY + (this.spec.hover ?? 0);
+  }
+
   setBlobVisible(v: boolean): void {
     this.blob.visible = v;
   }

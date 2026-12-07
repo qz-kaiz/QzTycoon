@@ -1,5 +1,5 @@
-import type { OreId } from './economy';
-import type { RegionId } from './world';
+import type { OreId, WeaponId } from './economy';
+import type { IslandId, RegionId } from './world';
 /** Client → server and server → client message names and payloads. */
 
 export const C2S = {
@@ -31,6 +31,16 @@ export const C2S = {
   ENTER_PORTAL: 'enterPortal',
   /** Take VAULT_THEFT_SHARE of another player's vault on a plot without borders. Payload: StealVaultMessage. */
   STEAL_VAULT: 'stealVault',
+  /** Phase 5: sail to another island. Payload: TravelMessage. Within DOCK_RANGE of your island's dock; see travelCheck. */
+  TRAVEL: 'travel',
+  /** Phase 5: switch weapon. Payload: EquipMessage. Must own it (ownedWeapons of your plot). */
+  EQUIP: 'equip',
+  /** Phase 5: throw a lava bomb at a spot. Payload: ThrowBombMessage. Within BOMB_RANGE, one per BOMB_COOLDOWN_MS. */
+  THROW_BOMB: 'throwBomb',
+  /** Phase 5: forge lava bombs. Payload: BuyBombsMessage. Within BUTTON_RANGE of your weapon rack; needs the War Hammer. */
+  BUY_BOMBS: 'buyBombs',
+  /** Phase 5: ride one of your dinos, or get off. Payload: MountMessage. See mountRefusal. */
+  MOUNT: 'mount',
 } as const;
 
 export const S2C = {
@@ -62,7 +72,40 @@ export const S2C = {
   MOB_LOOT: 'mobLoot',
   /** Someone stole from a vault. Payload: VaultStolenMessage. Broadcast. */
   VAULT_STOLEN: 'vaultStolen',
+  /** Phase 5: a lava bomb went off (explosion effect; damage comes as HIT messages). Payload: BombMessage. Broadcast. */
+  BOMB: 'bomb',
 } as const;
+
+export interface TravelMessage {
+  island: IslandId;
+}
+
+export interface EquipMessage {
+  weapon: WeaponId;
+}
+
+export interface ThrowBombMessage {
+  x: number;
+  z: number;
+}
+
+export interface BuyBombsMessage {
+  count: number;
+}
+
+export interface MountMessage {
+  /** Dino id to ride, or '' to get off. */
+  id: string;
+}
+
+export interface BombMessage {
+  /** Session id of the thrower. */
+  thrower: string;
+  region: RegionId;
+  /** Where it landed (world). */
+  x: number;
+  z: number;
+}
 
 export interface AttackMessage {
   /** A mob id (MobStateShape.id) or a player's session id. */
@@ -86,6 +129,8 @@ export interface TeleportMessage {
   x: number;
   y: number;
   z: number;
+  /** Why (for the transition effect): a cave, a boat trip, or a respawn. */
+  via?: 'portal' | 'boat' | 'respawn';
 }
 
 export interface HitMessage {
@@ -94,8 +139,10 @@ export interface HitMessage {
   /** Session id or mob id of the target. */
   target: string;
   damage: number;
-  /** 'player' = a pickaxe hit, 'squad' = the attacker's squad dinos, 'mob' = a mob's attack. */
-  kind: 'player' | 'squad' | 'mob';
+  /** 'player' = a weapon hit, 'squad' = the attacker's squad dinos, 'mob' = a mob's (or wild dino's) attack, 'bomb' = lava bomb splash. */
+  kind: 'player' | 'squad' | 'mob' | 'bomb';
+  /** For player hits: the weapon used (pickaxe when absent). */
+  weapon?: WeaponId;
   /** For squad hits: the dino that lunged (for the animation). */
   dino?: string;
   /** Target's HP after the hit. */
@@ -146,7 +193,11 @@ export interface DinoGainedMessage {
   id: string;
   /** Level after gaining it (1 = new dino). */
   level: number;
-  how: 'revived' | 'bought';
+  how: 'revived' | 'bought' | 'tamed';
+  /** For tamed dinos: the wild mob id it was (so clients can turn that model into the owner's dino). */
+  wild?: string;
+  /** Bone dust given instead, when the dino was already at max level (tamed only). */
+  dust?: number;
 }
 
 export interface MineMessage {
@@ -240,7 +291,31 @@ export type NoticeCode =
   | 'vault_steal_protected'
   | 'vault_steal_cooldown'
   | 'intruder'
-  | 'plot_has_borders';
+  | 'plot_has_borders'
+  // Phase 5
+  | 'buy_island_locked'
+  | 'travel_not_at_dock'
+  | 'travel_same_island'
+  | 'travel_need_power'
+  | 'travel_too_poor'
+  | 'island_unlocked'
+  | 'tamed'
+  | 'tamed_maxed'
+  | 'weapon_not_owned'
+  | 'weapon_equipped'
+  | 'target_blocked'
+  | 'bomb_none'
+  | 'bomb_too_far'
+  | 'bombs_locked'
+  | 'bombs_full'
+  | 'bombs_too_poor'
+  | 'bombs_bought'
+  | 'mount_not_owned'
+  | 'mount_too_small'
+  | 'mount_no_saddles'
+  | 'mount_not_here'
+  | 'mounted'
+  | 'dismounted';
 
 export interface NoticeMessage {
   code: NoticeCode;

@@ -10,7 +10,9 @@ import {
   buyRefusal,
   dropperRates,
   formatCash,
+  hasSaddles,
   ingotValue,
+  ownedWeapons,
   pickaxeDamage,
   pickaxeTier,
   rockLayout,
@@ -63,6 +65,37 @@ describe('economy rules', () => {
     const later = visibleUpgrades(new Set(['pickaxe_2', 'conveyor']));
     expect(later.some((u) => u.id === 'pickaxe_3')).toBe(true);
     expect(later.some((u) => u.id === 'dropper_stone')).toBe(true);
+  });
+  it('keeps island upgrades hidden and locked until the island is unlocked', () => {
+    const none = new Set<string>();
+    expect(visibleUpgrades(none).some((u) => u.requiresIsland === 'jungle')).toBe(false);
+    const jungle = visibleUpgrades(none, ['jungle']).map((u) => u.id);
+    expect(jungle).toEqual(expect.arrayContaining(['borders', 'saddle_workshop', 'war_hammer']));
+    expect(buyRefusal('borders', none, {}, 1e9)).toBe('island_locked');
+    expect(buyRefusal('borders', none, {}, 1e9, ['jungle'])).toBeNull();
+    expect(buyRefusal('enchanter', new Set(['washer']), {}, 1e9, ['jungle'])).toBeNull();
+    expect(buyRefusal('furnace_5', new Set(['furnace_4']), {}, 1e12, ['jungle'])).toBe('island_locked');
+    expect(buyRefusal('furnace_5', new Set(['furnace_4']), {}, 1e12, ['jungle', 'swamp'])).toBeNull();
+    // Droppers for outer-island ores need that ore discovered by hand, like every dropper.
+    const conveyor = new Set(['conveyor']);
+    expect(buyRefusal('dropper_emerald', conveyor, { emerald: DISCOVER_COUNT }, 1e12)).toBe('island_locked');
+    expect(buyRefusal('dropper_emerald', conveyor, {}, 1e12, ['jungle'])).toBe('not_discovered');
+    expect(buyRefusal('dropper_emerald', conveyor, { emerald: DISCOVER_COUNT }, 1e12, ['jungle'])).toBeNull();
+    expect(visibleUpgrades(new Set(['pickaxe_2', 'pickaxe_3', 'pickaxe_4', 'pickaxe_5'])).some((u) => u.slot === 'pickaxe')).toBe(false);
+    expect(ownedWeapons([])).toEqual(['pickaxe']);
+    expect(ownedWeapons(['war_hammer', 'crossbow'])).toEqual(['pickaxe', 'hammer', 'crossbow']);
+    expect(hasSaddles(['saddle_workshop'])).toBe(true);
+  });
+  it('spaces plot machines apart and keeps them on the plot', () => {
+    const slots = Object.entries(PLOT_SLOTS);
+    for (const [id, s] of slots) {
+      expect(Math.abs(s.x), id).toBeLessThanOrEqual(8.5);
+      expect(Math.abs(s.z), id).toBeLessThanOrEqual(8.5);
+      for (const [other, t] of slots) {
+        if (other <= id) continue;
+        expect(Math.hypot(s.x - t.x, s.z - t.z), `${id} vs ${other}`).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
   it('formats cash', () => {
     expect(formatCash(950.7)).toBe('$950');

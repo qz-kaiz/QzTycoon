@@ -4,7 +4,7 @@
  * helpers so prices, multipliers and unlock rules can never disagree.
  */
 import { PLOT_COUNT } from './constants';
-import { MINE_ORIGIN, type RegionId } from './world';
+import { ISLAND_CENTERS, MINE_ORIGINS, type IslandId, type RegionId } from './world';
 
 export const ECONOMY_VERSION = 1;
 
@@ -12,8 +12,13 @@ export const ECONOMY_VERSION = 1;
 // Ores
 // ---------------------------------------------------------------------------------------------
 
-export type OreId = 'stone' | 'copper' | 'iron' | 'gold' | 'obsidian' | 'ruby';
-export const ORE_IDS: readonly OreId[] = ['stone', 'copper', 'iron', 'gold', 'obsidian', 'ruby'];
+export type OreId =
+  | 'stone' | 'copper' | 'iron' | 'gold' | 'obsidian' | 'ruby'
+  | 'emerald' | 'silver' | 'mythril' | 'amber' | 'bogsteel' | 'moonstone' | 'sunstone';
+export const ORE_IDS: readonly OreId[] = [
+  'stone', 'copper', 'iron', 'gold', 'obsidian', 'ruby',
+  'emerald', 'silver', 'mythril', 'amber', 'bogsteel', 'moonstone', 'sunstone',
+];
 
 export interface OreDef {
   id: OreId;
@@ -38,6 +43,22 @@ export const ORES: Record<OreId, OreDef> = {
   // Volcano mine ores (Phase 4)
   obsidian: { id: 'obsidian', name: 'Obsidian', ingotValue: 120, rockHp: 20, pickaxeTier: 3, yield: 2, color: 0x3b2a4f },
   ruby: { id: 'ruby', name: 'Ruby', ingotValue: 300, rockHp: 30, pickaxeTier: 4, yield: 2, color: 0xe0115f },
+  // Jungle Isle (Phase 5)
+  emerald: { id: 'emerald', name: 'Emerald', ingotValue: 800, rockHp: 40, pickaxeTier: 4, yield: 2, color: 0x2ecc71 },
+  silver: { id: 'silver', name: 'Silver', ingotValue: 2000, rockHp: 55, pickaxeTier: 4, yield: 2, color: 0xdfe6ee },
+  mythril: { id: 'mythril', name: 'Mythril', ingotValue: 6000, rockHp: 80, pickaxeTier: 5, yield: 2, color: 0x7fd4ff },
+  amber: { id: 'amber', name: 'Amber', ingotValue: 15000, rockHp: 100, pickaxeTier: 5, yield: 2, color: 0xffa62b },
+  // Swamp Isle (Phase 5)
+  bogsteel: { id: 'bogsteel', name: 'Bogsteel', ingotValue: 40000, rockHp: 140, pickaxeTier: 5, yield: 2, color: 0x5d6b4f },
+  moonstone: { id: 'moonstone', name: 'Moonstone', ingotValue: 100000, rockHp: 180, pickaxeTier: 5, yield: 2, color: 0xb9c7ff },
+  sunstone: { id: 'sunstone', name: 'Sunstone', ingotValue: 300000, rockHp: 250, pickaxeTier: 6, yield: 2, color: 0xffe066 },
+};
+
+/** Which island each ore is found on (for the HUD and the Dino-dex style grouping). */
+export const ORE_ISLAND: Record<OreId, IslandId> = {
+  stone: 'volcano', copper: 'volcano', iron: 'volcano', gold: 'volcano', obsidian: 'volcano', ruby: 'volcano',
+  emerald: 'jungle', silver: 'jungle', mythril: 'jungle', amber: 'jungle',
+  bogsteel: 'swamp', moonstone: 'swamp', sunstone: 'swamp',
 };
 
 export function isOreId(v: unknown): v is OreId {
@@ -62,26 +83,46 @@ export const SURFACE_ROCK_COUNT = ROCK_PATTERN.length;
 const ROCK_RING_INNER = 17.5;
 const ROCK_RING_OUTER = 25;
 
-/** Rocks in the volcano mine (local coords: x across, z from the entrance). Indices follow the surface rocks. */
-const MINE_ROCKS: readonly { ore: OreId; x: number; z: number }[] = [
-  { ore: 'obsidian', x: -15, z: 12 },
-  { ore: 'obsidian', x: 15, z: 10 },
-  { ore: 'obsidian', x: -6, z: 31 },
-  { ore: 'obsidian', x: 8, z: 34 },
-  { ore: 'obsidian', x: -18, z: 33 },
-  { ore: 'obsidian', x: 18, z: 30 },
-  { ore: 'obsidian', x: -15, z: 50 },
-  { ore: 'obsidian', x: 16, z: 48 },
-  { ore: 'obsidian', x: -3, z: 72 },
-  { ore: 'ruby', x: 1, z: 52 },
-  { ore: 'ruby', x: -17, z: 73 },
-  { ore: 'ruby', x: 17, z: 75 },
-  { ore: 'ruby', x: -11, z: 108 },
-  { ore: 'ruby', x: 11, z: 108 },
-  { ore: 'ruby', x: 0, z: 114 },
+/** Rocks in a mine (local coords: x across, z from the entrance). Every mine uses these spots. */
+const MINE_ROCK_SPOTS: readonly { deep: boolean; x: number; z: number }[] = [
+  { deep: false, x: -15, z: 12 },
+  { deep: false, x: 15, z: 10 },
+  { deep: false, x: -6, z: 31 },
+  { deep: false, x: 8, z: 34 },
+  { deep: false, x: -18, z: 33 },
+  { deep: false, x: 18, z: 30 },
+  { deep: false, x: -15, z: 50 },
+  { deep: false, x: 16, z: 48 },
+  { deep: false, x: -3, z: 72 },
+  { deep: true, x: 1, z: 52 },
+  { deep: true, x: -17, z: 73 },
+  { deep: true, x: 17, z: 75 },
+  { deep: true, x: -11, z: 108 },
+  { deep: true, x: 11, z: 108 },
+  { deep: true, x: 0, z: 114 },
 ];
 
-export const ROCK_COUNT = SURFACE_ROCK_COUNT + MINE_ROCKS.length;
+/** Ores of each mine: [shallow spots, deep spots]. */
+const MINE_ORES: Record<IslandId, readonly [OreId, OreId]> = {
+  volcano: ['obsidian', 'ruby'],
+  jungle: ['mythril', 'amber'],
+  swamp: ['sunstone', 'sunstone'],
+};
+
+/** Surface rocks of the outer islands: [common ore, rarer ore]. */
+const OUTER_SURFACE_ORES: Record<'jungle' | 'swamp', readonly [OreId, OreId]> = {
+  jungle: ['emerald', 'silver'],
+  swamp: ['bogsteel', 'moonstone'],
+};
+/**
+ * Outer-island rock spots, relative to the island centre (degrees, radius). An inner ring of 8
+ * common rocks around the landmark, and an outer ring of 7 (no rock at 180 degrees, where the dock
+ * is) with the rarer ore on every other spot.
+ */
+const OUTER_ROCK_SPOTS: readonly { deg: number; r: number; rare: boolean }[] = [
+  ...[22.5, 67.5, 112.5, 157.5, 202.5, 247.5, 292.5, 337.5].map((deg) => ({ deg, r: 15, rare: false })),
+  ...[0, 45, 90, 135, 225, 270, 315].map((deg) => ({ deg, r: deg % 90 === 0 ? 37 : 39, rare: deg % 90 !== 0 })),
+];
 
 export interface RockLayout {
   index: number;
@@ -91,18 +132,45 @@ export interface RockLayout {
   z: number;
 }
 
-/** Fixed region, position and ore of rock `index` (0..ROCK_COUNT-1). Surface rocks avoid the plots. */
-export function rockLayout(index: number): RockLayout {
-  if (index >= SURFACE_ROCK_COUNT) {
-    const m = MINE_ROCKS[index - SURFACE_ROCK_COUNT] ?? MINE_ROCKS[0]!;
-    return { index, ore: m.ore, region: 'volcano_mine', x: MINE_ORIGIN.x + m.x, z: MINE_ORIGIN.z + m.z };
+function buildRocks(): RockLayout[] {
+  const out: RockLayout[] = [];
+  const push = (ore: OreId, region: RegionId, x: number, z: number) => out.push({ index: out.length, ore, region, x, z });
+  // Volcano Island surface (indices 0..23, unchanged since Phase 2).
+  for (let index = 0; index < SURFACE_ROCK_COUNT; index++) {
+    const ore = ROCK_PATTERN[index] ?? 'stone';
+    // Offset half a step so rocks sit between the plot directions (plots are at k * 360/PLOT_COUNT).
+    const a = ((index + 0.5) / SURFACE_ROCK_COUNT) * Math.PI * 2 + Math.PI / PLOT_COUNT / 3;
+    const inner = ore === 'gold' || ore === 'iron' || index % 2 === 0;
+    const r = inner ? ROCK_RING_INNER : ROCK_RING_OUTER;
+    push(ore, 'volcano', Math.cos(a) * r, Math.sin(a) * r);
   }
-  const ore = ROCK_PATTERN[index] ?? 'stone';
-  // Offset half a step so rocks sit between the plot directions (plots are at k * 360/PLOT_COUNT).
-  const a = ((index + 0.5) / SURFACE_ROCK_COUNT) * Math.PI * 2 + Math.PI / PLOT_COUNT / 3;
-  const inner = ore === 'gold' || ore === 'iron' || index % 2 === 0;
-  const r = inner ? ROCK_RING_INNER : ROCK_RING_OUTER;
-  return { index, ore, region: 'volcano', x: Math.cos(a) * r, z: Math.sin(a) * r };
+  const mine = (island: IslandId, region: RegionId) => {
+    const o = MINE_ORIGINS[island];
+    const [shallow, deep] = MINE_ORES[island];
+    for (const m of MINE_ROCK_SPOTS) push(m.deep ? deep : shallow, region, o.x + m.x, o.z + m.z);
+  };
+  const outer = (island: 'jungle' | 'swamp') => {
+    const c = ISLAND_CENTERS[island];
+    const [common, rare] = OUTER_SURFACE_ORES[island];
+    for (const spot of OUTER_ROCK_SPOTS) {
+      const a = (spot.deg * Math.PI) / 180;
+      push(spot.rare ? rare : common, island, c.x + Math.cos(a) * spot.r, c.z + Math.sin(a) * spot.r);
+    }
+  };
+  mine('volcano', 'volcano_mine'); // 24..38 (Phase 4 order)
+  outer('jungle');
+  mine('jungle', 'jungle_mine');
+  outer('swamp');
+  mine('swamp', 'swamp_mine');
+  return out;
+}
+
+const ROCKS: readonly RockLayout[] = buildRocks();
+export const ROCK_COUNT = ROCKS.length;
+
+/** Fixed region, position and ore of rock `index` (0..ROCK_COUNT-1). */
+export function rockLayout(index: number): RockLayout {
+  return ROCKS[index] ?? ROCKS[0]!;
 }
 
 export function isRockIndex(n: unknown): n is number {
@@ -113,7 +181,8 @@ export function isRockIndex(n: unknown): n is number {
 export const ROCK_RESPAWN_MS = 30_000;
 export const MINE_ROCK_RESPAWN_MS = 45_000;
 export function rockRespawnMs(index: number): number {
-  return index >= SURFACE_ROCK_COUNT ? MINE_ROCK_RESPAWN_MS : ROCK_RESPAWN_MS;
+  const r = ROCKS[index];
+  return r && r.region.endsWith('_mine') ? MINE_ROCK_RESPAWN_MS : ROCK_RESPAWN_MS;
 }
 /** Max distance (blocks, horizontal) from a player to a rock's centre to hit it. */
 export const MINE_RANGE = 4;
@@ -160,6 +229,19 @@ export interface UpgradeDef {
   autoCollect?: boolean;
   /** Plot becomes a safe zone that other players can't enter (Phase 4). */
   borders?: boolean;
+  /** Island that must be unlocked (boat ticket bought) first (Phase 5). */
+  requiresIsland?: IslandId;
+  /** Weapon this upgrade unlocks (Phase 5). */
+  weapon?: WeaponId;
+  /** Lets you ride big dinos (Phase 5). */
+  saddles?: boolean;
+}
+
+/** Weapons (Phase 5). The pickaxe is always owned; the others are bought at the weapon rack. */
+export type WeaponId = 'pickaxe' | 'hammer' | 'crossbow';
+export const WEAPON_IDS: readonly WeaponId[] = ['pickaxe', 'hammer', 'crossbow'];
+export function isWeaponId(v: unknown): v is WeaponId {
+  return typeof v === 'string' && (WEAPON_IDS as readonly string[]).includes(v);
 }
 
 export interface SlotDef {
@@ -183,6 +265,12 @@ export const PLOT_SLOTS: Record<string, SlotDef> = {
   dropper_ruby: { id: 'dropper_ruby', x: 0, z: 7.8 },
   /** Phase 4: the plot gate where borders are bought (front edge, facing the volcano). */
   borders: { id: 'borders', x: 0, z: -8 },
+  /** Phase 5: dropper towers (one floor per ore, bought in order), enchanter, saddles, weapon rack. */
+  tower_jungle: { id: 'tower_jungle', x: 4, z: 7.8 },
+  tower_swamp: { id: 'tower_swamp', x: -7.6, z: 7.8 },
+  enchanter: { id: 'enchanter', x: -7.5, z: -7.5 },
+  saddle_workshop: { id: 'saddle_workshop', x: 7.5, z: -2.2 },
+  weapon_rack: { id: 'weapon_rack', x: 7.6, z: 7.8 },
   washer: { id: 'washer', x: -7, z: -4 },
   auto_collector: { id: 'auto_collector', x: 7, z: 2 },
   smelter_line: { id: 'smelter_line', x: 0, z: 2 },
@@ -201,6 +289,8 @@ export const UPGRADES: readonly UpgradeDef[] = [
   { id: 'pickaxe_2', name: 'Copper Pickaxe', description: 'Hits harder and can break iron rocks.', effect: '2 damage, mines Iron', price: 25, kind: 'tool', requires: [], slot: 'pickaxe', pickaxeTier: 2, pickaxeDamage: 2 },
   { id: 'pickaxe_3', name: 'Iron Pickaxe', description: 'Strong enough for gold.', effect: '3 damage, mines Gold', price: 250, kind: 'tool', requires: ['pickaxe_2'], slot: 'pickaxe', pickaxeTier: 3, pickaxeDamage: 3 },
   { id: 'pickaxe_4', name: 'Gold Pickaxe', description: 'Shiny, heavy, and hard enough for rubies.', effect: '5 damage, mines Ruby', price: 3000, kind: 'tool', requires: ['pickaxe_3'], slot: 'pickaxe', pickaxeTier: 4, pickaxeDamage: 5 },
+  { id: 'pickaxe_6', name: 'Emerald Pickaxe', description: 'Cuts through mythril and amber.', effect: '12 damage, mines Mythril and Amber', price: 1_500_000, kind: 'tool', requires: ['pickaxe_5'], requiresIsland: 'jungle', requiresDiscovered: 'emerald', slot: 'pickaxe', pickaxeTier: 5, pickaxeDamage: 12 },
+  { id: 'pickaxe_7', name: 'Moonstone Pickaxe', description: 'Glows faintly. Even sunstone gives way.', effect: '18 damage, mines Sunstone', price: 150_000_000, kind: 'tool', requires: ['pickaxe_6'], requiresIsland: 'swamp', requiresDiscovered: 'moonstone', slot: 'pickaxe', pickaxeTier: 6, pickaxeDamage: 18 },
   { id: 'pickaxe_5', name: 'Obsidian Pickaxe', description: 'Volcanic glass, sharp as a dragon tooth.', effect: '8 damage', price: 40000, kind: 'tool', requires: ['pickaxe_4'], requiresDiscovered: 'obsidian', slot: 'pickaxe', pickaxeTier: 4, pickaxeDamage: 8 },
   { id: 'backpack_2', name: 'Leather Backpack', description: 'Carry more ore per trip.', effect: '20 ore', price: 30, kind: 'tool', requires: [], slot: 'backpack', backpackCapacity: 20 },
   { id: 'backpack_3', name: 'Miner Backpack', description: 'Even bigger pockets.', effect: '40 ore', price: 300, kind: 'tool', requires: ['backpack_2'], slot: 'backpack', backpackCapacity: 40 },
@@ -216,7 +306,22 @@ export const UPGRADES: readonly UpgradeDef[] = [
   { id: 'dropper_gold', name: 'Gold Dropper', description: 'Now you are rich.', effect: '+1 gold/s', price: 12000, kind: 'machine', requires: ['conveyor'], requiresDiscovered: 'gold', slot: 'dropper_gold', dropperOre: 'gold', dropperRate: 1 },
   { id: 'dropper_obsidian', name: 'Obsidian Dropper', description: 'Mine-grade ore, delivered home.', effect: '+1 obsidian/s', price: 60000, kind: 'machine', requires: ['conveyor'], requiresDiscovered: 'obsidian', slot: 'dropper_obsidian', dropperOre: 'obsidian', dropperRate: 1 },
   { id: 'dropper_ruby', name: 'Ruby Dropper', description: 'Rubies on tap. Very fancy.', effect: '+1 ruby/s', price: 200000, kind: 'machine', requires: ['conveyor'], requiresDiscovered: 'ruby', slot: 'dropper_ruby', dropperOre: 'ruby', dropperRate: 1 },
-  { id: 'borders', name: 'Plot Borders', description: 'A glowing fence. Nobody else can enter your plot, fight you there or touch your vault.', effect: 'Plot becomes a safe zone', price: 50000, kind: 'machine', requires: ['dropper_gold'], slot: 'borders', borders: true },
+  { id: 'borders', name: 'Plot Borders', description: 'A glowing fence. Nobody else can enter your plot, fight you there or touch your vault.', effect: 'Plot becomes a safe zone', price: 50000, kind: 'machine', requires: [], requiresIsland: 'jungle', slot: 'borders', borders: true },
+  { id: 'furnace_5', name: 'Sunforge', description: 'A furnace hot enough for every ore you own.', effect: '30 ore/s', price: 50_000_000, kind: 'machine', requires: ['furnace_4'], requiresIsland: 'swamp', slot: 'furnace', smeltRate: 30 },
+  // Jungle dropper tower (floors in order)
+  { id: 'dropper_emerald', name: 'Emerald Dropper', description: 'First floor of the Jungle tower.', effect: '+1 emerald/s', price: 2_000_000, kind: 'machine', requires: ['conveyor'], requiresIsland: 'jungle', requiresDiscovered: 'emerald', slot: 'tower_jungle', dropperOre: 'emerald', dropperRate: 1 },
+  { id: 'dropper_silver', name: 'Silver Dropper', description: 'Second floor of the Jungle tower.', effect: '+1 silver/s', price: 5_000_000, kind: 'machine', requires: ['dropper_emerald'], requiresIsland: 'jungle', requiresDiscovered: 'silver', slot: 'tower_jungle', dropperOre: 'silver', dropperRate: 1 },
+  { id: 'dropper_mythril', name: 'Mythril Dropper', description: 'Third floor of the Jungle tower.', effect: '+1 mythril/s', price: 15_000_000, kind: 'machine', requires: ['dropper_silver'], requiresIsland: 'jungle', requiresDiscovered: 'mythril', slot: 'tower_jungle', dropperOre: 'mythril', dropperRate: 1 },
+  { id: 'dropper_amber', name: 'Amber Dropper', description: 'Top floor of the Jungle tower.', effect: '+1 amber/s', price: 40_000_000, kind: 'machine', requires: ['dropper_mythril'], requiresIsland: 'jungle', requiresDiscovered: 'amber', slot: 'tower_jungle', dropperOre: 'amber', dropperRate: 1 },
+  // Swamp dropper tower
+  { id: 'dropper_bogsteel', name: 'Bogsteel Dropper', description: 'First floor of the Swamp tower.', effect: '+1 bogsteel/s', price: 100_000_000, kind: 'machine', requires: ['conveyor'], requiresIsland: 'swamp', requiresDiscovered: 'bogsteel', slot: 'tower_swamp', dropperOre: 'bogsteel', dropperRate: 1 },
+  { id: 'dropper_moonstone', name: 'Moonstone Dropper', description: 'Second floor of the Swamp tower.', effect: '+1 moonstone/s', price: 250_000_000, kind: 'machine', requires: ['dropper_bogsteel'], requiresIsland: 'swamp', requiresDiscovered: 'moonstone', slot: 'tower_swamp', dropperOre: 'moonstone', dropperRate: 1 },
+  { id: 'dropper_sunstone', name: 'Sunstone Dropper', description: 'Top floor of the Swamp tower.', effect: '+1 sunstone/s', price: 750_000_000, kind: 'machine', requires: ['dropper_moonstone'], requiresIsland: 'swamp', requiresDiscovered: 'sunstone', slot: 'tower_swamp', dropperOre: 'sunstone', dropperRate: 1 },
+  // Jungle unlocks
+  { id: 'enchanter', name: 'Enchanter', description: 'Runes glow, ingots sparkle.', effect: 'x3 ingot value', price: 2_000_000, kind: 'machine', requires: ['washer'], requiresIsland: 'jungle', slot: 'enchanter', valueMultiplier: 3 },
+  { id: 'saddle_workshop', name: 'Saddle Workshop', description: 'Saddles for your big dinos. Ride them around the islands.', effect: 'Ride Rare-or-better big dinos', price: 500_000, kind: 'machine', requires: [], requiresIsland: 'jungle', slot: 'saddle_workshop', saddles: true },
+  { id: 'war_hammer', name: 'War Hammer', description: 'Slow, heavy, and sends monsters flying.', effect: 'Weapon: big hits, knockback', price: 150_000, kind: 'tool', requires: [], requiresIsland: 'jungle', slot: 'weapon_rack', weapon: 'hammer' },
+  { id: 'crossbow', name: 'Crossbow', description: 'Hit things from far away.', effect: 'Weapon: ranged', price: 400_000, kind: 'tool', requires: ['war_hammer'], requiresIsland: 'jungle', slot: 'weapon_rack', weapon: 'crossbow' },
   { id: 'washer', name: 'Ore Washer', description: 'Clean ore makes better ingots.', effect: 'x1.5 ingot value', price: 1500, kind: 'machine', requires: ['dropper_copper'], slot: 'washer', valueMultiplier: 1.5 },
   { id: 'auto_collector', name: 'Auto-Collector', description: 'Empties your vault into cash for you.', effect: 'Collects automatically', price: 5000, kind: 'machine', requires: ['dropper_iron'], slot: 'auto_collector', autoCollect: true },
   { id: 'smelter_line', name: 'Smelter Line', description: 'A proper forge line. Ingots worth double.', effect: 'x2 ingot value', price: 25000, kind: 'machine', requires: ['dropper_gold'], slot: 'smelter_line', valueMultiplier: 2 },
@@ -264,6 +369,15 @@ export function hasAutoCollect(owned: Owned): boolean {
 export function hasBorders(owned: Owned): boolean {
   return ownedDefs(owned).some((u) => u.borders === true);
 }
+export function hasSaddles(owned: Owned): boolean {
+  return ownedDefs(owned).some((u) => u.saddles === true);
+}
+/** Weapons available with these upgrades (the pickaxe always). */
+export function ownedWeapons(owned: Owned): WeaponId[] {
+  const out: WeaponId[] = ['pickaxe'];
+  for (const u of ownedDefs(owned)) if (u.weapon && !out.includes(u.weapon)) out.push(u.weapon);
+  return out;
+}
 /** Ore per second produced by each owned dropper. */
 export function dropperRates(owned: Owned): Partial<Record<OreId, number>> {
   const rates: Partial<Record<OreId, number>> = {};
@@ -283,19 +397,29 @@ export function isDiscovered(ore: OreId, mined: Partial<Record<OreId, number>>):
   return (mined[ore] ?? 0) >= DISCOVER_COUNT;
 }
 
-export type BuyRefusal = 'unknown' | 'owned' | 'locked' | 'not_discovered' | 'too_poor';
+export type BuyRefusal = 'unknown' | 'owned' | 'locked' | 'island_locked' | 'not_discovered' | 'too_poor';
 
-/** Can the player buy `id` right now? Returns null if yes, else why not. */
+/** Is `island` open for this player? The Volcano (and "no island") always is. */
+export function islandUnlocked(island: IslandId | undefined, islands: readonly string[]): boolean {
+  return !island || island === 'volcano' || islands.includes(island);
+}
+
+/**
+ * Can the player buy `id` right now? Returns null if yes, else why not. `islands` = islands the
+ * player has unlocked (boat tickets bought); Volcano Island is always unlocked.
+ */
 export function buyRefusal(
   id: string,
   owned: ReadonlySet<string>,
   mined: Partial<Record<OreId, number>>,
   cash: number,
+  islands: readonly string[] = [],
 ): BuyRefusal | null {
   const u = UPGRADE_BY_ID.get(id);
   if (!u) return 'unknown';
   if (owned.has(id)) return 'owned';
   if (!u.requires.every((r) => owned.has(r))) return 'locked';
+  if (!islandUnlocked(u.requiresIsland, islands)) return 'island_locked';
   if (u.requiresDiscovered && !isDiscovered(u.requiresDiscovered, mined)) return 'not_discovered';
   if (cash < u.price) return 'too_poor';
   return null;
@@ -306,11 +430,13 @@ export function buyRefusal(
  * `requires` are all owned. Discovery-locked ones still show (greyed, "Mine 25 Copper by hand").
  * Sorted by price so the HUD arrow can pick the cheapest affordable one.
  */
-export function visibleUpgrades(owned: ReadonlySet<string>): UpgradeDef[] {
+export function visibleUpgrades(owned: ReadonlySet<string>, islands: readonly string[] = []): UpgradeDef[] {
   const bySlot = new Map<string, UpgradeDef>();
   for (const u of UPGRADES) {
     if (owned.has(u.id) || bySlot.has(u.slot)) continue;
     if (!u.requires.every((r) => owned.has(r))) continue;
+    // Upgrades tied to an island stay hidden until that island is unlocked.
+    if (!islandUnlocked(u.requiresIsland, islands)) continue;
     bySlot.set(u.slot, u);
   }
   return [...bySlot.values()].sort((a, b) => a.price - b.price);
@@ -371,4 +497,14 @@ export interface SaveDataV3 extends Omit<SaveDataV2, 'v'> {
   squad: string[];
 }
 
-export type SaveData = SaveDataV3;
+export interface SaveDataV4 extends Omit<SaveDataV3, 'v'> {
+  v: 4;
+  /** Islands unlocked with a boat ticket ('jungle', 'swamp'). */
+  islands: string[];
+  /** Equipped weapon. */
+  weapon: WeaponId;
+  /** Lava bombs carried. */
+  bombs: number;
+}
+
+export type SaveData = SaveDataV4;

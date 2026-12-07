@@ -6,6 +6,7 @@
  */
 import { DINO_DATA } from './dinoData';
 import type { OreId } from './economy';
+import type { IslandId } from './world';
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic';
 export const RARITIES: readonly Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
@@ -24,7 +25,6 @@ export type BodyType =
   | 'swimmer'
   | 'croc';
 
-export type IslandId = 'volcano' | 'jungle' | 'swamp';
 
 export interface DinoDef {
   id: string;
@@ -128,6 +128,13 @@ export const FOSSIL_ODDS: Record<OreId, Partial<Record<Rarity, number>>> = {
   gold: { common: 20, uncommon: 48, rare: 28, epic: 4 },
   obsidian: { common: 10, uncommon: 40, rare: 38, epic: 11, legendary: 1 },
   ruby: { uncommon: 25, rare: 45, epic: 25, legendary: 5 },
+  emerald: { uncommon: 45, rare: 40, epic: 14, legendary: 1 },
+  silver: { uncommon: 30, rare: 45, epic: 22, legendary: 3 },
+  mythril: { rare: 45, epic: 40, legendary: 15 },
+  amber: { rare: 30, epic: 45, legendary: 25 },
+  bogsteel: { rare: 35, epic: 45, legendary: 20 },
+  moonstone: { rare: 20, epic: 50, legendary: 30 },
+  sunstone: { epic: 42, legendary: 50, mythic: 8 },
 };
 
 /** Roll a piece from a weighted rarity table (mob loot uses this too). */
@@ -267,6 +274,38 @@ export function shopRefusal(
   if (boughtToday.includes(id)) return 'already_bought';
   if (dinoLevel(copies) >= DINO_MAX_LEVEL) return 'max_level';
   if (cash < shopPrice(id)) return 'too_poor';
+  return null;
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Riding (Phase 5): with a Saddle Workshop on your plot you can ride any big Rare-or-better dino
+// you own, on island surfaces (never in mines), for extra speed.
+// ---------------------------------------------------------------------------------------------
+
+/** Body types big enough to ride. */
+export const MOUNT_BODIES: readonly BodyType[] = ['hunter', 'longneck', 'horned', 'armored', 'plated', 'duckbill', 'sailback', 'croc'];
+export const MOUNT_MIN_RARITY: Rarity = 'rare';
+/** Walking speed multiplier while riding. */
+export const MOUNT_SPEED_MULT = 1.6;
+
+/** Is `id` a species you could ride (big body, Rare or better)? */
+export function canRide(id: string): boolean {
+  const d = DINO_BY_ID.get(id);
+  return !!d && MOUNT_BODIES.includes(d.body) && RARITIES.indexOf(d.rarity) >= RARITIES.indexOf(MOUNT_MIN_RARITY);
+}
+
+export type MountRefusal = 'unknown' | 'not_owned' | 'too_small' | 'no_saddles' | 'not_here';
+/**
+ * Can a player ride `id` now? `copies` = copies they own, `saddles` = they own a Saddle Workshop,
+ * `onSurface` = they stand on an island surface (not in a mine) and are not knocked out.
+ */
+export function mountRefusal(id: string, copies: number, saddles: boolean, onSurface: boolean): MountRefusal | null {
+  if (!isDinoId(id)) return 'unknown';
+  if (copies <= 0) return 'not_owned';
+  if (!canRide(id)) return 'too_small';
+  if (!saddles) return 'no_saddles';
+  if (!onSurface) return 'not_here';
   return null;
 }
 

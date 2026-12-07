@@ -2,6 +2,7 @@ import { useMemo, useState } from 'preact/hooks';
 import { RARITIES, RARITY_INFO, dinoPower, type DinoDef, type Rarity } from '@qztycoon/shared';
 import { groupDex, type DexEntry } from '../logic/dinos';
 import { DinoThumb } from './DinoThumb';
+import { RideButton, type RideInfo } from './WeaponBar';
 import styles from './Dino.module.css';
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
@@ -9,11 +10,12 @@ const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 export interface DexBookProps {
   dinos: Record<string, number>;
   fossils: Record<string, number>;
+  ride: RideInfo;
   onClose(): void;
 }
 
 /** The Dino-dex: every species by home island; unfound ones are silhouettes. */
-export function DexBook({ dinos, fossils, onClose }: DexBookProps) {
+export function DexBook({ dinos, fossils, ride, onClose }: DexBookProps) {
   const [rarity, setRarity] = useState<Rarity | 'all'>('all');
   const [selected, setSelected] = useState<string | null>(null);
   const groups = useMemo(() => groupDex(dinos, fossils, rarity), [dinos, fossils, rarity]);
@@ -73,7 +75,7 @@ export function DexBook({ dinos, fossils, onClose }: DexBookProps) {
               ),
           )}
         </div>
-        <Detail entry={sel} />
+        <Detail entry={sel} ride={ride} />
       </div>
     </div>
   );
@@ -90,7 +92,7 @@ function DexCell({ e, on, onSelect }: { e: DexEntry; on: boolean; onSelect(): vo
   );
 }
 
-function Detail({ entry }: { entry: DexEntry | null }) {
+function Detail({ entry, ride }: { entry: DexEntry | null; ride: RideInfo }) {
   if (!entry) return <div class={styles.detail}><p class={styles.empty}>Pick an entry to read about it.</p></div>;
   const d: DinoDef = entry.def;
   if (!entry.found) {
@@ -117,6 +119,11 @@ function Detail({ entry }: { entry: DexEntry | null }) {
         {d.notDinosaur && <span class={styles.badge}>Not technically a dinosaur</span>}
         {entry.copies > 0 && <span class={styles.lvl}>Level {entry.copies}</span>}
       </div>
+      {entry.copies > 0 && (
+        <div class={styles.dTags}>
+          <RideButton id={d.id} copies={entry.copies} ride={ride} />
+        </div>
+      )}
       <dl class={styles.facts}>
         <dt>Period</dt>
         <dd>{d.period}</dd>

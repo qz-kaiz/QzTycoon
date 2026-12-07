@@ -13,8 +13,8 @@ import {
 export type OreCounts = Partial<Record<OreId, number>>;
 
 /** Cheapest visible upgrade the player can buy right now (for the HUD arrow), or null. */
-export function cheapestAffordable(owned: ReadonlySet<string>, mined: OreCounts, cash: number): UpgradeDef | null {
-  for (const u of visibleUpgrades(owned)) if (buyRefusal(u.id, owned, mined, cash) === null) return u;
+export function cheapestAffordable(owned: ReadonlySet<string>, mined: OreCounts, cash: number, islands: readonly string[] = []): UpgradeDef | null {
+  for (const u of visibleUpgrades(owned, islands)) if (buyRefusal(u.id, owned, mined, cash, islands) === null) return u;
   return null;
 }
 
@@ -93,6 +93,8 @@ export function upgradeButtonView(u: UpgradeDef, refusal: BuyRefusal | null, min
       return { state: 'locked', label: price, action: `Need ${formatCash(u.price)}` };
     case 'locked':
       return { state: 'locked', label: price, action: 'Buy the earlier upgrade first' };
+    case 'island_locked':
+      return { state: 'locked', label: price, action: 'Unlock the island first' };
     default:
       return { state: 'locked', label: price, action: 'Not available' };
   }

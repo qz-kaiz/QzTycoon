@@ -36,3 +36,9 @@
 .power, .dust { pointer-events: auto; display: flex; align-items: center; gap: 6px; background: linear-gradient(#b072ff, #7a4aa8); border: 3px solid #e3cfff; border-radius: 14px; padding: 2px 12px 2px 8px; font-size: 18px; box-shadow: 0 3px 0 rgba(0,0,0,0.35); }
 .power small { font-size: 12px; opacity: 0.95; font-weight: 800; background: #00000033; border-radius: 8px; padding: 0 6px; }
 .dust { background: linear-gradient(#f3e6c2, #cdb888); color: #5a4420; text-shadow: 0 1px 0 #fff8; border-color: #fff7dd; }
+
+.place { font-size: 14px; padding: 4px 12px; }
+.placeSub { opacity: 0.85; font-weight: 800; }
+.goal { display: flex; flex-direction: column; gap: 3px; font-size: 12px; background: rgba(30, 24, 28, 0.7); border: 3px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 3px 10px 5px; max-width: min(92vw, 360px); }
+.goalBar { height: 6px; border-radius: 4px; background: #0008; overflow: hidden; }
+.goalFill { height: 100%; border-radius: 4px; background: linear-gradient(#ffe066, #ff9d2e); transition: width 0.4s; }

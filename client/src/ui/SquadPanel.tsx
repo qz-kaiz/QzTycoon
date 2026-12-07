@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { DINO_BY_ID, RARITY_INFO, SQUAD_SIZE, dinoLevel } from '@qztycoon/shared';
 import { cleanDraft, draftPower, draftStrength, sameList, squadOptions, toggleSquad } from '../logic/combat';
 import { DinoThumb } from './DinoThumb';
+import { RideButton, type RideInfo } from './WeaponBar';
 import { shortNumber } from './Hud';
 import styles from './Dino.module.css';
 import combatStyles from './Combat.module.css';
@@ -14,12 +15,13 @@ export interface SquadPanelProps {
   squad: string[];
   /** Squads can't change inside a mine. */
   inMine: boolean;
+  ride: RideInfo;
   onSave(ids: string[]): void;
   onClose(): void;
 }
 
 /** Pick up to SQUAD_SIZE dinos to bring into the mine: strongest first, power and strength shown live. */
-export function SquadPanel({ dinos, squad, inMine, onSave, onClose }: SquadPanelProps) {
+export function SquadPanel({ dinos, squad, inMine, ride, onSave, onClose }: SquadPanelProps) {
   const [draft, setDraft] = useState<string[]>(() => cleanDraft(squad, dinos));
   // Follow the saved squad when the server confirms a change.
   useEffect(() => setDraft(cleanDraft(squad, dinos)), [squad.join(','), Object.keys(dinos).length]);
@@ -65,7 +67,7 @@ export function SquadPanel({ dinos, squad, inMine, onSave, onClose }: SquadPanel
           const on = draft.includes(o.id);
           const full = !on && draft.length >= SQUAD_SIZE;
           return (
-            <button key={o.id} class={`${styles.row} ${combatStyles.pick} ${on ? styles.rowReady : ''}`} disabled={full} onClick={() => setDraft(toggleSquad(draft, o.id))}>
+            <div key={o.id} role="button" tabIndex={full ? -1 : 0} aria-disabled={full} class={`${styles.row} ${combatStyles.pick} ${on ? styles.rowReady : ''} ${full ? combatStyles.pickOff : ''}`} onClick={() => !full && setDraft(toggleSquad(draft, o.id))}>
               <DinoThumb def={def} size={52} />
               <div class={styles.rowMain}>
                 <div class={styles.rowName}>
@@ -77,8 +79,9 @@ export function SquadPanel({ dinos, squad, inMine, onSave, onClose }: SquadPanel
                 </div>
                 <div class={combatStyles.powerLine}>⚡ {shortNumber(o.power)}</div>
               </div>
+              <RideButton id={o.id} copies={o.copies} ride={ride} />
               <span class={combatStyles.tick}>{on ? '✓ In squad' : full ? 'Squad full' : 'Add'}</span>
-            </button>
+            </div>
           );
         })}
       </div>

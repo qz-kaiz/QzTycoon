@@ -1,13 +1,42 @@
 import * as THREE from 'three';
 import { ORES, ROCK_COUNT, rockLayout, type OreId, type RockStateShape } from '@qztycoon/shared';
 import type { Circle } from '../logic/econ';
+import { inViewerRegion } from '../logic/world';
 import type { Fx } from './Fx';
 
 const CRYSTALS_PER_ROCK = 3;
-/** Boulder body colour per ore: the mine ores sit in dark glassy rock. */
-function baseColor(ore: OreId): number {
-  return ore === 'obsidian' ? 0x2a2036 : ore === 'ruby' ? 0x4a2c34 : 0x8b857f;
+type CrystalKind = 'gem' | 'chunk' | 'glow';
+interface OreLook {
+  /** Boulder body colour: the mine ores sit in dark glassy rock. */
+  base: number;
+  /** How much of the ore colour bleeds into the boulder. */
+  mix: number;
+  size: number;
+  crystal: CrystalKind;
+  /** Scale of the crystals. */
+  k: number;
 }
+const LOOKS: Partial<Record<OreId, OreLook>> = {
+  obsidian: { base: 0x2a2036, mix: 0.1, size: 1.5, crystal: 'gem', k: 1 },
+  ruby: { base: 0x4a2c34, mix: 0.1, size: 1.6, crystal: 'gem', k: 1 },
+  gold: { base: 0x8b857f, mix: 0.18, size: 1.55, crystal: 'gem', k: 1 },
+  iron: { base: 0x8b857f, mix: 0.18, size: 1.45, crystal: 'gem', k: 1 },
+  // Jungle Isle: emerald gem crystals, bright metallic silver, softly glowing blue mythril, amber with a fossil.
+  emerald: { base: 0x4a6a58, mix: 0.12, size: 1.55, crystal: 'gem', k: 1.15 },
+  silver: { base: 0x8a919c, mix: 0.1, size: 1.5, crystal: 'chunk', k: 1.05 },
+  mythril: { base: 0x2c4764, mix: 0.1, size: 1.6, crystal: 'glow', k: 1.05 },
+  amber: { base: 0x6a4a1c, mix: 0.08, size: 1.65, crystal: 'glow', k: 1.2 },
+  // Swamp Isle: dark riveted bogsteel, pale glowing moonstone, dazzling sunstone.
+  bogsteel: { base: 0x363e33, mix: 0.1, size: 1.6, crystal: 'chunk', k: 1 },
+  moonstone: { base: 0x46506e, mix: 0.08, size: 1.65, crystal: 'glow', k: 1.1 },
+  sunstone: { base: 0x6a4a20, mix: 0.06, size: 1.8, crystal: 'glow', k: 1.35 },
+};
+const DEFAULT_LOOK: OreLook = { base: 0x8b857f, mix: 0.18, size: 1.35, crystal: 'gem', k: 1 };
+const lookOf = (ore: OreId): OreLook => LOOKS[ore] ?? DEFAULT_LOOK;
+function baseColor(ore: OreId): number {
+  return lookOf(ore).base;
+}
+const FOSSIL = 0x2a1708;
 const DARK = new THREE.Color();
 const SHRINK_S = 0.25;
 const GROW_S = 0.5;
@@ -15,6 +44,7 @@ const BAR_W = 1.3;
 
 interface RockSlot {
   ore: OreId;
+  region: string;
   x: number;
   z: number;
   yaw: number;
@@ -37,6 +67,10 @@ export class RockField {
   private readonly slots: RockSlot[] = [];
   private readonly boulders: THREE.InstancedMesh;
   private readonly crystals: THREE.InstancedMesh;
+  private readonly chunks: THREE.InstancedMesh;
+  private readonly glows: THREE.InstancedMesh;
+  private region = 'volcano';
+  private clock = 0;
   private readonly barBg: THREE.Sprite[] = [];
   private readonly barFg: THREE.Sprite[] = [];
   private readonly barMats: THREE.SpriteMaterial[] = [];
@@ -44,6 +78,10 @@ export class RockField {
   private readonly crystalGeo = new THREE.OctahedronGeometry(0.4, 0);
   private readonly mat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 });
   private readonly crystalMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.35, metalness: 0.2, emissive: 0x444444 });
+  private readonly chunkGeo = new THREE.DodecahedronGeometry(0.42, 0);
+  private readonly chunkMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.28, metalness: 0.45, emissive: 0x363c44 });
+  /** Glowing crystals: the emissive light takes the instance colour, so each ore glows in its own colour. */
+  private readonly glowMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.2, emissive: 0xffffff, emissiveIntensity: 0.9, color: 0xffffff });
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
@@ -56,7 +94,21 @@ export class RockField {
   constructor(private readonly fx: Fx) {
     this.boulders = new THREE.InstancedMesh(this.boulderGeo, this.mat, ROCK_COUNT);
     this.crystals = new THREE.InstancedMesh(this.crystalGeo, this.crystalMat, ROCK_COUNT * CRYSTALS_PER_ROCK);
-    this.boulders.castShadow = this.crystals.castShadow = true;
+    this.chunks = new THREE.InstancedMesh(this.chunkGeo, this.chunkMat, ROCK_COUNT * CRYSTALS_PER_ROCK);
+    this.glows = new THREE.InstancedMesh(this.crystalGeo, this.glowMat, ROCK_COUNT * CRYSTALS_PER_ROCK);
+    this.glowMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n totalEmissiveRadiance *= vColor.rgb;\n#endif');
+    };
+    this.boulders.castShadow = this.crystals.castShadow = this.chunks.castShadow = this.glows.castShadow = true;
+    for (const mesh of [this.chunks, this.glows]) {
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      for (let k = 0; k < mesh.count; k++) {
+        this.m.makeScale(0, 0, 0);
+        mesh.setMatrixAt(k, this.m);
+        mesh.setColorAt(k, this.col.setHex(0xffffff));
+      }
+    }
     this.boulders.receiveShadow = true;
     this.boulders.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.crystals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -65,9 +117,10 @@ export class RockField {
     for (let i = 0; i < ROCK_COUNT; i++) {
       const l = rockLayout(i);
       const rnd = mulberry(i * 977 + 13);
-      const size = l.ore === 'ruby' ? 1.6 : l.ore === 'obsidian' ? 1.5 : l.ore === 'gold' ? 1.55 : l.ore === 'iron' ? 1.45 : 1.35;
+      const size = lookOf(l.ore).size;
       this.slots.push({
         ore: l.ore,
+        region: l.region,
         x: l.x,
         z: l.z,
         yaw: rnd() * Math.PI * 2,
@@ -80,7 +133,7 @@ export class RockField {
         reject: 0,
         dirty: true,
       });
-      this.circles.push({ x: l.x, z: l.z, solid: true });
+      this.circles.push({ x: l.x, z: l.z, solid: inViewerRegion(l.region, this.region) });
       const offs: { x: number; y: number; z: number; tilt: number; s: number }[] = [];
       for (let k = 0; k < CRYSTALS_PER_ROCK; k++) {
         const a = rnd() * Math.PI * 2 + k * 2.1;
@@ -88,9 +141,13 @@ export class RockField {
         offs.push({ x: Math.cos(a) * r * size, y: 0.55 + rnd() * 0.5, z: Math.sin(a) * r * size, tilt: (rnd() - 0.5) * 0.7, s: 0.8 + rnd() * 0.7 });
       }
       this.crystalOffsets.push(offs);
-      const base = this.col.setHex(baseColor(l.ore)).lerp(DARK.setHex(ORES[l.ore].color), l.ore === 'obsidian' || l.ore === 'ruby' ? 0.1 : 0.18);
+      const look = lookOf(l.ore);
+      const base = this.col.setHex(look.base).lerp(DARK.setHex(ORES[l.ore].color), look.mix);
       this.boulders.setColorAt(i, base);
-      for (let k = 0; k < CRYSTALS_PER_ROCK; k++) this.crystals.setColorAt(i * CRYSTALS_PER_ROCK + k, this.col.setHex(ORES[l.ore].color));
+      for (let k = 0; k < CRYSTALS_PER_ROCK; k++) {
+        const c = this.crystalColor(l.ore, k);
+        this.crystalMesh(l.ore, k).setColorAt(i * CRYSTALS_PER_ROCK + k, c);
+      }
 
       // Health bar sprites (hidden until the rock is damaged).
       const bgM = new THREE.SpriteMaterial({ color: 0x2b2024, transparent: true, depthTest: false });
@@ -109,7 +166,40 @@ export class RockField {
       this.barBg.push(bg);
       this.barFg.push(fg);
     }
-    this.group.add(this.boulders, this.crystals);
+    this.group.add(this.boulders, this.crystals, this.chunks, this.glows);
+    for (let i = 0; i < ROCK_COUNT; i++) this.barVisible(i);
+  }
+
+  private crystalMesh(ore: OreId, k: number): THREE.InstancedMesh {
+    const kind = lookOf(ore).crystal;
+    // Amber carries a dark fossil in its heart.
+    if (ore === 'amber' && k === 2) return this.chunks;
+    return kind === 'glow' ? this.glows : kind === 'chunk' ? this.chunks : this.crystals;
+  }
+
+  private crystalColor(ore: OreId, k: number): THREE.Color {
+    if (ore === 'amber' && k === 2) return this.col.setHex(FOSSIL);
+    this.col.setHex(ORES[ore].color);
+    // Glowing crystals read brighter and a touch paler than the ore swatch.
+    if (lookOf(ore).crystal === 'glow') this.col.lerp(WHITEISH, ore === 'sunstone' ? 0.1 : 0.22);
+    return this.col;
+  }
+
+  /** Only rocks of the viewer's region are shown (and their bars). */
+  setRegion(region: string): void {
+    this.region = region;
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i]!;
+      s.dirty = true;
+      this.circles[i]!.solid = s.alive && inViewerRegion(s.region, region);
+      this.barVisible(i);
+    }
+  }
+
+  private barVisible(i: number): void {
+    const s = this.slots[i]!;
+    const on = s.alive && inViewerRegion(s.region, this.region) && s.hp < s.maxHp;
+    this.barBg[i]!.visible = this.barFg[i]!.visible = on;
   }
 
   /** Apply server state for one rock. */
@@ -122,12 +212,10 @@ export class RockField {
     }
     s.hp = r.hp;
     s.alive = r.alive;
-    this.circles[r.index]!.solid = r.alive;
+    this.circles[r.index]!.solid = r.alive && inViewerRegion(s.region, this.region);
     s.dirty = true;
-    if (r.alive) {
-      this.barBg[r.index]!.visible = this.barFg[r.index]!.visible = r.hp < s.maxHp;
-      this.updateBar(r.index);
-    } else this.barBg[r.index]!.visible = this.barFg[r.index]!.visible = false;
+    this.barVisible(r.index);
+    if (r.alive) this.updateBar(r.index);
   }
 
   private updateBar(i: number): void {
@@ -145,7 +233,7 @@ export class RockField {
   /** Our own swing landed: shake the rock and throw chips. */
   hit(index: number, broke: boolean): void {
     const s = this.slots[index];
-    if (!s) return;
+    if (!s || !inViewerRegion(s.region, this.region)) return;
     s.shake = 0.3;
     this.fx.burst(s.x, 1.1, s.z, ORES[s.ore].color, 6, 3.5, 0.16, 0.6);
     this.fx.burst(s.x, 1.0, s.z, 0x9a948c, 4, 3, 0.14, 0.5);
@@ -168,7 +256,7 @@ export class RockField {
     this.hitBox.ray.copy(ray);
     const hit = this.hitBox.intersectObject(this.boulders, false)[0];
     const id = hit?.instanceId;
-    if (id === undefined || !this.slots[id]!.alive) return -1;
+    if (id === undefined || !this.slots[id]!.alive || !inViewerRegion(this.slots[id]!.region, this.region)) return -1;
     return id;
   }
 
@@ -184,6 +272,8 @@ export class RockField {
 
   update(dt: number, camera: THREE.Camera): void {
     let moved = false;
+    this.clock += dt;
+    this.glowMat.emissiveIntensity = 0.85 + Math.sin(this.clock * 2.2) * 0.25;
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i]!;
       const target = s.alive ? 1 : 0;
@@ -211,6 +301,8 @@ export class RockField {
     if (moved) {
       this.boulders.instanceMatrix.needsUpdate = true;
       this.crystals.instanceMatrix.needsUpdate = true;
+      this.chunks.instanceMatrix.needsUpdate = true;
+      this.glows.instanceMatrix.needsUpdate = true;
       if (this.boulders.instanceColor) this.boulders.instanceColor.needsUpdate = true;
     }
     void camera;
@@ -219,7 +311,8 @@ export class RockField {
   private write(i: number, s: RockSlot): void {
     // Ease with a little overshoot when growing back.
     const v = s.alive ? 1 + 2.2 * Math.pow(s.vis - 1, 3) + 1.2 * Math.pow(s.vis - 1, 2) : s.vis * s.vis;
-    const k = Math.max(0, v);
+    // Rocks of other regions are not drawn at all.
+    const k = inViewerRegion(s.region, this.region) ? Math.max(0, v) : 0;
     const shakeX = s.shake > 0 ? Math.sin(s.shake * 70) * 0.12 * (s.shake / 0.3) : 0;
     const rejectX = s.reject > 0 ? Math.sin(s.reject * 55) * 0.2 * (s.reject / 0.45) : 0;
     const x = s.x + shakeX + rejectX;
@@ -240,10 +333,13 @@ export class RockField {
       const o = offs[c]!;
       this.q.setFromEuler(this.e.set(o.tilt, s.yaw + c, o.tilt * 0.6));
       this.p.set(x + o.x * k, o.y * s.size * 0.75 * k, s.z + o.z * k);
-      const cs = o.s * s.size * 0.8 * k;
-      this.s.set(cs, cs * 1.5, cs);
+      const look = lookOf(s.ore);
+      const fossil = s.ore === 'amber' && c === 2;
+      const cs = o.s * s.size * 0.8 * k * look.k * (fossil ? 0.55 : 1);
+      this.s.set(cs, cs * (fossil ? 0.7 : 1.5), cs);
+      if (fossil) this.p.y = s.size * 0.7 * k;
       this.m.compose(this.p, this.q, this.s);
-      this.crystals.setMatrixAt(i * CRYSTALS_PER_ROCK + c, this.m);
+      this.crystalMesh(s.ore, c).setMatrixAt(i * CRYSTALS_PER_ROCK + c, this.m);
     }
   }
 
@@ -251,6 +347,11 @@ export class RockField {
     this.group.removeFromParent();
     this.boulders.dispose();
     this.crystals.dispose();
+    this.chunks.dispose();
+    this.glows.dispose();
+    this.chunkGeo.dispose();
+    this.chunkMat.dispose();
+    this.glowMat.dispose();
     this.boulderGeo.dispose();
     this.crystalGeo.dispose();
     this.mat.dispose();
@@ -260,6 +361,7 @@ export class RockField {
 }
 
 const CRACK = new THREE.Color(0x4a403a);
+const WHITEISH = new THREE.Color(0xffffff);
 const RED = new THREE.Color(0xff3a3a);
 
 function mulberry(seed: number): () => number {

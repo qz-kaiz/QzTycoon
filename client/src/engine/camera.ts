@@ -6,6 +6,9 @@ const MIN_DIST = 4;
 const MAX_DIST = 26;
 /** Keep this far in front of whatever blocks the view. */
 const COLLISION_PADDING = 0.6;
+/** Extra height and distance of the riding view. */
+const RIDE_LOOK_UP = 0.9;
+const RIDE_BACK = 3.5;
 
 /**
  * Third-person orbit camera. Yaw/pitch come from mouse drag (and Q/E), distance from the wheel.
@@ -22,6 +25,12 @@ export class FollowCamera {
   private readonly dir = new THREE.Vector3();
   private readonly ray = new THREE.Raycaster();
   private currentDist = 13;
+  /** 0..1 blend toward the riding view (a bit higher and farther back). */
+  private rideTarget = 0;
+  private ride = 0;
+  private shakeLeft = 0;
+  private shakeTotal = 0.3;
+  private shakeMag = 0;
 
   constructor(readonly camera: THREE.PerspectiveCamera) {}
 
@@ -34,17 +43,31 @@ export class FollowCamera {
     this.distance = THREE.MathUtils.clamp(this.distance * factor, MIN_DIST, MAX_DIST);
   }
 
+  /** Riding: look from higher up and further back. */
+  setRiding(on: boolean): void {
+    this.rideTarget = on ? 1 : 0;
+  }
+
+  /** A short camera shake (`magnitude` in blocks, `seconds` long); a bigger one wins over a running one. */
+  shake(magnitude: number, seconds = 0.3): void {
+    if (magnitude < this.shakeMag * (this.shakeLeft / this.shakeTotal)) return;
+    this.shakeMag = magnitude;
+    this.shakeLeft = this.shakeTotal = seconds;
+  }
+
   update(dt: number, targetPos: THREE.Vector3): void {
     this.target.lerp(targetPos, 1 - Math.exp(-dt * 12));
-    const lookY = this.target.y + 1.3;
+    this.ride += (this.rideTarget - this.ride) * (1 - Math.exp(-dt * 4));
+    const lookY = this.target.y + 1.3 + this.ride * RIDE_LOOK_UP;
     const cp = Math.cos(this.pitch);
     // Camera sits behind the target relative to yaw; yaw=0 looks toward -Z.
     this.dir.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp).normalize();
 
-    let dist = this.distance;
+    const baseDist = this.distance + this.ride * RIDE_BACK;
+    let dist = baseDist;
     if (this.colliders.length > 0) {
       this.ray.set(this.desired.set(this.target.x, lookY, this.target.z), this.dir);
-      this.ray.far = this.distance;
+      this.ray.far = baseDist;
       const hit = this.ray.intersectObjects(this.colliders, true)[0];
       if (hit) dist = Math.max(MIN_DIST * 0.5, hit.distance - COLLISION_PADDING);
     }
@@ -55,6 +78,14 @@ export class FollowCamera {
     this.desired.set(this.target.x, lookY, this.target.z).addScaledVector(this.dir, this.currentDist);
     this.camera.position.copy(this.desired);
     this.camera.lookAt(this.target.x, lookY, this.target.z);
+    if (this.shakeLeft > 0) {
+      this.shakeLeft = Math.max(0, this.shakeLeft - dt);
+      const k = this.shakeLeft / this.shakeTotal;
+      const m = this.shakeMag * k * k;
+      this.camera.position.x += (Math.random() - 0.5) * 2 * m;
+      this.camera.position.y += (Math.random() - 0.5) * 2 * m;
+      this.camera.position.z += (Math.random() - 0.5) * 2 * m;
+    }
   }
 
   snapTo(targetPos: THREE.Vector3): void {

@@ -16,11 +16,13 @@ const LOOKS: Look[] = [
   { w: 3.0, h: 2.1, body: C.brick, trim: C.stoneDark, glow: C.lavaHot, chimneys: 2 },
   { w: 3.3, h: 2.4, body: 0x7a3d33, trim: C.obsidian, glow: 0xffd24d, chimneys: 2 },
   { w: 3.6, h: 2.7, body: C.obsidian, trim: 0x4a3a52, glow: 0xff5a2b, chimneys: 3 },
+  // Sunforge: golden-white and blazing.
+  { w: 3.9, h: 3.0, body: 0xf1dfaa, trim: 0xd9a23a, glow: 0xffe9a0, chimneys: 3 },
 ];
 
 /** Chunky stone furnace with a glowing mouth. `tier` is 1..4 (the furnace upgrade chain). */
 export function buildFurnace(tier: number): MachineModel {
-  const look = LOOKS[Math.max(0, Math.min(3, tier - 1))]!;
+  const look = LOOKS[Math.max(0, Math.min(LOOKS.length - 1, tier - 1))]!;
   const g = new THREE.Group();
   const body = mat(look.body);
   const trim = mat(look.trim);
@@ -49,6 +51,16 @@ export function buildFurnace(tier: number): MachineModel {
     for (const sx of [-1, 1]) g.add(ball(0.22, mat(look.glow, 1), sx * look.w * 0.5, 0.9 + look.h, -d * 0.2));
   }
 
+  // Sunforge: a blazing sun ring and orbs above the roof.
+  let sunRing: THREE.Mesh | null = null;
+  const sunMat = new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffd23f, emissiveIntensity: 1.6, flatShading: true });
+  if (tier >= 5) {
+    sunRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.1, 6, 20), sunMat);
+    sunRing.position.set(0, 0.7 + look.h + 2.7, 0.35);
+    g.add(sunRing);
+    g.add(block(0.5, 0.5, 0.5, new THREE.MeshStandardMaterial({ color: 0xfff6c8, emissive: 0xffe9a0, emissiveIntensity: 1.8, flatShading: true }), 0, 0.7 + look.h + 2.7, 0.35, 0.15));
+    for (const sx of [-1, 1]) g.add(ball(0.3, sunMat, sx * look.w * 0.58, 0.9 + look.h * 0.6, -d * 0.1));
+  }
   return {
     group: g,
     setActive(active) {
@@ -57,9 +69,15 @@ export function buildFurnace(tier: number): MachineModel {
     update(_dt, time) {
       // Gentle flicker; stronger glow is set through setActive.
       mouthMat.emissive.setHex(look.glow).multiplyScalar(0.95 + Math.sin(time * 9) * 0.05);
+      if (sunRing) {
+        sunRing.rotation.y = time * 0.9;
+        sunRing.rotation.x = Math.sin(time * 0.7) * 0.4;
+        sunMat.emissiveIntensity = 1.5 + Math.sin(time * 3) * 0.3;
+      }
     },
     dispose() {
       mouthMat.dispose();
+      sunMat.dispose();
     },
   };
 }

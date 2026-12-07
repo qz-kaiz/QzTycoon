@@ -31,6 +31,10 @@ export class PlayerState extends Schema implements PlayerStateShape {
   @type('boolean') ko = false;
   @type(['string']) squad = new ArraySchema<string>();
   @type('uint32') squadPower = 0;
+  @type(['string']) islands = new ArraySchema<string>();
+  @type('string') weapon = 'pickaxe';
+  @type('uint8') bombs = 0;
+  @type('string') mount = '';
 }
 
 /** Field names/types mirror MobStateShape in @qztycoon/shared exactly. */
@@ -45,6 +49,7 @@ export class MobState extends Schema implements MobStateShape {
   @type('float32') maxHp = 0;
   @type('boolean') alive = true;
   @type('string') target = '';
+  @type('string') species = '';
 }
 
 /** Field names/types mirror RockStateShape in @qztycoon/shared exactly. */
