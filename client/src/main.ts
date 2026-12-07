@@ -1859,7 +1859,7 @@ window.addEventListener('pointermove', (e) => {
 /** Per frame: hover the name tag under the pointer (bigger tag, pointer cursor, hint). */
 function updateTagHover(): void {
   let id: string | null = null;
-  if (pointerInside && net && meView && !myKo && panel === 'none' && !bombAiming && !interactor.current) id = pickTag(lastClientX, lastClientY, buildTagBoxes());
+  if (pointerInside && net && meView && !myKo && panel === 'none' && !bombAiming) id = pickTag(lastClientX, lastClientY, buildTagBoxes());
   if (id !== tagHoverId) {
     if (tagHoverId) remoteViews.get(tagHoverId)?.view.setLabelHover(false);
     tagHoverId = id;
@@ -2293,7 +2293,8 @@ if (import.meta.env.DEV) {
       /** Screen x/y of a player's name tag (viewport pixels), or null when it is not on screen / out of range. */
       nameTagScreen(id: string) {
         const b = buildTagBoxes().find((t) => t.id === id);
-        return b ? { x: b.sx, y: b.sy } : null;
+        const onScreen = b && b.sx >= 0 && b.sx <= window.innerWidth && b.sy >= 0 && b.sy <= window.innerHeight;
+        return b && onScreen ? { x: b.sx, y: b.sy } : null;
       },
       get card() {
         return socialCard ? { ...socialCard } : null;

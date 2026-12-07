@@ -108,7 +108,7 @@ export function SocialColumn({ social, panel, actions, onPanel }: { social: Soci
           🗺 Map <kbd>M</kbd>
         </button>
         <button class={`${styles.btn} ${panel === 'leaderboard' ? styles.btnOn : ''}`} onClick={() => onPanel(panel === 'leaderboard' ? 'none' : 'leaderboard')} title="Leaderboards (L)">
-          🏆 <kbd>L</kbd>
+          🏆 Boards <kbd>L</kbd>
         </button>
       </div>
       {social.minimap && <Minimap getFrame={actions.getMinimap} elsewhere={social.elsewhere} />}
