@@ -107,3 +107,18 @@ export interface LeaderboardEntry {
   name: string;
   value: number;
 }
+
+/**
+ * Rank rows best first. Equal values share a rank (1, 2, 2, 4); rows with a value of 0 or less are
+ * left out (nobody is listed for nothing).
+ */
+export function rankRows<T extends { value: number }>(rows: readonly T[]): (T & { rank: number })[] {
+  const sorted = rows.filter((r) => r.value > 0).sort((a, b) => b.value - a.value);
+  const out: (T & { rank: number })[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const prev = out[i - 1];
+    const rank = prev && prev.value === sorted[i]!.value ? prev.rank : i + 1;
+    out.push({ ...sorted[i]!, rank });
+  }
+  return out;
+}

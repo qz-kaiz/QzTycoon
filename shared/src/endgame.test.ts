@@ -55,6 +55,7 @@ import {
   reforgeResult,
   rockLayout,
   rockRespawnMs,
+  rankRows,
   rollFossil,
   rollWeek,
   speciesOfIsland,
@@ -244,5 +245,9 @@ describe('parties and leaderboards', () => {
     expect(leaderboardScore('species', 'week', stats, week, '2026-W50')).toBe(2);
     expect(leaderboardScore('power', 'week', stats, week, '2026-W51')).toBe(0);
     expect(leaderboardScore('power', 'week', { ...stats, power: 50 }, week, '2026-W50')).toBe(0);
+  });
+  it('ranks rows with shared ranks for ties and leaves out zeros', () => {
+    const rows = [{ name: 'a', value: 5 }, { name: 'b', value: 9 }, { name: 'c', value: 5 }, { name: 'd', value: 0 }, { name: 'e', value: 1 }];
+    expect(rankRows(rows).map((r) => [r.name, r.rank])).toEqual([['b', 1], ['a', 2], ['c', 2], ['e', 4]]);
   });
 });
