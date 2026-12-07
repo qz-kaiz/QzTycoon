@@ -187,6 +187,7 @@ export interface DayRow {
   species: number;
   copies: number;
   found: number;
+  /** Embers ever earned. */
   embers: number;
   playHours: number;
 }
@@ -199,7 +200,7 @@ export interface SimOptions {
   starts: number[];
   /** Stop the first run after this many days without a Grand Forge. */
   maxDays: number;
-  /** Days the second run (after the first Reforge) may take. */
+  /** Days the second run (after the first Reforge) lasts. */
   days2: number;
   emberOrder: string[];
   trace: boolean;
@@ -386,7 +387,6 @@ export class Sim {
         this.session(start, start + this.k.minutes * 60);
       }
       this.recordDay(day, earnedStart);
-      if (this.run === 2 && this.milestones2.has('grand_forge')) break;
     }
     return {
       milestones: this.milestones,
@@ -489,10 +489,14 @@ export class Sim {
     if (this.t < start) this.t = start;
     this.join();
     this.sessionEnd = end;
+    const idle = Math.max(0, Math.min(0.9, this.k.idle));
     while (this.t < end - 2) {
+      const t0 = this.t;
       this.plotVisit();
       if (this.t >= end - 2) break;
       this.nextActivity();
+      // Time spent on other things (chat, looking around, menus): `idle` of the session.
+      if (idle > 0 && this.t < end) this.advance(Math.min(end - this.t, ((this.t - t0) * idle) / (1 - idle)));
     }
     this.leave();
   }
@@ -556,7 +560,7 @@ export class Sim {
       species,
       copies,
       found: this.found.length,
-      embers: this.embers,
+      embers: this.embersEarned,
       playHours: this.play / 3600,
     });
   }
@@ -639,7 +643,11 @@ export class Sim {
     return this.lambda * dp + (this.found.includes(id) ? 0 : this.newSpeciesValue);
   }
 
-  /** Fossil Lab: revive every complete set, then craft missing pieces with bone dust, best power per dust first. */
+  /**
+   * Fossil Lab: revive every complete set, then craft the missing pieces of the set with the best
+   * power per dust (a new species counts 25% extra); if that set costs more dust than it has, it
+   * saves the dust for it.
+   */
   private lab(): void {
     let did = false;
     const reviveAll = () => {
@@ -668,7 +676,6 @@ export class Sim {
         const need = piecesNeeded(id) - pieces;
         if (need <= 0) continue;
         const cost = need * dustPrice(id);
-        if (cost > this.boneDust) continue;
         const gain = (dinoPower(id, c + 1) - dinoPower(id, c)) * (c === 0 ? 1.25 : 1);
         const ratio = gain / cost;
         if (ratio > bestRatio) {
@@ -677,7 +684,8 @@ export class Sim {
           bestNeed = need;
         }
       }
-      if (!best) break;
+      // The best power per dust isn't affordable yet: save dust for it rather than spend it on worse crafts.
+      if (!best || bestNeed * dustPrice(best) > this.boneDust) break;
       for (let i = 0; i < bestNeed; i++) {
         if (craftPiece(this, best).ok) this.counters.crafted!++;
       }
@@ -1380,7 +1388,9 @@ export class Sim {
    * there too; each takes the next free rock as soon as they are done with the last one.
    */
   private craterRun(w: { open: number; close: number }): void {
-    this.log('eruption: heading to the Crater Depths');
+    const t0 = this.t;
+    const magma0 = this.counters.magma!;
+    const fossils0 = this.counters.fossils!;
     this.counters.craterRuns!++;
     const tools = this.tools();
     this.walkTo(POINTS.volcanoMineIn, APPROACH.portal);
@@ -1457,6 +1467,7 @@ export class Sim {
     if (this.t < w.close && this.t < this.sessionEnd) this.walkTo(POINTS.craterOut, APPROACH.portal);
     this.pos = POINTS.craterExit;
     if (this.t < this.sessionEnd) this.returnHome();
+    this.log(`eruption run ${(this.t - t0).toFixed(0)} s: ${this.counters.magma! - magma0} Magma Core, ${this.counters.fossils! - fossils0} fossils`);
   }
 
   // -------------------------------------------------------------------------------------------

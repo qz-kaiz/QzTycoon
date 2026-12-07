@@ -67,7 +67,9 @@ interface Cli {
   maxDays: number;
   days2: number;
   trace: boolean;
-  sweep: { key: keyof Knobs; flag: string; values: number[] | null } | null;
+  /** Sweeps: each row is the median of this many seeds, from --seed on. */
+  seeds: number;
+  sweep: { key: keyof Knobs | 'seed'; flag: string; values: number[] | null } | null;
 }
 
 function fail(msg: string): never {
@@ -82,7 +84,7 @@ function num(flag: string, v: string): number {
 }
 
 function parseArgs(argv: string[]): Cli {
-  const cli: Cli = { knobs: defaultKnobs(), seed: 1, plot: 0, starts: null, maxDays: 14, days2: 10, trace: false, sweep: null };
+  const cli: Cli = { knobs: defaultKnobs(), seed: 1, plot: 0, starts: null, maxDays: 14, days2: 7, trace: false, seeds: 1, sweep: null };
   for (const arg of argv) {
     if (!arg.startsWith('--')) fail(`unexpected argument "${arg}"`);
     const eq = arg.indexOf('=');
@@ -94,14 +96,15 @@ function parseArgs(argv: string[]): Cli {
     }
     if (flag === 'trace') cli.trace = true;
     else if (flag === 'seed') cli.seed = Math.trunc(num(flag, val));
+    else if (flag === 'seeds') cli.seeds = Math.max(1, Math.trunc(num(flag, val)));
     else if (flag === 'plot') cli.plot = Math.max(0, Math.min(7, Math.trunc(num(flag, val))));
     else if (flag === 'days') cli.maxDays = Math.max(1, Math.trunc(num(flag, val)));
     else if (flag === 'days2') cli.days2 = Math.max(0, Math.trunc(num(flag, val)));
     else if (flag === 'starts') cli.starts = val.split(',').map((s) => num(flag, s));
     else if (flag === 'sweep') {
       const [name, list] = val.split(':') as [string, string | undefined];
-      const key = KNOB_FLAGS[name];
-      if (!key) fail(`--sweep: unknown knob "${name}" (knobs: ${Object.keys(KNOB_FLAGS).join(', ')})`);
+      const key = name === 'seed' ? 'seed' : KNOB_FLAGS[name];
+      if (!key) fail(`--sweep: unknown knob "${name}" (knobs: seed, ${Object.keys(KNOB_FLAGS).join(', ')})`);
       cli.sweep = { key, flag: name, values: list ? list.split(',').map((s) => num(name, s)) : null };
     } else if (KNOB_FLAGS[flag]) {
       cli.knobs[KNOB_FLAGS[flag]] = num(flag, val);
@@ -363,35 +366,85 @@ function report(cli: Cli): void {
 // Sweep
 // ---------------------------------------------------------------------------------------------
 
-function dayCell(m: Milestone | undefined): string {
-  if (!m) return '-';
-  // Day plus the share of that day's play already done, e.g. 3.4 = day 3, 40% into its play.
-  return `${m.day}.${Math.min(9, Math.floor((m.dayPlay / 60 / 90) * 10))}`;
+/** A sweep cell: milestone time as day + share of that day's play already played (3.4 = day 3, 40% in). */
+interface RunNums {
+  cols: (number | null)[];
+  gfPlay: number | null;
+  run2Days: number | null;
+  run2Play: number | null;
+  embers: number;
+}
+
+function runNums(res: SimResult): RunNums {
+  const pos = (m: Milestone | undefined) => (m ? m.day + Math.min(0.99, m.dayPlay / Math.max(1, res.playPerDay)) : null);
+  const gf = res.milestones.get('grand_forge');
+  const rf = res.milestones.get('reforge');
+  const gf2 = res.milestones2.get('grand_forge');
+  return {
+    cols: SWEEP_COLS.map((c) => pos(c.run === 1 ? res.milestones.get(c.key) : res.milestones2.get(c.key))),
+    gfPlay: gf ? gf.play / 3600 : null,
+    run2Days: gf2 && rf ? (gf2.t - rf.t) / DAY_S : null,
+    run2Play: gf2 && rf ? (gf2.play - rf.play) / 3600 : null,
+    embers: res.reforgeEmbers,
+  };
+}
+
+/** Median, counting "not reached" (null) as later than everything; null if most runs didn't reach it. */
+function median(xs: (number | null)[]): number | null {
+  const v = xs.map((x) => (x === null ? Infinity : x)).sort((a, b) => a - b);
+  const m = v.length % 2 === 1 ? v[(v.length - 1) / 2]! : (v[v.length / 2 - 1]! + v[v.length / 2]!) / 2;
+  return Number.isFinite(m) ? m : null;
+}
+
+function medianNums(runs: RunNums[]): RunNums {
+  return {
+    cols: SWEEP_COLS.map((_, i) => median(runs.map((r) => r.cols[i]!))),
+    gfPlay: median(runs.map((r) => r.gfPlay)),
+    run2Days: median(runs.map((r) => r.run2Days)),
+    run2Play: median(runs.map((r) => r.run2Play)),
+    embers: median(runs.map((r) => r.embers)) ?? 0,
+  };
+}
+
+function dayCell(x: number | null): string {
+  if (x === null) return '-';
+  return `${Math.floor(x)}.${Math.min(9, Math.floor((x - Math.floor(x)) * 10))}`;
+}
+const dec = (x: number | null) => (x === null ? '-' : x.toFixed(1));
+
+function sweepRow(label: string, n: RunNums, secs: number | null): string {
+  return `  ${lpad(label, 12)} ${n.cols.map((c) => lpad(dayCell(c), 6)).join(' ')} ${lpad(dec(n.gfPlay), 6)} ${lpad(dec(n.run2Days), 6)} ${lpad(dec(n.run2Play), 6)} ${lpad(String(Math.round(n.embers)), 6)} ${lpad(secs === null ? '' : secs.toFixed(1), 5)}`;
 }
 
 function sweep(cli: Cli): void {
   const sw = cli.sweep!;
-  const values = sw.values ?? defaultSweepValues(sw.key, cli.knobs);
-  const scale = SCALE_KNOBS.has(sw.key);
-  console.log(`SWEEP --${sw.flag}  (seed ${cli.seed}, other knobs: ${describeKnobs(cli.knobs)})`);
-  console.log('Cells: day.d = calendar day, d tenths into that day\'s play (90 min = 10); "-" = not reached.');
+  const key = sw.key;
+  const values = sw.values ?? (key === 'seed' ? [1, 2, 3, 4, 5] : defaultSweepValues(key, cli.knobs));
+  const scale = key !== 'seed' && SCALE_KNOBS.has(key);
+  const seeds = key === 'seed' ? [0] : Array.from({ length: cli.seeds }, (_, i) => cli.seed + i);
+  const seedText = key === 'seed' ? '' : seeds.length > 1 ? `median of seeds ${seeds[0]}-${seeds[seeds.length - 1]}, ` : `seed ${cli.seed}, `;
+  console.log(`SWEEP --${sw.flag}  (${seedText}knobs: ${describeKnobs(cli.knobs)})`);
+  const perDay = simOptions(cli, cli.knobs).starts.length;
+  console.log(
+    `Cells: day.d = calendar day, then tenths of that day's play already played (${perDay} x ${cli.knobs.minutes} min: ${((perDay * cli.knobs.minutes) / 10).toFixed(0)} min each); "-" = not reached.`,
+  );
   console.log(
     `  ${lpad(sw.flag, 12)} ${SWEEP_COLS.map((c) => lpad(c.head, 6)).join(' ')} ${lpad('GF h', 6)} ${lpad('run2', 6)} ${lpad('run2 h', 6)} ${lpad('embers', 6)} ${lpad('secs', 5)}`,
   );
+  const all: RunNums[] = [];
   for (const v of values) {
-    const knobs: Knobs = { ...cli.knobs, [sw.key]: v };
-    const { res, ms } = runOnce(cli, knobs);
-    const gf = res.milestones.get('grand_forge');
-    const rf = res.milestones.get('reforge');
-    const gf2 = res.milestones2.get('grand_forge');
-    const run2Days = gf2 && rf ? ((gf2.t - rf.t) / DAY_S).toFixed(1) : '-';
-    const run2Play = gf2 && rf ? ((gf2.play - rf.play) / 3600).toFixed(1) : '-';
-    const label = scale ? `x${v}` : v >= 1e5 ? fmt(v) : String(v);
-    console.log(
-      `  ${lpad(label, 12)} ${SWEEP_COLS.map((c) => lpad(dayCell(c.run === 1 ? res.milestones.get(c.key) : res.milestones2.get(c.key)), 6)).join(' ')} ${lpad(gf ? (gf.play / 3600).toFixed(1) : '-', 6)} ${lpad(run2Days, 6)} ${lpad(run2Play, 6)} ${lpad(String(res.reforgeEmbers), 6)} ${lpad((ms / 1000).toFixed(1), 5)}`,
-    );
+    const knobs: Knobs = key === 'seed' ? { ...cli.knobs } : { ...cli.knobs, [key]: v };
+    const t0 = Date.now();
+    const runs = (key === 'seed' ? [v] : seeds).map((seed) => runNums(runOnce({ ...cli, seed }, knobs).res));
+    const n = medianNums(runs);
+    all.push(...runs);
+    const label = key === 'seed' ? String(v) : scale ? `x${v}` : v >= 1e5 ? `${key.startsWith('ticket') || key === 'forge' ? '$' : ''}${fmt(v)}` : String(v);
+    console.log(sweepRow(label, n, (Date.now() - t0) / 1000));
   }
-  console.log('  GF h = hours of play to the Grand Forge; run2 = days (and hours of play) from the Reforge to the second Grand Forge.');
+  if (key === 'seed' && all.length > 1) console.log(sweepRow('median', medianNums(all), null));
+  console.log('  Columns: first dropper, first mine trip, Jungle power gate met, Jungle ticket, Saddle Workshop, Swamp power gate,');
+  console.log('  Swamp ticket, first Legendary, first Mythic, every ore automated, Grand Forge; GF h = hours of play to the');
+  console.log('  Grand Forge; run2 = days (and hours of play) from the Reforge to the second Grand Forge; embers = from the Reforge.');
   // Leave the shared tables as they were.
   applyKnobs(cli.knobs);
 }
