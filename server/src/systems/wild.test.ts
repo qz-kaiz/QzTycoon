@@ -4,12 +4,14 @@ import {
   DINO_MAX_LEVEL,
   TAME_MAXED_DUST_PIECES,
   WILD_SPAWNS,
+  MOB_SPAWNS,
+  MOBS,
   dustForPiece,
   wildDinoDef,
   wildPool,
   type RegionId,
 } from '@qztycoon/shared';
-import { createWildMob, damageMob, isWild, tickMob, type Mob, type MobTarget } from './mobs.js';
+import { createMob, createWildMob, damageMob, isWild, knockBackMob, tickMob, type Mob, type MobTarget } from './mobs.js';
 import { applyTame, tamerOfMob } from './wild.js';
 
 const jungleSpawn = WILD_SPAWNS.find((s) => s.id === 'wj_1')!;
@@ -160,5 +162,72 @@ describe('taming', () => {
     expect(res).toEqual({ kind: 'maxed', species: 'stegosaurus', dust });
     expect(p.dinos.get('stegosaurus')).toBe(DINO_MAX_LEVEL);
     expect(p.boneDust).toBe(7 + dust);
+  });
+});
+
+describe('wild dino retarget and turn-around', () => {
+  it('switches to the next-highest damager when its target is knocked out or leaves, and only then heals', () => {
+    const m = createWildMob(volcanoSpawn, rand);
+    damageMob(m, 9, 'top', 0);
+    damageMob(m, 5, 'second', 0);
+    damageMob(m, 1, 'third', 0);
+    expect(m.target).toBe('top');
+    const second = at(m, 'second', 1.2, 0);
+    const third = at(m, 'third', -1.2, 0);
+    // 'top' is knocked out: it turns on 'second'.
+    run(m, [at(m, 'top', 3, 0, true), second, third], 0, 3000);
+    expect(m.target).toBe('second');
+    expect(m.returning).toBe(false);
+    // 'second' leaves the room: 'third' is next.
+    run(m, [third], 3000, 1000);
+    expect(m.target).toBe('third');
+    // Nobody left: it heads home.
+    tickMob(m, [], 4000, 0.05, rand);
+    expect(m.returning).toBe(true);
+  });
+  it('ignores damagers that are out of its leash or in another region', () => {
+    const m = createWildMob(volcanoSpawn, rand);
+    damageMob(m, 1, 'gone', 0);
+    damageMob(m, 9, 'far', 0);
+    damageMob(m, 5, 'other', 0);
+    const far: MobTarget = { id: 'far', region: m.region as RegionId, x: m.homeX + m.def.leashRange + 5, z: m.homeZ, ko: false };
+    const other: MobTarget = { id: 'other', region: 'volcano_mine', x: m.x, z: m.z, ko: false };
+    tickMob(m, [far, other], 0, 0.05, rand);
+    expect(m.target).toBe('');
+    expect(m.returning).toBe(true);
+  });
+  it('a hit while it walks home makes it turn and fight again', () => {
+    const m = createWildMob(volcanoSpawn, rand);
+    damageMob(m, 2, 'a', 0);
+    m.x += 5;
+    run(m, [], 0, 500);
+    expect(m.returning).toBe(true);
+    expect(damageMob(m, 1, 'b', 600)).toBe(false);
+    expect(m.returning).toBe(false);
+    expect(m.target).toBe('b');
+    const { attacks } = run(m, [at(m, 'b', 1.2, 0)], 600, 4000);
+    expect(attacks.length).toBeGreaterThan(0);
+    expect(attacks.every((a) => a.target === 'b')).toBe(true);
+  });
+});
+
+describe('knockBackMob (War Hammer)', () => {
+  it('pushes a slime straight away from the attacker and delays its next attack', () => {
+    const spawn = MOB_SPAWNS.find((s) => s.kind === 'magma_slime')!;
+    const m = createMob(spawn);
+    m.nextAttackAt = 100;
+    expect(knockBackMob(m, m.x - 2, m.z, 3, 600, 1000)).toBe(true);
+    expect(Math.hypot(m.x - (spawn.x - 2), m.z - spawn.z)).toBeGreaterThan(4);
+    expect(m.nextAttackAt).toBe(1600);
+  });
+  it('never moves or stuns a boss, or a dead mob', () => {
+    const spawn = MOB_SPAWNS.find((s) => MOBS[s.kind].boss)!;
+    const boss = createMob(spawn);
+    expect(knockBackMob(boss, boss.x - 2, boss.z, 3, 600, 1000)).toBe(false);
+    expect(boss.x).toBe(spawn.x);
+    expect(boss.nextAttackAt).toBe(0);
+    const dead = createMob(MOB_SPAWNS.find((s) => s.kind === 'magma_slime')!);
+    dead.alive = false;
+    expect(knockBackMob(dead, dead.x - 2, dead.z, 3, 600, 1000)).toBe(false);
   });
 });

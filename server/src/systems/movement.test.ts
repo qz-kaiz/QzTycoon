@@ -116,3 +116,26 @@ describe('spawnPosition', () => {
     expect(Math.hypot(b.x, b.z)).toBeCloseTo(20);
   });
 });
+
+describe('applyMove with a speed multiplier (riding)', () => {
+  it('lets a mount go faster than walking, but not faster than its own limit', () => {
+    const fast = MAX_SPEED * 1.6;
+    const walk = createMotion(0, 0, Z, 0, 0);
+    const ride = createMotion(0, 0, Z, 0, 0);
+    let walkRejected = 0;
+    let rideRejected = 0;
+    let tooFast = 0;
+    for (let i = 1; i <= 40; i++) {
+      const x = ((fast * 0.9) * i) / 20; // 90% of the mounted limit
+      if (!applyMove(walk, { x, y: 0, z: Z, rotY: 0 }, i * 50).ok) walkRejected++;
+      if (!applyMove(ride, { x, y: 0, z: Z, rotY: 0 }, i * 50, 'volcano', undefined, 1.6).ok) rideRejected++;
+    }
+    expect(walkRejected).toBeGreaterThan(0);
+    expect(rideRejected).toBe(0);
+    const cheat = createMotion(0, 0, Z, 0, 0);
+    for (let i = 1; i <= 40; i++) {
+      if (!applyMove(cheat, { x: (fast * 1.5 * i) / 20, y: 0, z: Z, rotY: 0 }, i * 50, 'volcano', undefined, 1.6).ok) tooFast++;
+    }
+    expect(tooFast).toBeGreaterThan(0);
+  });
+});
