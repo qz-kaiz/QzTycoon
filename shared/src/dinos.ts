@@ -277,6 +277,38 @@ export function shopRefusal(
   return null;
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Riding (Phase 5): with a Saddle Workshop on your plot you can ride any big Rare-or-better dino
+// you own, on island surfaces (never in mines), for extra speed.
+// ---------------------------------------------------------------------------------------------
+
+/** Body types big enough to ride. */
+export const MOUNT_BODIES: readonly BodyType[] = ['hunter', 'longneck', 'horned', 'armored', 'plated', 'duckbill', 'sailback', 'croc'];
+export const MOUNT_MIN_RARITY: Rarity = 'rare';
+/** Walking speed multiplier while riding. */
+export const MOUNT_SPEED_MULT = 1.6;
+
+/** Is `id` a species you could ride (big body, Rare or better)? */
+export function canRide(id: string): boolean {
+  const d = DINO_BY_ID.get(id);
+  return !!d && MOUNT_BODIES.includes(d.body) && RARITIES.indexOf(d.rarity) >= RARITIES.indexOf(MOUNT_MIN_RARITY);
+}
+
+export type MountRefusal = 'unknown' | 'not_owned' | 'too_small' | 'no_saddles' | 'not_here';
+/**
+ * Can a player ride `id` now? `copies` = copies they own, `saddles` = they own a Saddle Workshop,
+ * `onSurface` = they stand on an island surface (not in a mine) and are not knocked out.
+ */
+export function mountRefusal(id: string, copies: number, saddles: boolean, onSurface: boolean): MountRefusal | null {
+  if (!isDinoId(id)) return 'unknown';
+  if (copies <= 0) return 'not_owned';
+  if (!canRide(id)) return 'too_small';
+  if (!saddles) return 'no_saddles';
+  if (!onSurface) return 'not_here';
+  return null;
+}
+
 /** Roaming dinos shown on a plot at once (strongest first); the rest rest in the barn. */
 export const PLOT_ROAM_MAX = 20;
 

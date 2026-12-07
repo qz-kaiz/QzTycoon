@@ -252,6 +252,26 @@ export function isWalkable(region: RegionId, x: number, z: number, slack = 0.05)
   return r.obstacles.every((o) => Math.hypot(x - o.x, z - o.z) >= o.r + PLAYER_RADIUS - 0.35 - slack);
 }
 
+/**
+ * True if a straight line from (x1, z1) to (x2, z2) in `region` misses every solid (crossbow bolts,
+ * thrown bombs). On Volcano Island the volcano blocks; elsewhere the region's obstacles do.
+ */
+export function lineOfSight(region: RegionId, x1: number, z1: number, x2: number, z2: number): boolean {
+  const r = REGIONS[region];
+  const solids: readonly Circle[] = !r.rect && !r.circle ? [{ x: 0, z: 0, r: VOLCANO_RADIUS }] : r.obstacles;
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  const len2 = dx * dx + dz * dz;
+  for (const o of solids) {
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((o.x - x1) * dx + (o.z - z1) * dz) / len2)) : 0;
+    const px = x1 + dx * t;
+    const pz = z1 + dz * t;
+    // A little smaller than the solid so shots that graze an edge still land.
+    if (Math.hypot(o.x - px, o.z - pz) < o.r * 0.9) return false;
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Portals (cave entrances and exits)
 // ---------------------------------------------------------------------------------------------
@@ -345,8 +365,8 @@ export const ISLANDS: Record<IslandId, IslandDef> = {
   swamp: { id: 'swamp', name: 'Swamp Isle', powerGate: 15_000, ticket: 25_000_000, ...dockOf(S) },
 };
 
-/** Use a dock within this range. */
-export const DOCK_RANGE = 5;
+/** Use a dock (its Sail button) within this range. */
+export const DOCK_RANGE = 8;
 
 export type TravelRefusal = 'unknown' | 'not_at_dock' | 'same_island' | 'need_power' | 'too_poor';
 /**

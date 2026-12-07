@@ -41,6 +41,14 @@ export interface PlayerStateShape {
   squad: ArrayLike<string>;
   /** Power of the squad dinos (sets strength in fights). */
   squadPower: number;
+  /** Phase 5: islands unlocked with a boat ticket (IslandId; Volcano Island is always open). */
+  islands: ArrayLike<string>;
+  /** Phase 5: equipped weapon (WeaponId). */
+  weapon: string;
+  /** Phase 5: lava bombs carried (0..BOMB_MAX). */
+  bombs: number;
+  /** Phase 5: dino id being ridden, or ''. Never saved: everyone joins on foot. */
+  mount: string;
 }
 
 export interface MobStateShape {
@@ -59,6 +67,8 @@ export interface MobStateShape {
   alive: boolean;
   /** Session id of the player it is chasing, or ''. */
   target: string;
+  /** Phase 5: for kind 'wild_dino', the species (dino id); '' for monsters. */
+  species: string;
 }
 
 export interface RockStateShape {
@@ -98,7 +108,7 @@ export interface IslandStateShape {
   rocks: ArrayLike<RockStateShape>;
   /** Today's UTC day key; the shop's species are shopFor(shopDay). */
   shopDay: string;
-  /** Keyed by spawn id (MOB_SPAWNS). */
+  /** Keyed by spawn id: monsters (MOB_SPAWNS) and wild dinos (WILD_SPAWNS). */
   mobs: Map<string, MobStateShape>;
   /** Server time in ms since room creation; advanced every tick. */
   serverTime: number;
