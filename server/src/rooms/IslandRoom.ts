@@ -36,7 +36,15 @@ import {
   hasBorders,
   maxHp,
   pickaxeDamage,
-  playerHitDamage,
+  BOMB_PRICE,
+  MOUNT_SPEED_MULT,
+  WEAPONS,
+  bombDamage,
+  hasSaddles,
+  lineOfSight,
+  weaponHitDamage,
+  type BombMessage,
+  type WeaponId,
   rockRespawnMs,
   squadPower as calcSquadPower,
   theftAllowed,
@@ -48,6 +56,7 @@ import {
   DINO_SHOP_POS,
   shopDay,
   CLIENT_SEND_HZ,
+  ATTACK_COOLDOWN_MS,
   ISLAND_MAX_PLAYERS,
   PLAYER_COLORS,
   PLOT_COUNT,
@@ -91,7 +100,7 @@ import {
   canHitPlayer,
   checkPortal,
   checkVaultSteal,
-  inMeleeRange,
+  inWeaponRange,
   plotAt,
   regenHp,
   scaleHp,
@@ -99,7 +108,8 @@ import {
   stealDino,
   transferOre,
 } from '../systems/combat.js';
-import { createMob, createWildMob, damageMob, isWild, tickMob, type Mob, type MobTarget } from '../systems/mobs.js';
+import { createMob, createWildMob, damageMob, isWild, knockBackMob, tickMob, type Mob, type MobTarget } from '../systems/mobs.js';
+import { checkBuyBombs, checkEquip, checkMount, checkThrow, inBlast, validWeapon, PLAYER_BLAST_RADIUS } from '../systems/weapons.js';
 import { applyTame, tamerOfMob } from '../systems/wild.js';
 import { planTravel } from '../systems/travel.js';
 import {
@@ -129,6 +139,11 @@ interface PlayerRuntime {
   /** Current combat target (mob id or session id) for squad attacks. */
   target: string;
   lastAttackAt: number;
+  /** Cooldown of the weapon used for lastAttackAt (swapping weapons can't dodge it). */
+  lastAttackCd: number;
+  lastBombAt: number;
+  lastBlockedNoticeAt: number;
+  bombLimiter: RateLimiter;
   lastSquadAt: number;
   /** Last time this player took or dealt damage (regen waits REGEN_DELAY_MS after it). */
   lastCombatAt: number;
@@ -363,6 +378,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.onMessage(C2S.ENTER_PORTAL, (client, message: unknown) => this.handlePortal(client, message));
     this.onMessage(C2S.TRAVEL, (client, message: unknown) => this.handleTravel(client, message));
     this.onMessage(C2S.STEAL_VAULT, (client, message: unknown) => this.handleStealVault(client, message));
+    this.onMessage(C2S.EQUIP, (client, message: unknown) => this.handleEquip(client, message));
+    this.onMessage(C2S.BUY_BOMBS, (client, message: unknown) => this.handleBuyBombs(client, message));
+    this.onMessage(C2S.THROW_BOMB, (client, message: unknown) => this.handleThrowBomb(client, message));
+    this.onMessage(C2S.MOUNT, (client, message: unknown) => this.handleMount(client, message));
   }
 
   override async onDispose(): Promise<void> {
@@ -606,7 +625,8 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       if (base.shopDay === this.state.shopDay) for (const id of base.shopBought) player.shopBought.push(id);
       for (const id of base.squad) player.squad.push(id);
       for (const id of base.islands) player.islands.push(id);
-      player.weapon = base.weapon;
+      const ownedNow = restored >= 0 ? [...this.state.plots[restored]!.owned] : (pending?.owned ?? []);
+      player.weapon = validWeapon(base.weapon, ownedNow);
       player.bombs = base.bombs;
     }
     player.power = powerOf(player.dinos);
@@ -631,6 +651,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       attackLimiter: new RateLimiter(20),
       target: '',
       lastAttackAt: 0,
+      lastAttackCd: ATTACK_COOLDOWN_MS,
+      lastBombAt: 0,
+      lastBlockedNoticeAt: 0,
+      bombLimiter: new RateLimiter(5),
       lastSquadAt: 0,
       lastCombatAt: 0,
       koAt: 0,
@@ -898,7 +922,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       if (region !== 'volcano') return false;
       borderHit = borderBlocks(x, z, player.plot, (i) => this.plotHasBorders(i));
       return borderHit;
-    });
+    }, player.mount ? MOUNT_SPEED_MULT : 1);
     if (!result.ok) {
       const correction: CorrectPositionMessage = {
         x: rt.motion.x,
@@ -961,6 +985,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     player.z = z;
     rt.motion = createMotion(x, 0, z, player.rotY, this.now());
     if (region !== oldRegion) rt.target = '';
+    if (REGIONS[region].kind === 'mine') this.dismount(player, false);
     const msg: TeleportMessage = { region, x, y: 0, z };
     if (via) msg.via = via;
     this.clients.getById(sessionId)?.send(S2C.TELEPORT, msg);
@@ -1062,28 +1087,40 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     if (!rt.attackLimiter.allow(now)) return;
     const id = (message as Partial<AttackMessage> | null)?.target;
     if (typeof id !== 'string' || id.length > 64) return;
-    if (!attackReady(now, rt.lastAttackAt)) return;
+    if (!attackReady(now, rt.lastAttackAt, rt.lastAttackCd)) return;
     const found = this.resolveTarget(player, id);
     if (!found) return;
+    rt.lastAttackAt = now;
+    const plot = player.plot >= 0 ? this.state.plots[player.plot] : undefined;
+    const owned = plot ? [...plot.owned] : [];
+    const weapon = validWeapon(player.weapon, owned);
+    if (weapon !== player.weapon) player.weapon = weapon;
+    rt.lastAttackCd = WEAPONS[weapon].cooldownMs;
     if ('refused' in found) {
-      rt.lastAttackAt = now;
       this.notify(client, found.refused, true);
       return;
     }
     const tx = 'mob' in found ? found.mob.x : found.player.x;
     const tz = 'mob' in found ? found.mob.z : found.player.z;
     const radius = 'mob' in found ? found.mob.def.radius : PLAYER_RADIUS;
-    if (!inMeleeRange(Math.hypot(player.x - tx, player.z - tz), radius)) {
-      rt.lastAttackAt = now;
+    if (!inWeaponRange(weapon, Math.hypot(player.x - tx, player.z - tz), radius)) {
       this.notify(client, 'attack_too_far', true);
       return;
     }
-    rt.lastAttackAt = now;
+    if (WEAPONS[weapon].ranged && !lineOfSight(player.region as RegionId, player.x, player.z, tx, tz)) {
+      if (now - rt.lastBlockedNoticeAt >= 1500) {
+        rt.lastBlockedNoticeAt = now;
+        this.notify(client, 'target_blocked', true);
+      }
+      return;
+    }
     rt.lastCombatAt = now;
     rt.target = id;
-    const plot = player.plot >= 0 ? this.state.plots[player.plot] : undefined;
-    const damage = playerHitDamage(pickaxeDamage(plot ? plot.owned : []), player.squadPower);
-    this.strike(player, found, damage, 'player', undefined, now);
+    const damage = weaponHitDamage(weapon, pickaxeDamage(owned), player.squadPower);
+    this.strike(player, found, damage, 'player', undefined, now, weapon);
+    if ('mob' in found && WEAPONS[weapon].knockback > 0) {
+      if (knockBackMob(found.mob, player.x, player.z, WEAPONS[weapon].knockback, WEAPONS[weapon].stunMs, now)) this.syncMob(found.mob);
+    }
   }
 
   /** Lands damage from a player (pickaxe or squad) on a mob or another player. */
@@ -1091,15 +1128,16 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     attacker: PlayerState,
     target: { mob: Mob } | { player: PlayerState },
     damage: number,
-    kind: 'player' | 'squad',
+    kind: 'player' | 'squad' | 'bomb',
     dino: string | undefined,
     now: number,
+    weapon?: WeaponId,
   ): void {
     if ('mob' in target) {
       const mob = target.mob;
       const killed = damageMob(mob, damage, attacker.id, now);
       this.syncMob(mob);
-      this.sendHit({ attacker: attacker.id, target: mob.id, damage, kind, dino, hp: mob.hp, killed });
+      this.sendHit({ attacker: attacker.id, target: mob.id, damage, kind, dino, weapon, hp: mob.hp, killed });
       if (killed) this.mobKilled(mob, attacker);
       return;
     }
@@ -1112,13 +1150,14 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       // Their squad fights back.
       if (!res.killed) vrt.target = attacker.id;
     }
-    this.sendHit({ attacker: attacker.id, target: victim.id, damage, kind, dino, hp: res.hp, killed: res.killed });
+    this.sendHit({ attacker: attacker.id, target: victim.id, damage, kind, dino, weapon, hp: res.hp, killed: res.killed });
     if (res.killed) this.knockOut(victim, attacker, attacker.id, now);
   }
 
-  private sendHit(h: { attacker: string; target: string; damage: number; kind: HitMessage['kind']; dino?: string | undefined; hp: number; killed: boolean }): void {
+  private sendHit(h: { attacker: string; target: string; damage: number; kind: HitMessage['kind']; dino?: string | undefined; weapon?: WeaponId | undefined; hp: number; killed: boolean }): void {
     const msg: HitMessage = { attacker: h.attacker, target: h.target, damage: h.damage, kind: h.kind, hp: Math.round(h.hp * 10) / 10, killed: h.killed };
     if (h.dino) msg.dino = h.dino;
+    if (h.weapon) msg.weapon = h.weapon;
     this.broadcast(S2C.HIT, msg);
   }
 
@@ -1188,6 +1227,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     if (!vrt || victim.ko) return;
     victim.ko = true;
     victim.hp = 0;
+    this.dismount(victim, false);
     vrt.koAt = now;
     vrt.target = '';
     vrt.koBy = killer ? killer.name : (this.mobs.get(byId)?.def.name ?? 'A monster');
@@ -1212,6 +1252,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
         killer.power = powerOf(killer.dinos);
         this.refreshSquad(victim);
         this.refreshSquad(killer);
+        if (victim.mount === theft.id) this.dismount(victim, true);
         msg.stolenDino = theft.id;
         const name = DINO_BY_ID.get(theft.id)?.name ?? theft.id;
         const vc = this.clients.getById(victim.id);
@@ -1315,6 +1356,112 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.placePlayer(player.id, to, x, z, 'respawn');
     const client = this.clients.getById(player.id);
     if (client) this.notify(client, 'knocked_out', true, `${rt.koBy} knocked you out! You are back on your feet.`);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Weapons, lava bombs, riding
+  // -------------------------------------------------------------------------------------------
+
+  private handleEquip(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player || !rt.actionLimiter.allow(this.now())) return;
+    const res = checkEquip((message as { weapon?: unknown } | null)?.weapon, this.plotOwned(player));
+    if (!res.ok) {
+      if (res.code !== 'ignore') this.notify(client, res.code, true);
+      return;
+    }
+    player.weapon = res.weapon;
+    this.notify(client, 'weapon_equipped', false, `${WEAPONS[res.weapon].name} ready.`);
+    this.savePlayer(client.sessionId);
+  }
+
+  private handleBuyBombs(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player || !rt.actionLimiter.allow(this.now())) return;
+    if (!this.onSurface(player)) {
+      this.notify(client, 'station_too_far', true);
+      return;
+    }
+    const res = checkBuyBombs({
+      count: (message as { count?: unknown } | null)?.count,
+      owned: this.plotOwned(player),
+      bombs: player.bombs,
+      cash: player.cash,
+      x: rt.motion.x,
+      z: rt.motion.z,
+      plot: player.plot,
+    });
+    if (!res.ok) {
+      if (res.code !== 'ignore') this.notify(client, res.code, true);
+      return;
+    }
+    player.cash -= res.cost;
+    player.bombs += res.n;
+    this.notify(client, 'bombs_bought', false, `Forged ${res.n} lava bomb${res.n === 1 ? '' : 's'} (${BOMB_PRICE.toLocaleString('en-US')} each).`);
+    this.savePlayer(client.sessionId);
+  }
+
+  private handleThrowBomb(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player || player.ko) return;
+    const now = this.now();
+    if (!rt.bombLimiter.allow(now)) return;
+    const m = (message ?? {}) as { x?: unknown; z?: unknown };
+    const res = checkThrow({
+      x: m.x, z: m.z, region: player.region as RegionId, px: player.x, pz: player.z,
+      ko: player.ko, bombs: player.bombs, now, lastBombAt: rt.lastBombAt,
+    });
+    if (!res.ok) {
+      if (res.code !== 'ignore') this.notify(client, res.code, true);
+      return;
+    }
+    rt.lastBombAt = now;
+    rt.lastCombatAt = now;
+    player.bombs -= 1;
+    const region = player.region as RegionId;
+    const bomb: BombMessage = { thrower: player.id, region, x: res.x, z: res.z };
+    this.broadcast(S2C.BOMB, bomb);
+    const damage = bombDamage(pickaxeDamage(this.plotOwned(player)), player.squadPower);
+    for (const mob of [...this.mobs.values()]) {
+      if (mob.region !== region || !mob.alive || !inBlast(res.x, res.z, mob.x, mob.z, mob.def.radius)) continue;
+      this.strike(player, { mob }, damage, 'bomb', undefined, now);
+    }
+    for (const other of [...this.state.players.values()]) {
+      if (other.id === player.id || other.ko || other.region !== region) continue;
+      if (!inBlast(res.x, res.z, other.x, other.z, PLAYER_BLAST_RADIUS)) continue;
+      if (!canHitPlayer(this.combatant(player), this.combatant(other), (i) => this.plotHasBorders(i)).ok) continue;
+      this.strike(player, { player: other }, damage, 'bomb', undefined, now);
+    }
+  }
+
+  private handleMount(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player || !rt.actionLimiter.allow(this.now())) return;
+    const id = (message as { id?: unknown } | null)?.id;
+    if (id === '') {
+      if (player.mount) this.dismount(player, true);
+      return;
+    }
+    const surface = REGIONS[player.region as RegionId].kind === 'surface' && !player.ko;
+    const res = checkMount(id, typeof id === 'string' ? (player.dinos.get(id) ?? 0) : 0, hasSaddles(this.plotOwned(player)), surface);
+    if (!res.ok) {
+      if (res.code !== 'ignore') this.notify(client, res.code, true);
+      return;
+    }
+    player.mount = res.id;
+    this.notify(client, 'mounted', false, `You hopped on your ${DINO_BY_ID.get(res.id)?.name ?? 'dino'}!`);
+  }
+
+  /** Gets a player off their dino; `tell` sends them the notice. */
+  private dismount(player: PlayerState, tell: boolean): void {
+    if (!player.mount) return;
+    player.mount = '';
+    const client = tell ? this.clients.getById(player.id) : undefined;
+    if (client) this.notify(client, 'dismounted', false);
   }
 
   private handleStealVault(client: Client, message: unknown): void {

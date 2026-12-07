@@ -80,9 +80,11 @@ export function applyMove(
   region: RegionId = 'volcano',
   /** Extra position veto (plot borders). */
   vetoed?: (x: number, z: number) => boolean,
+  /** Speed multiplier (riding a dino: MOUNT_SPEED_MULT). */
+  speedMult = 1,
 ): MoveResult {
   const dtSec = Math.min(Math.max(now - state.lastMoveAt, 0) / 1000, MAX_REFILL_SECONDS);
-  state.budget = Math.min(MAX_BUDGET, state.budget + dtSec * MAX_SPEED);
+  state.budget = Math.min(MAX_BUDGET * speedMult, state.budget + dtSec * MAX_SPEED * speedMult);
   state.lastMoveAt = now;
 
   const move = parseMove(raw);

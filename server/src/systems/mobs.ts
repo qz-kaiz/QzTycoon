@@ -115,7 +115,51 @@ export function damageMob(m: Mob, damage: number, attackerId: string, now: numbe
     return true;
   }
   if (!m.target && !m.returning) m.target = attackerId;
+  // A wild dino walking home turns around and fights whoever hits it.
+  else if (m.returning && m.def.passive) {
+    m.returning = false;
+    m.target = attackerId;
+  }
   return false;
+}
+
+/**
+ * War Hammer: pushes a non-boss mob `distance` blocks straight away from (ax, az) (through the
+ * region's walls) and delays its next attack until `stunMs` from now. Bosses are never moved.
+ */
+export function knockBackMob(m: Mob, ax: number, az: number, distance: number, stunMs: number, now: number): boolean {
+  if (!m.alive || m.def.boss) return false;
+  if (distance > 0) {
+    let dx = m.x - ax;
+    let dz = m.z - az;
+    let d = Math.hypot(dx, dz);
+    if (d < 1e-6) {
+      dx = 1;
+      dz = 0;
+      d = 1;
+    }
+    const c = collideRegion(m.region, m.x + (dx / d) * distance, m.z + (dz / d) * distance);
+    m.x = round2(c.x);
+    m.z = round2(c.z);
+  }
+  if (stunMs > 0) m.nextAttackAt = Math.max(m.nextAttackAt, now + stunMs);
+  return true;
+}
+
+/** Highest damager of a wild dino that is still a valid target (up, same region, within its leash of home). */
+function nextDamager(m: Mob, players: readonly MobTarget[]): MobTarget | undefined {
+  let best: MobTarget | undefined;
+  let bestDamage = 0;
+  for (const p of players) {
+    const dmg = m.damageBy.get(p.id) ?? 0;
+    if (dmg <= 0 || p.ko || p.region !== m.region) continue;
+    if (Math.hypot(p.x - m.homeX, p.z - m.homeZ) > m.def.leashRange) continue;
+    if (dmg > bestDamage) {
+      best = p;
+      bestDamage = dmg;
+    }
+  }
+  return best;
 }
 
 /** Advances one mob by `dt` seconds. `players` are everyone who could be a target. */
@@ -157,9 +201,11 @@ export function tickMob(m: Mob, players: readonly MobTarget[], now: number, dt: 
   let target = m.target ? players.find((p) => p.id === m.target && valid(p)) : undefined;
   if (!target) {
     m.target = '';
-    // Passive mobs (wild dinos) never pick a fight; one that lost its attacker heals at home.
+    // Passive mobs (wild dinos) never pick a fight; one that lost its attacker switches to the next damager, else heals at home.
     if (def.passive) {
-      if (m.hp < m.maxHp) m.returning = true;
+      target = nextDamager(m, players);
+      if (target) m.target = target.id;
+      else if (m.hp < m.maxHp) m.returning = true;
     } else {
       let best = Infinity;
       for (const p of players) {

@@ -16,6 +16,7 @@ import {
   REGEN_DELAY_MS,
   REGEN_PER_S,
   REGIONS,
+  WEAPONS,
   VAULT_THEFT_COOLDOWN_MS,
   VAULT_THEFT_SHARE,
   dustPrice,
@@ -26,6 +27,7 @@ import {
   type NoticeCode,
   type PortalDef,
   type RegionId,
+  type WeaponId,
 } from '@qztycoon/shared';
 import { addTo, totalOf, type NumMap } from './economy.js';
 
@@ -82,8 +84,13 @@ export function inMeleeRange(dist: number, targetRadius: number): boolean {
 }
 export const PLAYER_BODY_RADIUS = PLAYER_RADIUS;
 
-export function attackReady(now: number, lastAttackAt: number): boolean {
-  return now - lastAttackAt >= ATTACK_COOLDOWN_MS - ATTACK_JITTER_MS;
+export function attackReady(now: number, lastAttackAt: number, cooldownMs: number = ATTACK_COOLDOWN_MS): boolean {
+  return now - lastAttackAt >= cooldownMs - ATTACK_JITTER_MS;
+}
+
+/** In reach of `weapon` (centre distance, target radius, lag slack). */
+export function inWeaponRange(weapon: WeaponId, dist: number, targetRadius: number): boolean {
+  return dist <= WEAPONS[weapon].range + targetRadius + ATTACK_RANGE_SLACK;
 }
 
 // ---------------------------------------------------------------------------------------------
