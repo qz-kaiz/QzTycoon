@@ -109,7 +109,7 @@ import { InfoCard } from './ui/InfoCard';
 import { audio } from './audio/engine';
 import { rumbleLevel, trackFor } from './audio/tracks';
 import { tierPitch } from './audio/mix';
-import { GameMenu, LoadingCard, SoundBoard, type MenuView } from './ui/GameMenu';
+import { GameMenu, LoadingCard, type MenuView } from './ui/GameMenu';
 import { DEFAULT_SETTINGS, loadSettings, qualityParams, sanitizeSettings, saveSettings, type Settings } from './logic/settings';
 import { TUTORIAL_IDS, newSticky, observe, resolveTutorial, tipText, type TutorialState, type TutorialView } from './logic/tutorial';
 import { Menu, type MenuScreen } from './ui/Menu';
@@ -258,7 +258,10 @@ const wildTags = new WildTags(wildLayer, new THREE.Vector3());
 const _wild: WildInfo[] = [];
 
 // ---------- Phase 7: settings, sound, loading, tutorial ----------
-const musicPreview = import.meta.env.DEV && new URLSearchParams(location.search).get('preview') === 'music';
+// The sound board (?preview=music) works on the live site too; its code is lazy-loaded so it adds nothing to the first load.
+const musicPreview = new URLSearchParams(location.search).get('preview') === 'music';
+let SoundBoardView: typeof import('./ui/SoundBoard').SoundBoard | null = null;
+if (musicPreview) void import('./ui/SoundBoard').then((m) => { SoundBoardView = m.SoundBoard; renderUi(); });
 let settings: Settings = loadSettings();
 let gameMenu: MenuView | null = null;
 const fpsEl = document.createElement('div');
@@ -827,7 +830,7 @@ function renderUi(): void {
       h(Menu, { screen, onSignedIn, onPlay: () => session && startGame(), onLogout: logout }),
       hud && gameMenu ? h(GameMenu, { view: gameMenu, settings, onChange: changeSettings, onView: (v: MenuView) => { gameMenu = v; renderUi(); }, onClose: closeGameMenu, onLogout: () => { gameMenu = null; logout(); } }) : null,
       loadingProps() ? h(LoadingCard, loadingProps()!) : null,
-      musicPreview ? h(SoundBoard, { initialTrack: new URLSearchParams(location.search).get('track') ?? '' }) : null,
+      SoundBoardView ? h(SoundBoardView, { initialTrack: new URLSearchParams(location.search).get('track') ?? '' }) : null,
     ]),
     uiRoot,
   );
@@ -3279,7 +3282,12 @@ const devMode = import.meta.env.DEV
             ? (new URLSearchParams(location.search).get('preview') as string)
             : null))
   : null;
-if (devMode !== null) {
+if (devMode === null && musicPreview) {
+  // Production sound board: the world behind it is just a still camera, no login or server.
+  showcase = { rigs: [], names: [], update: (_dt, _t, cam) => { cam.position.set(0, 40, 70); cam.lookAt(0, 0, 0); } };
+  screen = { kind: 'hidden' };
+  renderUi();
+} else if (devMode !== null) {
   const q = new URLSearchParams(location.search);
   if (devMode === 'music') {
     showcase = { rigs: [], names: [], update: (_dt, _t, cam) => { cam.position.set(0, 40, 70); cam.lookAt(0, 0, 0); } };
