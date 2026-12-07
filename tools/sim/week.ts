@@ -1,0 +1,403 @@
+/**
+ * Dwarfland week simulation (P7-1). Plays a casual player's first week, Reforges at the Grand
+ * Forge, then plays a second run, using the game's real numbers and rules, and prints when each
+ * milestone is reached next to the design doc's target pacing.
+ *
+ *   npx tsx --tsconfig server/tsconfig.json tools/sim/week.ts [flags]
+ *
+ * Flags (all optional):
+ *   --seed=1                 random seed (fossils, monster loot, wild dino species); same seed, same output
+ *   --minutes=45 --sessions=2  schedule: minutes per session, sessions per day
+ *   --starts=16,19.5         session start times (hours after midnight); default from --sessions
+ *   --days=14                give up on the first run after this many days
+ *   --days2=10               days the second run may take
+ *   --plot=0                 which plot the player claims (0..7; changes walking distances)
+ *   --trace                  log every decision (purchases, trips, dinos...)
+ *   --sweep=<knob>[:v1,v2]   run once per value of one knob and print the milestone days
+ *   Knobs (scale = x today's numbers): --ore --prices --fossil --drop --shop --dust --wild --power
+ *   (scales); --offline=0.25 --embers=10 --others=2 --gate.jungle=1500 --gate.swamp=15000
+ *   --ticket.jungle=250000 --ticket.swamp=25000000 --forge=1e10 (absolute values).
+ *
+ * PLAYER MODEL ASSUMPTIONS (details in README.md; numbers in estimate.ts TIMING, sim.ts POLICY,
+ * combat.ts and world.ts):
+ *  - Schedule: `sessions` sessions of `minutes` a day, starting 3.5 h apart and ending at 20:15
+ *    (two sessions: 16:00 and 19:30). Offline in between: the real offline earnings (25% speed,
+ *    4 h cap, nothing under 1 min), and the plot keeps working for the 60 s it is held after leaving.
+ *  - Online, the clock moves in small steps (a swing, a walk leg, a fight); the plot runs the real
+ *    server tick (droppers, furnace queue and rate, auto-collector) once per simulated second.
+ *  - Mining by hand: the real rock HP, pickaxe damage and tier, 0.42 s per swing (MINE_SWING_MS plus
+ *    5%), 0.4 s per rock to re-aim and pick up, real backpack size and rock respawn times. Rocks are
+ *    picked greedily by value per second (walk + wait + fight + swing), counting fossils and loot.
+ *  - Walking: real walking speed (8 blocks/s) at 80% efficiency, straight lines with detours around
+ *    the volcano, the outer islands' landmark and through the mines' wall gaps (APPROXIMATION).
+ *    Riding (Saddle Workshop + a Rare-or-better big dino) is 1.6x on surfaces.
+ *  - Fights are resolved from damage per second (APPROXIMATION, combat.ts): the player's best weapon
+ *    plus squad damage at 80%, against every monster guarding a rock at once. The player never starts
+ *    a fight that would cost more than 70% of its health and waits for health to regenerate first.
+ *  - Spending (sim.ts POLICY): the Grand Forge as soon as it can be bought; comfort items (borders,
+ *    auto-collector, weapons, saddles) once they cost under 2 minutes of income; everything else by
+ *    least (time to afford + payback time), boat tickets included (valued by what the island adds
+ *    to income). Dinos and fossils are valued in power: the income bonus it adds, plus a bonus while
+ *    the next island's power gate is unmet, plus 2 minutes of income for a new species.
+ *  - Dinos: real fossil rolls (by ore, with pity and Lucky Pick), revive every complete set, craft
+ *    missing pieces with bone dust (best power per dust), the real daily shop (bought when worth
+ *    its price and under half of cash), taming wild dinos it can safely beat, duplicates level up.
+ *    The squad is always the 5 strongest dinos.
+ *  - Eruptions: when its pickaxe can mine Magma Core and the crater opens during a session, it goes,
+ *    and shares the 10 Magma Core rocks with `others` (default 2) equally fast players.
+ *  - Reforge right after building the Grand Forge; Embers buy Ember items in POLICY.emberOrder.
+ *  - Not modelled: PvP (theft, raids), parties, lava bombs, other players on the islands (except in
+ *    the crater), lag, breaks, menus, chat, and a player's mistakes.
+ */
+import { DINO_COUNT, ISLANDS, MINE_SWING_MS } from '@qztycoon/shared';
+import { Sim, fmt, POLICY, type DayRow, type Milestone, type PowerBreakdown, type SimOptions, type SimResult } from './sim.js';
+import { KNOB_FLAGS, SCALE_KNOBS, applyKnobs, defaultKnobs, defaultSweepValues, describeKnobs, type Knobs } from './knobs.js';
+
+const DAY_S = 86_400;
+
+// ---------------------------------------------------------------------------------------------
+// Command line
+// ---------------------------------------------------------------------------------------------
+
+interface Cli {
+  knobs: Knobs;
+  seed: number;
+  plot: number;
+  starts: number[] | null;
+  maxDays: number;
+  days2: number;
+  trace: boolean;
+  sweep: { key: keyof Knobs; flag: string; values: number[] | null } | null;
+}
+
+function fail(msg: string): never {
+  console.error(`week.ts: ${msg}`);
+  process.exit(2);
+}
+
+function num(flag: string, v: string): number {
+  const n = Number(v);
+  if (v.trim() === '' || !Number.isFinite(n)) fail(`--${flag} needs a number, got "${v}"`);
+  return n;
+}
+
+function parseArgs(argv: string[]): Cli {
+  const cli: Cli = { knobs: defaultKnobs(), seed: 1, plot: 0, starts: null, maxDays: 14, days2: 10, trace: false, sweep: null };
+  for (const arg of argv) {
+    if (!arg.startsWith('--')) fail(`unexpected argument "${arg}"`);
+    const eq = arg.indexOf('=');
+    const flag = eq < 0 ? arg.slice(2) : arg.slice(2, eq);
+    const val = eq < 0 ? '' : arg.slice(eq + 1);
+    if (flag === 'help' || flag === 'h') {
+      printHelp();
+      process.exit(0);
+    }
+    if (flag === 'trace') cli.trace = true;
+    else if (flag === 'seed') cli.seed = Math.trunc(num(flag, val));
+    else if (flag === 'plot') cli.plot = Math.max(0, Math.min(7, Math.trunc(num(flag, val))));
+    else if (flag === 'days') cli.maxDays = Math.max(1, Math.trunc(num(flag, val)));
+    else if (flag === 'days2') cli.days2 = Math.max(0, Math.trunc(num(flag, val)));
+    else if (flag === 'starts') cli.starts = val.split(',').map((s) => num(flag, s));
+    else if (flag === 'sweep') {
+      const [name, list] = val.split(':') as [string, string | undefined];
+      const key = KNOB_FLAGS[name];
+      if (!key) fail(`--sweep: unknown knob "${name}" (knobs: ${Object.keys(KNOB_FLAGS).join(', ')})`);
+      cli.sweep = { key, flag: name, values: list ? list.split(',').map((s) => num(name, s)) : null };
+    } else if (KNOB_FLAGS[flag]) {
+      cli.knobs[KNOB_FLAGS[flag]] = num(flag, val);
+    } else fail(`unknown flag --${flag} (try --help)`);
+  }
+  if (cli.knobs.minutes <= 0 || cli.knobs.sessions < 1) fail('--minutes must be > 0 and --sessions >= 1');
+  cli.knobs.sessions = Math.trunc(cli.knobs.sessions);
+  return cli;
+}
+
+function printHelp(): void {
+  const src = (process.argv[1] ?? '').endsWith('week.ts') ? process.argv[1]! : 'tools/sim/week.ts';
+  console.log(`Usage: npx tsx --tsconfig server/tsconfig.json ${src.includes('tools/sim') ? 'tools/sim/week.ts' : src} [flags]`);
+  console.log('  --seed=N --minutes=M --sessions=S --starts=h1,h2 --days=N --days2=N --plot=P --trace');
+  console.log('  --sweep=<knob>[:v1,v2,...]');
+  console.log(`  knobs: ${Object.keys(KNOB_FLAGS).map((f) => `--${f}`).join(' ')}`);
+  console.log(`  scale knobs (1 = today): ${[...SCALE_KNOBS].join(', ')}`);
+}
+
+/** Session start hours: `n` sessions 3.5 h apart, the last one at 19:30 (16:00 and 19:30 for two). */
+export function defaultStarts(n: number, minutes: number): number[] {
+  const gap = Math.max(3.5, minutes / 60 + 0.5);
+  const last = 19.5;
+  const out: number[] = [];
+  for (let i = n - 1; i >= 0; i--) out.push(Math.max(0, last - gap * i));
+  // Squeeze into the day if there are many long sessions.
+  if (out[0]! < 7 && n > 1) {
+    const g = (last - 7) / (n - 1);
+    return Array.from({ length: n }, (_, i) => 7 + g * i);
+  }
+  return out;
+}
+
+function simOptions(cli: Cli, knobs: Knobs): SimOptions {
+  return {
+    knobs,
+    seed: cli.seed,
+    plot: cli.plot,
+    starts: cli.starts ?? defaultStarts(knobs.sessions, knobs.minutes),
+    maxDays: cli.maxDays,
+    days2: cli.days2,
+    emberOrder: POLICY.emberOrder,
+    trace: cli.trace,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Milestones and targets
+// ---------------------------------------------------------------------------------------------
+
+interface TimelineRow {
+  key: string;
+  label: (k: Knobs) => string;
+  /** Target days [first, last] from the design doc, or null (no target, shown for information). */
+  target: [number, number] | null;
+  run: 1 | 2;
+}
+
+const TIMELINE: TimelineRow[] = [
+  { key: 'first_dropper', label: () => 'First dropper', target: [1, 1], run: 1 },
+  { key: 'first_dino', label: () => 'First dino', target: [1, 1], run: 1 },
+  { key: 'first_mine', label: () => 'First mine trip', target: [1, 1], run: 1 },
+  { key: 'first_epic', label: () => 'First Epic dino', target: null, run: 1 },
+  { key: 'power_jungle', label: (k) => `${k.gateJungle.toLocaleString('en-US')} power`, target: [2, 3], run: 1 },
+  { key: 'ticket_jungle', label: (k) => `Jungle ticket (${fmtCash(k.ticketJungle)})`, target: [2, 3], run: 1 },
+  { key: 'borders', label: () => 'Plot borders', target: [2, 3], run: 1 },
+  { key: 'saddle_workshop', label: () => 'Saddle Workshop', target: [2, 3], run: 1 },
+  { key: 'enchanter', label: () => 'Enchanter', target: null, run: 1 },
+  { key: 'first_eruption', label: () => 'First eruption run', target: null, run: 1 },
+  { key: 'power_swamp', label: (k) => `${k.gateSwamp.toLocaleString('en-US')} power`, target: [4, 5], run: 1 },
+  { key: 'ticket_swamp', label: (k) => `Swamp ticket (${fmtCash(k.ticketSwamp)})`, target: [4, 5], run: 1 },
+  { key: 'first_legendary', label: () => 'First Legendary dino', target: [4, 5], run: 1 },
+  { key: 'first_mythic', label: () => 'First Mythic dino', target: [4, 5], run: 1 },
+  { key: 'all_droppers', label: () => 'Every ore automated', target: [6, 7], run: 1 },
+  { key: 'grand_forge', label: (k) => `Grand Forge (${fmtCash(forgePrice(k))})`, target: [6, 7], run: 1 },
+  { key: 'reforge', label: () => 'First Reforge', target: [6, 7], run: 1 },
+  { key: 'first_dropper', label: () => 'Run 2: first dropper', target: null, run: 2 },
+  { key: 'all_droppers', label: () => 'Run 2: every ore automated', target: null, run: 2 },
+  { key: 'grand_forge', label: () => 'Run 2: Grand Forge', target: null, run: 2 },
+];
+
+/** The milestones a sweep prints (short column names). */
+const SWEEP_COLS: { key: string; run: 1 | 2; head: string }[] = [
+  { key: 'first_dropper', run: 1, head: 'drop' },
+  { key: 'first_mine', run: 1, head: 'mine' },
+  { key: 'power_jungle', run: 1, head: 'P-jun' },
+  { key: 'ticket_jungle', run: 1, head: 'Jungle' },
+  { key: 'saddle_workshop', run: 1, head: 'saddle' },
+  { key: 'power_swamp', run: 1, head: 'P-swa' },
+  { key: 'ticket_swamp', run: 1, head: 'Swamp' },
+  { key: 'first_legendary', run: 1, head: 'Legnd' },
+  { key: 'first_mythic', run: 1, head: 'Mythc' },
+  { key: 'all_droppers', run: 1, head: 'allAut' },
+  { key: 'grand_forge', run: 1, head: 'Forge' },
+];
+
+function forgePrice(k: Knobs): number {
+  return k.forge > 0 ? k.forge : 10_000_000_000 * k.prices;
+}
+
+function fmtCash(n: number): string {
+  return `$${fmt(n)}`;
+}
+
+function hm(seconds: number): string {
+  const m = Math.round(seconds / 60);
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+}
+
+function clock(t: number): string {
+  const s = t - Math.floor(t / DAY_S) * DAY_S;
+  return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
+}
+
+function verdict(day: number | null, target: [number, number] | null): string {
+  if (!target) return '';
+  if (day === null) return 'NOT REACHED  <<';
+  const [lo, hi] = target;
+  if (day >= lo && day <= hi) return 'on target';
+  if (day < lo) return lo - day > 1 ? `${lo - day} days EARLY  <<` : '1 day early';
+  return day - hi > 1 ? `${day - hi} days LATE  <<` : '1 day late';
+}
+
+function targetText(t: [number, number] | null): string {
+  if (!t) return '';
+  return t[0] === t[1] ? `day ${t[0]}` : `day ${t[0]}-${t[1]}`;
+}
+
+function pad(s: string, n: number): string {
+  return s.length >= n ? s : s + ' '.repeat(n - s.length);
+}
+function lpad(s: string, n: number): string {
+  return s.length >= n ? s : ' '.repeat(n - s.length) + s;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Report
+// ---------------------------------------------------------------------------------------------
+
+function milestoneOf(res: SimResult, key: string, run: 1 | 2): Milestone | null {
+  return (run === 1 ? res.milestones.get(key) : res.milestones2.get(key)) ?? null;
+}
+
+function printTimeline(res: SimResult, k: Knobs): void {
+  const reforge = res.milestones.get('reforge');
+  console.log('MILESTONES (day N = calendar day of the week; "into the day" = play time that day; total = play since the start)');
+  console.log(`  ${pad('milestone', 30)} ${pad('when', 9)} ${pad('clock', 6)} ${lpad('into day', 9)} ${lpad('total', 8)}   ${pad('target', 9)} verdict`);
+  for (const row of TIMELINE) {
+    const m = milestoneOf(res, row.key, row.run);
+    let when = '-';
+    let extra = '';
+    if (m) {
+      when = `day ${m.day}`;
+      if (row.run === 2 && reforge) {
+        const days = (m.t - reforge.t) / DAY_S;
+        const play = (m.play - reforge.play) / 3600;
+        extra = `   (${days.toFixed(1)} days, ${play.toFixed(1)} h of play after the Reforge)`;
+      }
+    }
+    const v = row.run === 2 && row.key === 'grand_forge' ? secondRunVerdict(res) : verdict(m ? m.day : null, row.target);
+    console.log(
+      `  ${pad(row.label(k), 30)} ${pad(when, 9)} ${pad(m ? clock(m.t) : '', 6)} ${lpad(m ? hm(m.dayPlay) : '', 9)} ${lpad(m ? `${(m.play / 3600).toFixed(1)} h` : '', 8)}   ${pad(targetText(row.target), 9)} ${v}${extra}`,
+    );
+  }
+}
+
+function secondRunVerdict(res: SimResult): string {
+  const gf1 = res.milestones.get('grand_forge');
+  const gf2 = res.milestones2.get('grand_forge');
+  const rf = res.milestones.get('reforge');
+  if (!gf1 || !rf) return '';
+  if (!gf2) return 'not reached in --days2  <<';
+  const play1 = gf1.play;
+  const play2 = gf2.play - rf.play;
+  const ratio = play2 / play1;
+  return ratio < 1 ? `faster: ${(ratio * 100).toFixed(0)}% of the first run's play time` : `SLOWER than the first run (${(ratio * 100).toFixed(0)}%)  <<`;
+}
+
+function printDays(days: DayRow[]): void {
+  console.log('PER DAY (end of the day)');
+  console.log(
+    `  ${lpad('day', 3)} ${lpad('run', 3)} ${lpad('cash', 8)} ${lpad('machines/s', 10)} ${lpad('earned/s', 9)} ${lpad('offline', 8)} ${lpad('net worth', 9)} ${lpad('power', 7)} ${lpad('dinos', 6)} ${lpad('species', 7)} ${lpad('dex', 7)} ${lpad('embers', 6)} ${lpad('played', 7)}`,
+  );
+  for (const d of days) {
+    console.log(
+      `  ${lpad(String(d.day), 3)} ${lpad(String(d.run), 3)} ${lpad(fmtCash(d.cash), 8)} ${lpad(fmtCash(d.machinePerSec), 10)} ${lpad(fmtCash(d.earnedPerPlaySec), 9)} ${lpad(fmtCash(d.offline), 8)} ${lpad(fmtCash(d.netWorth), 9)} ${lpad(Math.round(d.power).toLocaleString('en-US'), 7)} ${lpad(String(d.copies), 6)} ${lpad(String(d.species), 7)} ${lpad(`${d.found}/${DINO_COUNT}`, 7)} ${lpad(String(d.embers), 6)} ${lpad(`${d.playHours.toFixed(1)} h`, 7)}`,
+    );
+  }
+  console.log('  machines/s = what the plot makes per second at full speed (all multipliers); earned/s = cash earned');
+  console.log('  per second of play that day (hand mining, machines, monster cash; offline pay is the next column);');
+  console.log('  dinos = copies owned (levels), species = species owned, dex = species ever found.');
+}
+
+function printSpend(title: string, spend: Map<string, number>, top: number): void {
+  const total = [...spend.values()].reduce((s, v) => s + v, 0);
+  const rows = [...spend.entries()].sort((a, b) => b[1] - a[1]);
+  console.log(`${title} (total ${fmtCash(total)}; top ${Math.min(top, rows.length)} of ${rows.length})`);
+  for (const [name, v] of rows.slice(0, top)) {
+    console.log(`  ${pad(name, 28)} ${lpad(fmtCash(v), 9)} ${lpad(`${((v / Math.max(1, total)) * 100).toFixed(1)}%`, 6)}`);
+  }
+}
+
+function printStats(res: SimResult): void {
+  const s = res.stats;
+  console.log('ACTIVITY (both runs)');
+  console.log(
+    `  trips ${s.trips}, rocks broken ${s.rocks}, monsters killed ${s.kills}, knockouts ${s.knockouts}, wild dinos tamed ${s.tames}, ` +
+      `eruption runs ${s.craterRuns} (${s.magma} Magma Core), fossil pieces ${s.fossils}, crafted pieces ${s.crafted}, revives ${s.revives}, shop dinos ${s.shopBuys}`,
+  );
+  const share = (b: PowerBreakdown) => {
+    const tot = Math.max(1, b.fossil + b.tame + b.shop);
+    return `fossils ${((b.fossil / tot) * 100).toFixed(0)}%, wild tames ${((b.tame / tot) * 100).toFixed(0)}%, dino shop ${((b.shop / tot) * 100).toFixed(0)}%`;
+  };
+  const pj = res.powerAt.get('power_jungle');
+  const ps = res.powerAt.get('power_swamp');
+  console.log(
+    `  power from: ${share(res.powerBy)} (all)${pj ? `; at the Jungle gate: ${share(pj)}` : ''}${ps ? `; at the Swamp gate: ${share(ps)}` : ''}`,
+  );
+  if (res.milestones.has('reforge')) {
+    console.log(
+      `  Reforge at net worth ${fmtCash(res.reforgeNetWorth)} -> ${res.reforgeEmbers} Embers; Ember items: ${res.emberItems.length > 0 ? res.emberItems.join(', ') : 'none'}`,
+    );
+  }
+}
+
+function runOnce(cli: Cli, knobs: Knobs): { res: SimResult; ms: number } {
+  const t0 = Date.now();
+  const sim = new Sim(simOptions(cli, knobs));
+  const res = sim.runAll();
+  return { res, ms: Date.now() - t0 };
+}
+
+function report(cli: Cli): void {
+  const { res, ms } = runOnce(cli, cli.knobs);
+  const k = cli.knobs;
+  const starts = simOptions(cli, k).starts;
+  console.log(`Dwarfland week simulation  seed ${cli.seed}, plot ${cli.plot}, ${describeKnobs(k)}`);
+  console.log(
+    `Schedule: ${starts.length} x ${k.minutes} min a day, starting ${starts.map((h) => clock(h * 3600)).join(' and ')}; ` +
+      `machines earn ${(res.machineWeight).toFixed(2)}x per second of play counting offline pay; ` +
+      `swing ${(MINE_SWING_MS / 1000).toFixed(1)} s; ${k.others} other players in the crater. Simulated in ${(ms / 1000).toFixed(1)} s.`,
+  );
+  console.log(`Islands: Jungle gate ${ISLANDS.jungle.powerGate.toLocaleString('en-US')} power + ${fmtCash(ISLANDS.jungle.ticket)}, Swamp gate ${ISLANDS.swamp.powerGate.toLocaleString('en-US')} power + ${fmtCash(ISLANDS.swamp.ticket)}.`);
+  console.log('');
+  printTimeline(res, k);
+  console.log('');
+  printDays(res.days);
+  console.log('');
+  printSpend('TOP PURCHASES, RUN 1', res.spend1, 12);
+  if (res.spend2.size > 0) {
+    console.log('');
+    printSpend('TOP PURCHASES, RUN 2', res.spend2, 8);
+  }
+  console.log('');
+  printStats(res);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sweep
+// ---------------------------------------------------------------------------------------------
+
+function dayCell(m: Milestone | undefined): string {
+  if (!m) return '-';
+  // Day plus the share of that day's play already done, e.g. 3.4 = day 3, 40% into its play.
+  return `${m.day}.${Math.min(9, Math.floor((m.dayPlay / 60 / 90) * 10))}`;
+}
+
+function sweep(cli: Cli): void {
+  const sw = cli.sweep!;
+  const values = sw.values ?? defaultSweepValues(sw.key, cli.knobs);
+  const scale = SCALE_KNOBS.has(sw.key);
+  console.log(`SWEEP --${sw.flag}  (seed ${cli.seed}, other knobs: ${describeKnobs(cli.knobs)})`);
+  console.log('Cells: day.d = calendar day, d tenths into that day\'s play (90 min = 10); "-" = not reached.');
+  console.log(
+    `  ${lpad(sw.flag, 12)} ${SWEEP_COLS.map((c) => lpad(c.head, 6)).join(' ')} ${lpad('GF h', 6)} ${lpad('run2', 6)} ${lpad('run2 h', 6)} ${lpad('embers', 6)} ${lpad('secs', 5)}`,
+  );
+  for (const v of values) {
+    const knobs: Knobs = { ...cli.knobs, [sw.key]: v };
+    const { res, ms } = runOnce(cli, knobs);
+    const gf = res.milestones.get('grand_forge');
+    const rf = res.milestones.get('reforge');
+    const gf2 = res.milestones2.get('grand_forge');
+    const run2Days = gf2 && rf ? ((gf2.t - rf.t) / DAY_S).toFixed(1) : '-';
+    const run2Play = gf2 && rf ? ((gf2.play - rf.play) / 3600).toFixed(1) : '-';
+    const label = scale ? `x${v}` : v >= 1e5 ? fmt(v) : String(v);
+    console.log(
+      `  ${lpad(label, 12)} ${SWEEP_COLS.map((c) => lpad(dayCell(c.run === 1 ? res.milestones.get(c.key) : res.milestones2.get(c.key)), 6)).join(' ')} ${lpad(gf ? (gf.play / 3600).toFixed(1) : '-', 6)} ${lpad(run2Days, 6)} ${lpad(run2Play, 6)} ${lpad(String(res.reforgeEmbers), 6)} ${lpad((ms / 1000).toFixed(1), 5)}`,
+    );
+  }
+  console.log('  GF h = hours of play to the Grand Forge; run2 = days (and hours of play) from the Reforge to the second Grand Forge.');
+  // Leave the shared tables as they were.
+  applyKnobs(cli.knobs);
+}
+
+// ---------------------------------------------------------------------------------------------
+
+const cli = parseArgs(process.argv.slice(2));
+if (cli.sweep) sweep(cli);
+else report(cli);

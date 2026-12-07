@@ -11,6 +11,7 @@
  */
 import {
   CRATER_ROCK_RESPAWN_MS,
+  DISCOVER_COUNT,
   DINO_BY_ID,
   DINO_MAX_LEVEL,
   EMBER_ITEM_BY_ID,
@@ -53,6 +54,7 @@ import {
   incomeMultiplier,
   ingotValue,
   isDiscovered,
+  islandUnlocked,
   machineIncomePerSecond,
   netWorth,
   pickaxeDamage,
@@ -89,6 +91,7 @@ import {
   mobFossilPower,
   plotIncome,
   powerPerDust,
+  rockAccessible,
   rockFossilPower,
   walkSpeed,
   type AreaEstimate,
@@ -129,6 +132,13 @@ export const POLICY = {
   maxPowerValue: 120,
   /** A species never owned before (Dino-dex) is worth this many seconds of income on top of its power. */
   newSpecies: 120,
+  /**
+   * Discovering an ore (mining DISCOVER_COUNT by hand) that an upgrade needs, when everything else
+   * about that upgrade is in place and it costs at most `discoverWithin` seconds of income (or the
+   * cash in hand), is worth this many seconds of income.
+   */
+  discoverBonus: 300,
+  discoverWithin: 1800,
   /** Comfort items (borders, auto-collector, weapons, saddles) are bought once they cost at most this many seconds of income... */
   utilitySeconds: 120,
   /** ...and at most this share of cash. Same cash cap for dino shop purchases. */
@@ -137,12 +147,18 @@ export const POLICY = {
   emberOrder: ['head_start', 'ember_anvil', 'ember_bellows', 'memory_stone', 'lucky_pick'] as string[],
 };
 
+/** Mean seconds one other player takes to tame a wild dino standing on its spot (see Sim.claimDelay). */
+export const WILD_CLAIM_S = 600;
+
 const UTILITY = new Set(['borders', 'auto_collector', 'war_hammer', 'crossbow', 'saddle_workshop']);
 const DROPPERS = UPGRADES.filter((u) => u.dropperOre).map((u) => u.id);
 
 // ---------------------------------------------------------------------------------------------
 // Output records
 // ---------------------------------------------------------------------------------------------
+
+export type PowerSource = 'fossil' | 'tame' | 'shop';
+export type PowerBreakdown = Record<PowerSource, number>;
 
 export interface Milestone {
   key: string;
@@ -201,26 +217,47 @@ export interface SimResult {
   playPerDay: number;
   machineWeight: number;
   stats: Record<string, number>;
+  /** Power gained from each source (both runs), and the same when each island's power gate was met. */
+  powerBy: PowerBreakdown;
+  powerAt: Map<string, PowerBreakdown>;
 }
 
 interface WildSpot {
   species: string;
   /** Sim time it is (back) on its spot. */
   at: number;
+  /** Sim time another player tames it, if the simulated player hasn't by then (Infinity = never). */
+  claimAt: number;
 }
 
 type Target =
   | { kind: 'rock'; index: number; walk: number; wait: number; guards: string[]; score: number }
   | { kind: 'wild'; spot: number; walk: number; wait: number; score: number };
 
+/** One purchase: an upgrade on the plot, or a boat ticket. */
+type Step = { kind: 'upgrade'; id: string } | { kind: 'ticket'; island: IslandId };
+
+/**
+ * A purchase plan the greedy policy compares: one upgrade, or an upgrade together with the
+ * prerequisites it still needs (conveyor, the dropper before a multiplier, a boat ticket) and the
+ * furnace upgrades that keep new droppers from clogging the furnace. Steps are in buying order.
+ */
 interface Candidate {
-  id: string;
   name: string;
+  steps: Step[];
   price: number;
+  /** Extra income per second of play once every step is bought. */
   delta: number;
-  kind: 'upgrade' | 'ticket';
-  /** For a bundled conveyor: the dropper it was valued with. */
-  buyId: string;
+}
+
+function stepPrice(s: Step): number {
+  return s.kind === 'ticket' ? ISLANDS[s.island].ticket : UPGRADE_BY_ID.get(s.id)!.price;
+}
+function stepName(s: Step): string {
+  return s.kind === 'ticket' ? `Boat ticket: ${ISLANDS[s.island].name}` : UPGRADE_BY_ID.get(s.id)!.name;
+}
+function stepKey(s: Step): string {
+  return s.kind === 'ticket' ? `ticket_${s.island}` : s.id;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -284,6 +321,8 @@ export class Sim {
   private lambda = 0;
   private newSpeciesValue = 0;
   private saving: Candidate | null = null;
+  /** Ores worth mining by hand to discover them: cash value per unit mined (refreshed with the rates). */
+  private discover = new Map<OreId, number>();
 
   // Records
   run = 1;
@@ -296,6 +335,8 @@ export class Sim {
   private reforgeEmbers = 0;
   private reforgeNetWorth = 0;
   private offlineToday = 0;
+  private readonly powerBy: PowerBreakdown = { fossil: 0, tame: 0, shop: 0 };
+  private readonly powerAt = new Map<string, PowerBreakdown>();
   readonly machineWeight: number;
   private readonly counters: Record<string, number> = {
     trips: 0,
@@ -322,7 +363,7 @@ export class Sim {
     this.rFossil = seededRandom(o.seed * 7919 + 1);
     this.rMob = seededRandom(o.seed * 7919 + 2);
     this.rWild = seededRandom(o.seed * 7919 + 3);
-    this.wild = WILD_SPAWNS.map((w) => ({ species: rollWildSpecies(w.island, this.rWild), at: 0 }));
+    this.wild = WILD_SPAWNS.map((w) => ({ species: rollWildSpecies(w.island, this.rWild), at: 0, claimAt: this.claimDelay() }));
     this.stats = combatStats(this.owned, this.squad, this.dinos);
     this.hpAfter = this.stats.maxHp;
     this.machineWeight = this.computeMachineWeight();
@@ -359,6 +400,8 @@ export class Sim {
       playPerDay: this.o.starts.length * this.k.minutes * 60,
       machineWeight: this.machineWeight,
       stats: { ...this.counters },
+      powerBy: { ...this.powerBy },
+      powerAt: this.powerAt,
     };
   }
 
@@ -551,8 +594,10 @@ export class Sim {
   // -------------------------------------------------------------------------------------------
 
   /** After any dino gain: power, Dino-dex, income multiplier, milestones. */
-  private gainedDino(id: string): void {
+  private gainedDino(id: string, source: PowerSource): void {
+    const before = this.power;
     this.power = totalPower(this.dinos.entries());
+    this.powerBy[source] += this.power - before;
     if (!this.found.includes(id)) this.found.push(id);
     this.updateIncomeMult();
     this.hit('first_dino');
@@ -560,6 +605,8 @@ export class Sim {
     if (rarity === 'epic') this.hit('first_epic');
     if (rarity === 'legendary') this.hit('first_legendary');
     if (rarity === 'mythic') this.hit('first_mythic');
+    if (this.power >= ISLANDS.jungle.powerGate && !this.milestones.has('power_jungle')) this.powerAt.set('power_jungle', { ...this.powerBy });
+    if (this.power >= ISLANDS.swamp.powerGate && !this.milestones.has('power_swamp')) this.powerAt.set('power_swamp', { ...this.powerBy });
     if (this.power >= ISLANDS.jungle.powerGate) this.hit('power_jungle');
     if (this.power >= ISLANDS.swamp.powerGate) this.hit('power_swamp');
     if (!REGIONS[this.pos.region] || REGIONS[this.pos.region].kind !== 'mine') this.setSquad();
@@ -603,7 +650,7 @@ export class Sim {
           did = true;
           this.counters.revives!++;
           this.log(`revived ${DINO_BY_ID.get(id)?.name} (${DINO_BY_ID.get(id)?.rarity}) level ${res.value}`);
-          this.gainedDino(id);
+          this.gainedDino(id, 'fossil');
         }
       }
     };
@@ -667,7 +714,7 @@ export class Sim {
       this.counters.shopBuys!++;
       this.spent(`Dino shop (${DINO_BY_ID.get(id)?.rarity})`, res.value.price);
       this.log(`shop: bought ${DINO_BY_ID.get(id)?.name} (${DINO_BY_ID.get(id)?.rarity}) for ${fmt(res.value.price)}`);
-      this.gainedDino(id);
+      this.gainedDino(id, 'shop');
     }
     this.advance(walk / this.tools().surfSpeed);
   }
@@ -737,52 +784,113 @@ export class Sim {
     }
     this.lambda = lambda;
     this.newSpeciesValue = this.R * POLICY.newSpecies;
+    this.refreshDiscovery();
+  }
+
+  /** Ores an upgrade is waiting on (POLICY.discoverBonus): worth a bonus per unit mined by hand. */
+  private refreshDiscovery(): void {
+    this.discover.clear();
+    const tier = pickaxeTier(this.owned);
+    for (const u of UPGRADES) {
+      const ore = u.requiresDiscovered;
+      if (!ore || this.ownedSet.has(u.id) || isDiscovered(ore, this.mined)) continue;
+      if (ORES[ore].pickaxeTier > tier || !islandUnlocked(u.requiresIsland, this.islands)) continue;
+      if (!u.requires.every((r) => this.ownedSet.has(r))) continue;
+      if (u.price > Math.max(this.cash, this.R * POLICY.discoverWithin)) continue;
+      const left = Math.max(1, DISCOVER_COUNT - (this.mined[ore] ?? 0));
+      this.discover.set(ore, Math.max(this.discover.get(ore) ?? 0, (this.R * POLICY.discoverBonus) / left));
+    }
+  }
+
+  /** Discovery bonus for `units` of `ore` mined by hand now. */
+  private discoveryValue(ore: OreId, units: number): number {
+    const per = this.discover.get(ore);
+    if (!per) return 0;
+    return per * Math.max(0, Math.min(units, DISCOVER_COUNT - (this.mined[ore] ?? 0)));
   }
 
   // -------------------------------------------------------------------------------------------
   // Buying
   // -------------------------------------------------------------------------------------------
 
+  /** Is upgrade `id` buyable (cash aside) with these upgrades and islands? */
+  private open(id: string, owned: ReadonlySet<string>, islands: readonly string[]): boolean {
+    return buyRefusal(id, owned, this.mined, Infinity, islands) === null;
+  }
+
+  /**
+   * Every plan worth comparing: each buyable upgrade, with the prerequisites it still needs that can
+   * be bought right away, optionally with the next one or two furnace upgrades when the plan adds a
+   * dropper; and each boat ticket whose power gate is met, alone or with an upgrade it unlocks.
+   */
   private candidates(): Candidate[] {
     const base = this.incomeOf(this.owned);
     const out: Candidate[] = [];
-    for (const u of visibleUpgrades(this.ownedSet, this.islands)) {
-      if (u.requiresDiscovered && !isDiscovered(u.requiresDiscovered, this.mined)) continue;
-      if (u.id === 'conveyor') {
-        // The conveyor earns nothing alone: value it with the cheapest dropper it opens.
-        const d = UPGRADES.filter(
-          (x) => x.dropperOre && x.requires.length === 1 && x.requires[0] === 'conveyor' && !this.ownedSet.has(x.id) && (!x.requiresDiscovered || isDiscovered(x.requiresDiscovered, this.mined)) && buyRefusal(x.id, new Set([...this.ownedSet, 'conveyor']), this.mined, Infinity, this.islands) === null,
-        ).sort((a, b) => a.price - b.price)[0];
-        if (!d) continue;
-        const delta = this.incomeOf([...this.owned, u.id, d.id]) - base;
-        out.push({ id: u.id, name: u.name, price: u.price + d.price, delta, kind: 'upgrade', buyId: u.id });
-        continue;
-      }
-      const delta = this.incomeOf([...this.owned, u.id]) - base;
-      out.push({ id: u.id, name: u.name, price: u.price, delta, kind: 'upgrade', buyId: u.id });
-    }
+    const seen = new Set<string>();
+    const add = (steps: Step[], islands: readonly string[]) => {
+      const key = steps.map(stepKey).join('+');
+      if (seen.has(key)) return;
+      seen.add(key);
+      const owned = [...this.owned];
+      for (const s of steps) if (s.kind === 'upgrade') owned.push(s.id);
+      const delta = this.incomeOf(owned, islands) - base;
+      out.push({ name: stepName(steps[steps.length - 1]!), steps, price: steps.reduce((p, s) => p + stepPrice(s), 0), delta });
+    };
+    const fronts: { pre: Step[]; island: IslandId | null; islands: readonly string[] }[] = [{ pre: [], island: null, islands: this.islands }];
     for (const island of ['jungle', 'swamp'] as IslandId[]) {
       if (this.islands.includes(island) || this.power < ISLANDS[island].powerGate) continue;
-      const delta = this.incomeOf(this.owned, [...this.islands, island]) - base;
-      out.push({ id: `ticket_${island}`, name: `Boat ticket: ${ISLANDS[island].name}`, price: ISLANDS[island].ticket, delta, kind: 'ticket', buyId: island });
+      fronts.push({ pre: [{ kind: 'ticket', island }], island, islands: [...this.islands, island] });
+    }
+    for (const { pre, island, islands } of fronts) {
+      if (island) add(pre, islands);
+      for (const x of UPGRADES) {
+        if (this.ownedSet.has(x.id)) continue;
+        if (island && x.requiresIsland !== island) continue;
+        const set = new Set(this.ownedSet);
+        const ids: string[] = [];
+        let ok = true;
+        for (const r of x.requires) {
+          if (set.has(r)) continue;
+          if (!this.open(r, set, islands)) {
+            ok = false;
+            break;
+          }
+          ids.push(r);
+          set.add(r);
+        }
+        if (!ok || !this.open(x.id, set, islands)) continue;
+        ids.push(x.id);
+        set.add(x.id);
+        add([...pre, ...ids.map((id): Step => ({ kind: 'upgrade', id }))], islands);
+        if (!ids.some((id) => UPGRADE_BY_ID.get(id)!.dropperOre)) continue;
+        // The same with the next furnace upgrades bought first.
+        for (let n = 0; n < 2; n++) {
+          const f = UPGRADES.find((u) => u.smeltRate !== undefined && !set.has(u.id) && this.open(u.id, set, islands));
+          if (!f) break;
+          set.add(f.id);
+          ids.unshift(f.id);
+          add([...pre, ...ids.map((id): Step => ({ kind: 'upgrade', id }))], islands);
+        }
+      }
     }
     return out;
   }
 
   private buyUpgrades(): void {
     this.saving = null;
-    for (let guard = 0; guard < 60; guard++) {
+    for (let guard = 0; guard < 80; guard++) {
       const cands = this.candidates();
+      const single = (c: Candidate) => (c.steps.length === 1 && c.steps[0]!.kind === 'upgrade' ? c.steps[0]!.id : null);
       // 1. The Grand Forge as soon as it can be bought.
-      const forge = cands.find((c) => c.id === 'grand_forge');
+      const forge = cands.find((c) => single(c) === 'grand_forge');
       if (forge && this.cash >= forge.price) {
-        this.buy(forge);
+        this.buyPlan(forge);
         continue;
       }
       // 2. Comfort items once they are cheap.
-      const util = cands.find((c) => UTILITY.has(c.id) && c.price <= this.cash * POLICY.cashShare && c.price <= this.R * POLICY.utilitySeconds);
+      const util = cands.find((c) => UTILITY.has(single(c) ?? '') && c.price <= this.cash * POLICY.cashShare && c.price <= this.R * POLICY.utilitySeconds);
       if (util) {
-        this.buy(util);
+        this.buyPlan(util);
         continue;
       }
       // 3. Greedy: least (time to afford + payback time).
@@ -797,43 +905,71 @@ export class Sim {
         }
       }
       if (!best) return;
-      const price = best.kind === 'upgrade' ? UPGRADE_BY_ID.get(best.buyId)!.price : best.price;
-      if (this.cash >= price) {
-        this.buy(best);
+      if (this.cash >= best.price) {
+        this.buyPlan(best);
         continue;
       }
+      // Can't afford the whole plan yet: buy its first steps now if that doesn't lower income.
+      if (this.buyPrefix(best)) continue;
       this.saving = best;
       return;
     }
   }
 
-  private buy(c: Candidate): void {
-    if (c.kind === 'ticket') {
-      const island = c.buyId as IslandId;
-      this.cash -= c.price;
-      this.islands.push(island);
-      this.spent(c.name, c.price);
-      this.log(`bought ${c.name} for ${fmt(c.price)}`);
-      this.hit(`ticket_${island}`);
-      this.refreshRates();
+  /** Buys the plan's leading steps that are affordable and don't lower income on their own. */
+  private buyPrefix(c: Candidate): boolean {
+    let cash = this.cash;
+    const owned = [...this.owned];
+    const islands = [...this.islands];
+    const base = this.incomeOf(this.owned);
+    let n = 0;
+    for (const s of c.steps) {
+      cash -= stepPrice(s);
+      if (cash < 0) break;
+      if (s.kind === 'upgrade') owned.push(s.id);
+      else islands.push(s.island);
+      if (this.incomeOf(owned, islands) < base - 1e-9) break;
+      n++;
+    }
+    if (n === 0) return false;
+    const steps = c.steps.slice(0, n);
+    this.buyPlan({ name: `${stepName(steps[steps.length - 1]!)}, toward ${c.name}`, steps, price: steps.reduce((p, s) => p + stepPrice(s), 0), delta: c.delta });
+    return true;
+  }
+
+  private buyPlan(c: Candidate): void {
+    const why = c.steps.length > 1 ? ` (plan: ${c.steps.map(stepName).join(' + ')})` : '';
+    this.log(`buying ${c.name} for ${fmt(c.price)}, payback ${(c.price / Math.max(1e-9, c.delta)).toFixed(0)} s${why}`);
+    for (const s of c.steps) this.buyStep(s);
+    this.refreshStats();
+    this.refreshRates();
+  }
+
+  private buyStep(s: Step): void {
+    if (s.kind === 'ticket') {
+      const price = ISLANDS[s.island].ticket;
+      if (this.islands.includes(s.island) || this.cash < price || this.power < ISLANDS[s.island].powerGate) return;
+      this.cash -= price;
+      this.islands.push(s.island);
+      this.spent(stepName(s), price);
+      this.log(`bought ${stepName(s)} for ${fmt(price)}`);
+      this.hit(`ticket_${s.island}`);
       return;
     }
-    const u: UpgradeDef = UPGRADE_BY_ID.get(c.buyId)!;
+    const u: UpgradeDef = UPGRADE_BY_ID.get(s.id)!;
     if (buyRefusal(u.id, this.ownedSet, this.mined, this.cash, this.islands) !== null) return;
     this.cash -= u.price;
     this.owned.push(u.id);
     this.ownedSet.add(u.id);
     this.spent(u.name, u.price);
     this.advance(TIMING.buy);
-    this.log(`bought ${u.name} for ${fmt(u.price)} (payback ${(c.price / Math.max(1e-9, c.delta)).toFixed(0)} s)`);
+    this.log(`bought ${u.name} for ${fmt(u.price)}`);
     if (u.dropperOre) this.hit('first_dropper');
     if (u.id === 'borders') this.hit('borders');
     if (u.id === 'saddle_workshop') this.hit('saddle_workshop');
     if (u.id === 'enchanter') this.hit('enchanter');
     if (u.reforge) this.hit('grand_forge');
     if (DROPPERS.every((id) => this.ownedSet.has(id))) this.hit('all_droppers');
-    this.refreshStats();
-    this.refreshRates();
   }
 
   // -------------------------------------------------------------------------------------------
@@ -934,7 +1070,7 @@ export class Sim {
       let wildV = 0;
       let wildT = 0;
       for (const i of a.wild) {
-        const w = this.wild[i]!;
+        const w = this.wildSpot(i);
         if (w.at > this.t + travel) continue;
         const v = this.dinoValue(w.species);
         if (v <= 0) continue;
@@ -943,8 +1079,18 @@ export class Sim {
         wildV += v;
         wildT += r.time + 6;
       }
-      if (!e && wildV <= 0) continue;
-      const score = (rate * T + wildV) / (T + wildT + (e ? 0 : 2 * travel));
+      // Ores waiting to be discovered that this area has (and that it can reach safely).
+      let discV = 0;
+      let discT = 0;
+      for (const ore of this.discover.keys()) {
+        const def = ORES[ore];
+        if (!a.rocks.some((r) => rockLayout(r.index).ore === ore && rockAccessible(r, this.stats))) continue;
+        const left = DISCOVER_COUNT - (this.mined[ore] ?? 0);
+        discV += this.discoveryValue(ore, left);
+        discT += Math.ceil(left / def.yield) * (Math.ceil(def.rockHp / tools.dmg) * TIMING.swing + TIMING.perRock + 3);
+      }
+      if (!e && wildV <= 0 && discV <= 0) continue;
+      const score = (rate * T + wildV + discV) / (T + wildT + discT + (e ? 0 : 2 * travel));
       if (score > bestScore) {
         bestScore = score;
         best = a;
@@ -1010,7 +1156,10 @@ export class Sim {
   }
 
   private trip(a: AreaDef, deadline: number): void {
-    this.log(`trip: ${AREA_NAMES[a.id]}`);
+    const t0 = this.t;
+    const c0 = { ...this.counters };
+    const ore0 = totalOf(this.carried);
+    const earned0 = this.earned;
     this.travelTo(a);
     const start = this.t;
     const backBy = deadline - this.travelTime(a, this.tools()) - 10;
@@ -1031,14 +1180,20 @@ export class Sim {
       this.doTarget(a, target);
     }
     if (this.t < this.sessionEnd) this.returnHome();
+    if (this.o.trace) {
+      const d = (k: string) => this.counters[k]! - c0[k]!;
+      this.log(
+        `trip: ${AREA_NAMES[a.id]} ${(this.t - t0).toFixed(0)} s: ${d('rocks')} rocks, ${totalOf(this.carried) - ore0} ore, ` +
+          `${d('kills')} kills (${fmt(this.earned - earned0)} incl. plot), ${d('tames')} tamed, ${d('fossils')} fossils${d('knockouts') ? ', KNOCKED OUT' : ''}`,
+      );
+    }
   }
 
   /** Mid-trip: head home when the purchase being saved for is affordable (cash, or cash + vault). */
   private shouldGoBuy(): boolean {
     if (!this.saving) return false;
     this.flushProd();
-    const price = this.saving.kind === 'upgrade' ? UPGRADE_BY_ID.get(this.saving.buyId)!.price : this.saving.price;
-    return this.cash + this.vault >= price;
+    return this.cash + this.vault >= this.saving.price;
   }
 
   private nextRespawnIn(a: AreaDef): number | null {
@@ -1086,13 +1241,14 @@ export class Sim {
         }
         const mineT = Math.ceil(def.rockHp / dmg) * TIMING.swing + TIMING.perRock;
         const gained = Math.min(def.yield, room);
-        const value = gained * ingotValue(lay.ore, this.owned, im) + this.lambda * rockFossilPower(lay.ore, luck) + loot;
+        const value =
+          gained * ingotValue(lay.ore, this.owned, im) + this.lambda * rockFossilPower(lay.ore, luck) + loot + this.discoveryValue(lay.ore, gained);
         const score = value / (walk + wait + fightT + mineT);
         if (!best || score > best.score) best = { kind: 'rock', index: r.index, walk, wait, guards, score };
       }
     }
     for (const i of a.wild) {
-      const w = this.wild[i]!;
+      const w = this.wildSpot(i);
       if (w.at > this.t) continue;
       const v = this.dinoValue(w.species);
       if (v <= 0) continue;
@@ -1175,8 +1331,31 @@ export class Sim {
     this.pos = a.kind === 'mine' ? a.entry : a.island === 'volcano' ? this.home : POINTS.arrive[a.island as 'jungle' | 'swamp'];
   }
 
+  /**
+   * APPROXIMATION (other players): `others` other players tame wild dinos too. A standing wild dino
+   * is tamed by one of them after an exponential time with mean WILD_CLAIM_S / others, unless the
+   * simulated player gets to it first; its spot then refills after the island's WILD_RESPAWN_MS.
+   */
+  private claimDelay(): number {
+    const n = Math.max(0, Math.round(this.k.others));
+    return n > 0 ? -Math.log(1 - this.rWild()) * (WILD_CLAIM_S / n) : Infinity;
+  }
+
+  /** Wild spot `i`, with what other players did to it up to now applied. */
+  private wildSpot(i: number): WildSpot {
+    const w = this.wild[i]!;
+    const island = WILD_SPAWNS[i]!.island;
+    for (let guard = 0; guard < 1000 && w.claimAt <= this.t; guard++) {
+      w.at = w.claimAt + WILD_RESPAWN_MS[island] / 1000;
+      w.species = rollWildSpecies(island, this.rWild);
+      w.claimAt = w.at + this.claimDelay();
+    }
+    return w;
+  }
+
   private tame(a: AreaDef, spot: number): void {
-    const w = this.wild[spot]!;
+    const w = this.wildSpot(spot);
+    if (w.at > this.t) return; // someone else got there first
     const def = wildDinoDef(w.species, a.island);
     const r = fight([def], this.stats, this.hpAt(this.t));
     this.advance(r.time);
@@ -1185,9 +1364,10 @@ export class Sim {
     const res = applyTame(this, w.species);
     this.counters.tames!++;
     this.log(`tamed wild ${DINO_BY_ID.get(w.species)?.name} (${DINO_BY_ID.get(w.species)?.rarity}) -> ${res.kind}`);
-    this.gainedDino(w.species);
+    this.gainedDino(w.species, 'tame');
     w.at = this.t + WILD_RESPAWN_MS[a.island] / 1000;
     w.species = rollWildSpecies(a.island, this.rWild);
+    w.claimAt = w.at + this.claimDelay();
   }
 
   // -------------------------------------------------------------------------------------------
