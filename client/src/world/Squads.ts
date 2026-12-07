@@ -3,6 +3,7 @@ import { DINO_BY_ID, dinoLevel } from '@qztycoon/shared';
 import { DinoRig } from '../entities/dino/DinoModel';
 import { formationOffset } from '../logic/combat';
 import { lod, lodD2 } from '../logic/lod';
+import { hitStyle, lungeFrame, styleSpec, type LungeFrame, type StyleSpec } from '../logic/squadStyle';
 
 export interface OwnerPose {
   x: number;
@@ -12,7 +13,6 @@ export interface OwnerPose {
 
 const FOLLOW_MAX_SPEED = 13;
 const TELEPORT_DIST = 24;
-const LUNGE_S = 0.7;
 const WIGGLE_S = 0.45;
 const CELEBRATE_S = 1.1;
 
@@ -22,7 +22,11 @@ class Member {
   heading = 0;
   phase = 0;
   walk = 0;
-  lungeT = 0;
+  /** The attack in progress: its style, seconds elapsed, the target point, and what to do when it lands. */
+  atk: StyleSpec | null = null;
+  atkT = 0;
+  atkFired = false;
+  atkDone: (() => void) | null = null;
   lungeX = 0;
   lungeZ = 0;
   wiggleT = 0;
@@ -50,6 +54,15 @@ interface Runaway {
 }
 
 const _off = { x: 0, z: 0 };
+const _lf: LungeFrame = { reach: 0, y: 0, hop: 0, rear: 0, walk: 0 };
+
+/** A squad dino's strike landed (its style, world position of the target and of the dino's follow spot, owner id). */
+export interface ImpactInfo {
+  owner: string;
+  style: StyleSpec['style'];
+  x: number;
+  z: number;
+}
 
 /**
  * Squad dinos that follow their owner in a loose arc, lunge at whatever the owner is fighting and
@@ -84,6 +97,7 @@ export class Squads {
       const def = DINO_BY_ID.get(id);
       if (!def) continue;
       const rig = new DinoRig(def, level);
+      rig.root.rotation.order = 'YXZ';
       rig.root.visible = e.visible;
       this.group.add(rig.root);
       keep.push(new Member(id, rig, copies(id)));
@@ -112,17 +126,41 @@ export class Squads {
     }
   }
 
-  /** `dino` lunges at a target point; the others wiggle. */
-  lunge(owner: string, dino: string | undefined, tx: number, tz: number): void {
+  /** Called once when a strike lands (thump, dust, camera nudge). */
+  onImpact: ((i: ImpactInfo) => void) | null = null;
+
+  /**
+   * `dino` strikes a target point in its own style (see logic/squadStyle.ts); the others wiggle. `landed` runs when the strike
+   * connects (hit sparks, numbers, sound). Returns false when that dino is not here, so the caller shows its effects at once.
+   */
+  lunge(owner: string, dino: string | undefined, tx: number, tz: number, landed?: () => void): boolean {
     const e = this.entries.get(owner);
-    if (!e) return;
+    if (!e || !e.visible) return false;
+    let started = false;
     for (const m of e.members) {
       if (m.id === dino) {
-        m.lungeT = LUNGE_S;
+        this.finishStrike(owner, m, true);
+        m.atk = styleSpec(hitStyle(dino));
+        m.atkT = 0;
+        m.atkFired = false;
+        m.atkDone = landed ?? null;
         m.lungeX = tx;
         m.lungeZ = tz;
+        started = true;
       } else m.wiggleT = WIGGLE_S;
     }
+    return started;
+  }
+
+  /** Run the "landed" hook of a strike that is cut short or finishes. */
+  private finishStrike(owner: string, m: Member, restart: boolean): void {
+    if (m.atk && !m.atkFired) {
+      m.atkFired = true;
+      m.atkDone?.();
+      this.onImpact?.({ owner, style: m.atk.style, x: m.lungeX, z: m.lungeZ });
+    }
+    if (!restart) m.atk = null;
+    m.atkDone = null;
   }
 
   /** Happy hops after a kill. */
@@ -177,7 +215,10 @@ export class Squads {
       if (!e.visible) continue;
       const pose = poseOf(owner);
       if (!pose) {
-        for (const m of e.members) m.rig.root.visible = false;
+        for (const m of e.members) {
+          m.rig.root.visible = false;
+          if (m.atk) this.finishStrike(owner, m, false);
+        }
         continue;
       }
       const n = e.members.length;
@@ -214,21 +255,27 @@ export class Squads {
         let faceX = moveX;
         let faceZ = moveZ;
         let walk = Math.min(1, actual / 5);
-        if (m.lungeT > 0) {
-          m.lungeT = Math.max(0, m.lungeT - dt);
-          const k = 1 - m.lungeT / LUNGE_S;
-          // Dash out fast, bite, and come back.
-          const b = k < 0.4 ? k / 0.4 : 1 - (k - 0.4) / 0.6;
+        let py = 0;
+        let rear = 0;
+        if (m.atk) {
+          const spec = m.atk;
+          m.atkT += dt;
+          const k = m.atkT / spec.total;
+          lungeFrame(spec, k, _lf);
+          if (!m.atkFired && k >= spec.impact) this.finishStrike(owner, m, true);
           const tx = m.lungeX;
           const tz = m.lungeZ;
           const len = Math.hypot(tx - m.x, tz - m.z) || 1;
-          const reach = Math.max(0, len - 1.2);
-          px = m.x + ((tx - m.x) / len) * reach * b;
-          pz = m.z + ((tz - m.z) / len) * reach * b;
+          const reach = Math.max(0, len - spec.stopShort) * _lf.reach;
+          px = m.x + ((tx - m.x) / len) * reach;
+          pz = m.z + ((tz - m.z) / len) * reach;
           faceX = tx - m.x;
           faceZ = tz - m.z;
-          hop = Math.sin(Math.min(1, k * 2.2) * Math.PI) * 0.45;
-          walk = 1;
+          hop = _lf.hop;
+          py = _lf.y;
+          rear = _lf.rear;
+          walk = _lf.walk;
+          if (k >= 1) this.finishStrike(owner, m, false);
         } else if (m.wiggleT > 0) {
           m.wiggleT = Math.max(0, m.wiggleT - dt);
           hop = Math.abs(Math.sin((1 - m.wiggleT / WIGGLE_S) * Math.PI * 2)) * 0.22;
@@ -248,9 +295,10 @@ export class Squads {
           m.heading += d * (1 - Math.exp(-dt * 4));
         }
         m.walk += (walk - m.walk) * (1 - Math.exp(-dt * 12));
-        m.phase += (actual + (m.lungeT > 0 ? 6 : 0)) * dt * 1.8;
-        m.rig.root.position.set(px, 0, pz);
+        m.phase += (actual + (m.atk ? (m.atk.style === 'quick' ? 12 : 6) : 0)) * dt * 1.8;
+        m.rig.root.position.set(px, py, pz);
         m.rig.root.rotation.y = m.heading;
+        m.rig.root.rotation.x = -rear * 0.4;
         m.rig.lod(lodD2(m.x, m.z), lod.dinoDist);
         m.rig.pose({ walk: m.walk, phase: m.phase, time: time + i, look: 0, hop });
       }
