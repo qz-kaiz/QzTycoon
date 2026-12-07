@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ISLANDS, REGION_IDS, REGIONS, buyRefusal, rockLayout, ROCK_COUNT, visibleUpgrades, wildDinoDef, DINOS } from '@qztycoon/shared';
 import { cheapestAffordable } from './econ';
 import {
+  arrivalYaw,
   groupVisibility,
   inViewerRegion,
   nextGoal,
@@ -134,5 +135,17 @@ describe('island-gated upgrades', () => {
     // Only rich enough for island things: without the island there is nothing to point at beyond base upgrades.
     const rich = cheapestAffordable(new Set(['pickaxe_2', 'backpack_2', 'furnace_2']), {}, 600_000, ['jungle']);
     expect(rich).not.toBeNull();
+  });
+});
+
+describe('arrivalYaw', () => {
+  it('faces the island after a boat landing and away from it after a cave', () => {
+    const d = ISLANDS.jungle.arrive;
+    const toward = arrivalYaw('jungle', d.x, d.z, 'boat');
+    const away = arrivalYaw('jungle', d.x, d.z, 'portal');
+    expect(Math.abs(Math.abs(toward - away) - Math.PI)).toBeLessThan(1e-9);
+  });
+  it('is 0 inside mines', () => {
+    expect(arrivalYaw('swamp_mine', 3000, 400, 'portal')).toBe(0);
   });
 });

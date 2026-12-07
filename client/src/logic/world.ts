@@ -1,6 +1,7 @@
 import {
   DINO_BY_ID,
   ISLANDS,
+  ISLAND_CENTERS,
   ISLAND_IDS,
   ISLAND_REGIONS,
   RARITY_INFO,
@@ -193,4 +194,20 @@ export function tamedBanner(name: string, level: number, dust: number | undefine
 /** The island whose surface a region is (for sun and fog), by region. */
 export function surfaceOf(island: IslandId): RegionId {
   return ISLAND_REGIONS[island].surface;
+}
+
+/**
+ * Which way the player faces after a teleport: toward the island on a boat landing, away from the
+ * island centre when stepping out of a cave onto a surface, and down the mine's long axis (+z)
+ * when entering a mine.
+ */
+export function arrivalYaw(region: RegionId | string, x: number, z: number, via: 'portal' | 'boat' | 'respawn' | undefined): number {
+  if (!isRegionId(region)) return 0;
+  const def = REGIONS[region];
+  if (def.kind === 'mine') return 0;
+  const c = ISLAND_CENTERS[def.island];
+  const dx = x - c.x;
+  const dz = z - c.z;
+  if (dx === 0 && dz === 0) return 0;
+  return via === 'boat' ? Math.atan2(-dx, -dz) : Math.atan2(dx, dz);
 }
