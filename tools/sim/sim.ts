@@ -519,6 +519,7 @@ export class Sim {
         savedAt: EPOCH_MS + this.savedAt * 1000,
         now: EPOCH_MS + this.t * 1000,
       });
+      // The --offline knob rescales the real pay (offlineEarnings in shared/src/endgame.ts is linear in OFFLINE_RATE).
       const cash = Math.floor(pay.cash * (this.k.offline / OFFLINE_RATE));
       if (cash > 0) {
         this.earn(cash);
@@ -1015,7 +1016,10 @@ export class Sim {
     return pickaxeTier(this.owned) >= ORES.magma_core.pickaxeTier;
   }
 
-  /** The current or next open crater window (sim seconds). */
+  /**
+   * The current or next open crater window (sim seconds). Same schedule as eruptionAt in
+   * shared/src/eruption.ts: the open phase is the last ERUPTION_OPEN_MS of each cycle.
+   */
   private eruptionWindow(): { open: number; close: number } {
     const ms = EPOCH_MS + this.t * 1000;
     const cycle = Math.floor(ms / ERUPTION_INTERVAL_MS);
@@ -1489,6 +1493,7 @@ export class Sim {
       emberItems: this.emberItems,
       bestNetWorth: this.bestNetWorth,
     });
+    // With --embers set, embersForReforge (shared/src/endgame.ts) with that scale instead of EMBER_SCALE.
     const gained = this.k.embers === EMBER_SCALE ? plan.gained : Math.floor(this.k.embers * Math.sqrt(Math.max(0, plan.netWorth) / 1e9));
     this.reforgeEmbers = gained;
     this.reforgeNetWorth = plan.netWorth;
