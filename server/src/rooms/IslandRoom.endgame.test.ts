@@ -479,6 +479,22 @@ describe('offline earnings and stats (room)', () => {
     expect(old.st.cash).toBe(100);
   });
 
+  it('saves right after paying offline earnings, so a crash before the next sweep cannot pay the same time twice', async () => {
+    const { room, clock, sent } = await newRoom();
+    const p = await joinWith(room, 'CrashProof', { ...machines, plot: 4, savedAt: clock.now - 2 * hour });
+    const wb = sent.find((s) => s.to === p.c.sessionId && s.type === S2C.WELCOME_BACK)!;
+    expect(wb.msg.cash).toBeGreaterThan(0);
+    // No leave, no 30 s sweep: the save in the store already holds the pay and the new time.
+    const saved = await untilAsync(async () => {
+      const s = await auth.store.load(p.accountId);
+      return s && s.savedAt === clock.now ? s : undefined;
+    });
+    expect(saved).toBeDefined();
+    expect(saved!.cash).toBe(100 + wb.msg.cash);
+    // A "restart" that loads this save pays almost nothing more.
+    expect(saved!.savedAt).toBe(clock.now);
+  });
+
   it('counts earned cash, best net worth and the leaderboard week in the save; a released plot carries its release time', async () => {
     const { room, clock } = await newRoom();
     clock.now -= 3 * 3_600_000;

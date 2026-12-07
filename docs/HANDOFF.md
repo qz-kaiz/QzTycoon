@@ -127,7 +127,7 @@ Eruptions run on a fixed wall-clock schedule (`shared/src/eruption.ts`, `eruptio
 `eruptionPhase`, `eruptionEndsAt` (serverTime ms), `eruptionCycle` (seeds the client-only lava rain,
 `lavaDropsBetween`). Magma Core (`magma_core`, $1M ingot, eruption-only, no dropper) sits on the last
 10 rock indices; every Magma Core rock gives a Legendary/Mythic piece (`FOSSIL_CHANCE_BY_ORE`).
-Endgame (`shared/src/endgame.ts`): the Grand Forge ($10B, needs every ore automated and the Swamp)
+Endgame (`shared/src/endgame.ts`): the Grand Forge ($50B since the Phase 7 balance pass, needs every ore automated and the Swamp)
 enables Reforge (`C2S.REFORGE` at the forge): resets cash, machines (except borders) and discoveries,
 pays `embersForReforge(netWorth)` Embers (+2% income each, forever, `embersEarned`); the Ember shop
 (`EMBER_ITEMS`, `C2S.BUY_EMBER`, key H) sells forever-machines (Ember Anvil x1.5, Ember Bellows
@@ -162,6 +162,23 @@ popups, party list), `ui/Minimap.tsx` (M; party members only), leaderboards pane
 eruption rush through the crack, Magma Core, no friendly fire, crater seal, shared slime cash, boat
 together, leaderboards, leave, disconnect. The Postgres leaderboard query has not been run
 against the real database.
+
+## Phase 7 status: polish and balance (wave 1)
+Client: sound and music (`client/src/audio/`: WebAudio synthesis, no files; 30 effects, 7 procedural
+tracks per region with crossfades, voice cap and rate limits; volume sliders and mute N), loading
+card, game menu (gear button or Esc: Resume, Settings, Controls, Log out), settings (volumes,
+quality Low/Medium/High, camera speed, FPS, hide tips), a 12-step tutorial derived from game state
+(`logic/tutorial.ts`), wild-dino tags moved under the HUD. Previews: `?panel=menu|settings|controls`,
+`?preview=loading`, `?preview=tutorial&step=<0-11>`, `?preview=music` (sound board for every track and
+effect: listen there). Server: regions without players sleep (mobs, wild dinos), plot production at
+4 Hz, `serverTime` at 4 Hz, save right after offline pay, `party_expired` to the inviter;
+`npm run loadtest -w server` (bots, tick/CPU/bytes table: 8 players ~0.2 ms mean tick, ~4% of a
+core here). Balance: `tools/sim/week.ts` plays a simulated week (see `tools/sim/README.md`). Tuned
+from it: Grand Forge $10B -> $50B, Swamp tower floors x20 (Bogsteel $2B, Moonstone $5B, Sunstone
+$15B), `EMBER_SCALE` 10 -> 4, Mythic weight doubled in every fossil table (Sunstone, Magma Core,
+Amber Golem, Will-o'-Wisp, Mud Titan). Sim medians (5 seeds, two 45-min sessions a day): efficient
+player Grand Forge day 5.3, casual (25% idle) day 6.0, slow (40% idle) day 7.2; Jungle day ~2, Swamp
+day ~4.6, first Mythic day 6-8; a second run takes about a third of the first.
 
 ## Headless playtest recipe
 `npm run dev`; register with `POST /auth/register` (Origin http://localhost:5173), put the token in

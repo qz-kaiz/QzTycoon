@@ -118,8 +118,13 @@ describe('PartyBook invites', () => {
   it('sweep forgets lapsed invites', () => {
     const book = new PartyBook();
     book.invite('a', 'b', T0);
-    book.sweep(T0 + PARTY_INVITE_MS + 1);
+    book.invite('c', 'd', T0 + 500);
+    expect(book.sweep(T0 + PARTY_INVITE_MS + 1)).toEqual([{ from: 'a', to: 'b' }]);
     expect(book.hasInvite('a', 'b', T0)).toBe(false);
+    expect(book.hasInvite('c', 'd', T0 + PARTY_INVITE_MS + 1)).toBe(true);
+    // Each lapse is reported once.
+    expect(book.sweep(T0 + PARTY_INVITE_MS + 2)).toEqual([]);
+    expect(book.sweep(T0 + 500 + PARTY_INVITE_MS + 1)).toEqual([{ from: 'c', to: 'd' }]);
   });
 });
 

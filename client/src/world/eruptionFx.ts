@@ -106,7 +106,14 @@ export class EruptionFx {
     this.flights.push(f);
   }
 
+  /** 0..1 share of the splash effects and scorch marks drawn (graphics quality). The rocks and their pushes stay the same. */
+  density = 1;
+
   private land(d: LavaDrop): void {
+    if (this.density < 1 && d.i % 10 >= Math.ceil(this.density * 10)) {
+      this.onLand?.(d);
+      return;
+    }
     this.fx.burst(d.x, 0.4, d.z, 0xff7a1a, 12, 4.5, 0.26, 0.7);
     this.fx.burst(d.x, 0.5, d.z, 0xffd27a, 6, 3, 0.16, 0.5);
     this.fx.burst(d.x, 0.3, d.z, 0x3a2e2a, 5, 1.6, 0.4, 1.0, 1.5);

@@ -29,6 +29,8 @@ export interface HoverButtonOptions {
   keepIconWhenLocked?: boolean;
   /** Red variant for hostile actions (stealing). */
   danger?: boolean;
+  /** Calmer glow: for buttons that sit on top of bright lava (the crack during an eruption). */
+  toneDown?: boolean;
 }
 
 const RADIUS = 0.95;
@@ -65,7 +67,7 @@ export class HoverButton {
     // Cylinder cap UVs are a quarter-turn off once the coin is stood up; turn the art upright.
     this.faceTex.center.set(0.5, 0.5);
     this.faceTex.rotation = Math.PI / 2;
-    this.faceMat = new THREE.MeshStandardMaterial({ map: this.faceTex, roughness: 0.5, emissive: 0xffffff, emissiveMap: this.faceTex, emissiveIntensity: 0.25 });
+    this.faceMat = new THREE.MeshStandardMaterial({ map: this.faceTex, roughness: 0.5, emissive: 0xffffff, emissiveMap: this.faceTex, emissiveIntensity: opts.toneDown ? 0.08 : 0.25 });
     this.drawFace();
 
     const body = new THREE.Mesh(new THREE.CylinderGeometry(RADIUS, RADIUS, 0.32, 36), [this.rimMat, this.faceMat, this.faceMat]);
@@ -106,9 +108,13 @@ export class HoverButton {
   }
 
   /** Click / E. Squashes and runs the action, or shakes if locked. */
+  /** Called when a locked button is pressed (the game plays its "can't do that" sound). */
+  static onDenied: (() => void) | null = null;
+
   activate(): void {
     if (this.state === 'locked') {
       this.flash();
+      HoverButton.onDenied?.();
       return;
     }
     this.squashT = 0.22;
@@ -152,7 +158,7 @@ export class HoverButton {
     this.root.rotation.y = yaw - (parentYaw ? _e.setFromQuaternion(parentYaw, 'YXZ').y : 0);
 
     const pulse = this.state === 'ready' ? 0.35 + (Math.sin(time * 4 + this.phase) * 0.5 + 0.5) * 0.35 : 0.08;
-    this.rimMat.emissiveIntensity = this.hovered ? pulse + 0.3 : pulse;
+    this.rimMat.emissiveIntensity = this.opts.toneDown ? (this.hovered ? 0.4 : 0.28) : this.hovered ? pulse + 0.3 : pulse;
     if (this.flashT > 0) {
       this.flashT = Math.max(0, this.flashT - dt);
       const k = this.flashT / 0.5;

@@ -134,9 +134,9 @@ export const FOSSIL_ODDS: Record<OreId, Partial<Record<Rarity, number>>> = {
   amber: { rare: 30, epic: 45, legendary: 25 },
   bogsteel: { rare: 35, epic: 45, legendary: 20 },
   moonstone: { rare: 20, epic: 50, legendary: 30 },
-  sunstone: { epic: 42, legendary: 50, mythic: 8 },
+  sunstone: { epic: 42, legendary: 50, mythic: 16 },
   // Crater Depths (Phase 6): every Magma Core rock gives a piece.
-  magma_core: { legendary: 85, mythic: 15 },
+  magma_core: { legendary: 85, mythic: 30 },
 };
 
 /** Ores whose rocks find fossils more often than FOSSIL_CHANCE (1 = every rock). */

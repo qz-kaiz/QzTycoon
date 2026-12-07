@@ -7,7 +7,8 @@
     "dev": "tsx watch src/index.ts --port 2567",
     "start": "tsx src/index.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "loadtest": "tsx scripts/loadtest.ts"
   },
   "dependencies": {
     "@colyseus/schema": "^5.0.0",
@@ -22,6 +23,7 @@
     "@colyseus/testing": "^0.18.0",
     "@types/express": "^5.0.6",
     "@types/node": "^20.0.0",
-    "@types/pg": "^8.23.1"
+    "@types/pg": "^8.23.1",
+    "@colyseus/sdk": "^0.18.0"
   }
 }

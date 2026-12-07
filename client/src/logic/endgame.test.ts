@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DINOS, ERUPTION_OPEN_MS, ERUPTION_WARNING_MS, LAVA_RAIN_FALL_MS, LAVA_RAIN_PUSH_MS, LAVA_RAIN_RADIUS, UPGRADES, speciesOfIsland, lavaDropsBetween } from '@qztycoon/shared';
+import { DINOS, ERUPTION_OPEN_MS, ERUPTION_WARNING_MS, LAVA_RAIN_FALL_MS, LAVA_RAIN_PUSH_MS, LAVA_RAIN_RADIUS, UPGRADES, speciesOfIsland, lavaDropsBetween, embersForReforge } from '@qztycoon/shared';
 import {
   EruptionClock,
   badgeColors,
@@ -134,7 +134,7 @@ describe('reforge text', () => {
   it('estimates Embers from net worth', () => {
     const owned = UPGRADES.map((u) => u.id);
     const n = reforgeEstimate(1e9, 0, []);
-    expect(n).toBe(10);
+    expect(n).toBe(embersForReforge(1e9));
     expect(reforgeEstimate(0, 0, owned)).toBeGreaterThan(0);
   });
   it('writes the card and dialog', () => {

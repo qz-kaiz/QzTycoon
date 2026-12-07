@@ -104,6 +104,28 @@ async function form(clock: { now: number }, a: M, b: M) {
 const slimes = MOB_SPAWNS.filter((s) => s.region === 'volcano_mine' && s.kind === 'magma_slime');
 const mineSpawn = REGIONS.volcano_mine.spawn;
 
+describe('party invite lapse (room)', () => {
+  it('tells the inviter once, within about a second, when an invite runs out unanswered', async () => {
+    const { room, clock } = await newRoom();
+    const A = await member(room, 'Lapse_A');
+    const B = await member(room, 'Lapse_B');
+    clock.now += 2000;
+    A.c.send(C2S.PARTY_INVITE, { target: B.c.sessionId });
+    await until(() => B.log.invites.length === 1);
+    await expectNotice(A.log, 'party_invite_sent');
+    // Not yet lapsed: no notice.
+    clock.now += PARTY_INVITE_MS - 2000;
+    await wait(150);
+    expect(A.log.notices.some((n) => n.code === 'party_expired')).toBe(false);
+    clock.now += 3000;
+    const n = await expectNotice(A.log, 'party_expired');
+    expect(n.text).toBe('Your invite to Lapse_B ran out.');
+    await wait(200);
+    expect(A.log.notices.filter((x) => x.code === 'party_expired')).toHaveLength(1);
+    expect(B.log.notices.some((x) => x.code === 'party_expired')).toBe(false);
+  });
+});
+
 describe('parties (room)', () => {
   it('invite, decline, expire, accept, full flow with notices and the party state', async () => {
     const { room, clock } = await newRoom();

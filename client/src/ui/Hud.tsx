@@ -16,6 +16,7 @@ import { InvitePopups, LeaderboardPanel, PartyPanel, PlayerCard, SocialColumn, d
 import socialStyles from './Social.module.css';
 import { WeaponBar, type RideInfo, type WeaponHud } from './WeaponBar';
 import type { GoalLine, TravelCard } from '../logic/world';
+import { HudButtons, TipLine } from './GameMenu';
 import dinoStyles from './Dino.module.css';
 import styles from './Hud.module.css';
 
@@ -78,9 +79,15 @@ export interface HudState {
   eg?: EndgameHud;
   /** Phase 6 wave 2: parties, minimap, leaderboards. */
   social?: SocialHud;
+  /** Phase 7: the tutorial tip shown in place of the goal line, and the mute state for the speaker button. */
+  tip?: { text: string; step: number; total: number; frac: number | null } | null;
+  muted?: boolean;
 }
 
 export interface HudActions {
+  onMenu?(): void;
+  onMute?(): void;
+  onHideTips?(): void;
   socialActions?: SocialActions;
   onBuyEmber(id: string): void;
   onSetHat(id: string): void;
@@ -139,7 +146,7 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
   retrying: 'Disconnected – retrying',
 };
 
-export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, combat, banner, place, goal, travel, weapons, ride, eg: egIn, social: socialIn, socialActions, onBuyEmber, onSetHat, onReforgeConfirm, onReforgeCancel, onWelcomeClose, onLogout, onPanel, onSaveSquad, onRevive, onCraft, onSail, onEquip, onBomb, onRide }: HudState & HudActions) {
+export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, combat, banner, place, goal, travel, weapons, ride, eg: egIn, social: socialIn, tip, muted, onMenu, onMute, onHideTips, socialActions, onBuyEmber, onSetHat, onReforgeConfirm, onReforgeCancel, onWelcomeClose, onLogout, onPanel, onSaveSquad, onRevive, onCraft, onSail, onEquip, onBomb, onRide }: HudState & HudActions) {
   const eg = egIn ?? defaultEndgame();
   const social = socialIn ?? defaultSocial();
   const rideInfo: RideInfo = { ...ride, onRide };
@@ -167,7 +174,8 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
         {place.sub && <span class={styles.placeSub}>· {place.sub}</span>}
       </div>
       {eg.chip && !eg.banner && <div class={endStyles.chip} title="The volcano erupts every 20 minutes. The Crater Depths open for 3 minutes.">🌋 {eg.chip}</div>}
-      {goal && (
+      {tip && <TipLine text={tip.text} step={tip.step} total={tip.total} frac={tip.frac} onHide={() => onHideTips?.()} />}
+      {!tip && goal && (
         <div class={styles.goal} title="Reach this much dino power, then buy a boat ticket at the dock.">
           <span>⛵ {goal.text}</span>
           <div class={styles.goalBar}>
@@ -186,7 +194,8 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
           🔥 Embers <b>{eg.embers}</b> <kbd>H</kbd>
         </button>
       )}
-      <div class={styles.hint}>WASD move, Space jump, drag to look, scroll to zoom. Click and hold a rock to mine it, or a monster to fight it. 1-3 weapons, G bomb, R ride, K squad.</div>
+      <div class={styles.hint}>WASD move, Space jump, drag to look. Click and hold to mine or fight. Esc: menu and controls.</div>
+      {onMenu && onMute && <HudButtons muted={!!muted} onMenu={onMenu} onMute={onMute} />}
       <div class={styles.econ}>
         <div class={styles.cash} id="cash-counter">
           <span class={styles.coin}>$</span>
