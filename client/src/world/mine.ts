@@ -331,16 +331,18 @@ export function createMine(): Mine {
     group.add(board);
   };
   const gapArch = (z: number, tex: THREE.Texture) => {
-    for (const x of [-3.9, 3.9]) group.add(block(0.6, 8, 0.6, mat(MINE_COLORS.woodDark), x, 4, z, 0.1));
-    group.add(block(8.8, 0.7, 0.8, mat(MINE_COLORS.wood), 0, 8.2, z, 0.12));
-    for (const x of [-2.5, 2.5]) group.add(block(0.12, 1.4, 0.12, mat(0x2a1a10), x, 7.15, z, 0.03));
-    sign(tex, 0, 5.8, z);
+    // Tall arch so the follow camera passes underneath the sign instead of behind it.
+    for (const x of [-3.9, 3.9]) group.add(block(0.6, 13, 0.6, mat(MINE_COLORS.woodDark), x, 6.5, z, 0.1));
+    group.add(block(8.8, 0.7, 0.8, mat(MINE_COLORS.wood), 0, 13.2, z, 0.12));
+    for (const x of [-2.5, 2.5]) group.add(block(0.12, 1.4, 0.12, mat(0x2a1a10), x, 12.15, z, 0.03));
+    sign(tex, 0, 10.8, z);
   };
   gapArch(MINE_LAYER_Z[0], signTexture(['Layer 2', 'Cave Bats and Slimes'], '#ffc83d'));
   gapArch(MINE_LAYER_Z[1], signTexture(['Boss Chamber', 'Lava Golem'], '#ff5a4a', '💀'));
-  sign(signTexture(['Layer 1', 'Magma Slimes'], '#7be07b'), -8, 4.3, 7, 4.8);
-  sign(signTexture(['Volcano Mine', 'PvP is on: stay alert!'], '#ff4d5e', '⚔️'), 8, 4.3, 7, 4.8);
-  for (const x of [-8, 8]) group.add(block(0.3, 3.3, 0.3, mat(MINE_COLORS.woodDark), x, 1.65, 7.2, 0.06));
+  // Entrance boards stand high and off to the sides, clear of the camera.
+  sign(signTexture(['Layer 1', 'Magma Slimes'], '#7be07b'), -12, 8.6, 7, 4.8);
+  sign(signTexture(['Volcano Mine', 'PvP is on: stay alert!'], '#ff4d5e', '⚔️'), 12, 8.6, 7, 4.8);
+  for (const x of [-12, 12]) group.add(block(0.3, 7.6, 0.3, mat(MINE_COLORS.woodDark), x, 3.8, 7.2, 0.06));
 
   // ---- Exit arch at the entrance (the exit portal button hovers here)
   for (const x of [-3.2, 3.2]) group.add(block(1, 6.2, 1, mat(0x4a3a52), x, 3.1, 0.2, 0.15));
