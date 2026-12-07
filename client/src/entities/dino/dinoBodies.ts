@@ -142,7 +142,9 @@ function pillarLegs(p: Pal, xs: number, zs: number, y: number, r: number, len: n
   return out;
 }
 
-function tailTaper(p: Pal, len: number, r: number, accentTip = true): NonNullable<Spec['tail']> {
+function tailTaper(p: Pal, fullLen: number, radius: number, accentTip = true): NonNullable<Spec['tail']> {
+  const len = fullLen * 0.78;
+  const r = radius * 1.1;
   const a = new PartBuilder();
   a.ball(r, r * 0.95, len * 0.5, 0, 0, -len * 0.38, p.main);
   a.ball(r * 0.85, r * 0.55, len * 0.42, 0, -r * 0.3, -len * 0.4, p.belly);

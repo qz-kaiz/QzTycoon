@@ -33,7 +33,7 @@ interface Slot {
 }
 
 const SPACING = 2.7;
-const FIT_LENGTH = 2.1;
+const FIT_LENGTH = 2.7;
 const AWNING = [0xe5484d, 0xfff3d6];
 
 /**
@@ -63,12 +63,12 @@ export class DinoShop {
     const sand = mat(0xdcc08a);
     // Plaza and back wall.
     g.add(block(10.6, 0.18, 6.4, sand, 0, 0.09, 0.2, 0.08));
-    g.add(block(10.2, 3.6, 0.3, wood, 0, 1.98, -2.7, 0.07));
-    for (let i = 0; i < 9; i++) g.add(block(0.08, 3.4, 0.34, dark, -4.4 + i * 1.1, 1.98, -2.7, 0.02));
+    g.add(block(10.2, 5.2, 0.3, wood, 0, 2.7, -2.7, 0.07));
+    for (let i = 0; i < 9; i++) g.add(block(0.08, 5.0, 0.34, dark, -4.4 + i * 1.1, 2.7, -2.7, 0.02));
     // Posts and counter.
     for (const x of [-5, 5]) {
-      g.add(block(0.34, 4.4, 0.34, dark, x, 2.3, 2.5, 0.06));
-      g.add(block(0.34, 4.8, 0.34, dark, x, 2.5, -2.6, 0.06));
+      g.add(block(0.34, 5.0, 0.34, dark, x, 2.5, 2.5, 0.06));
+      g.add(block(0.34, 6.0, 0.34, dark, x, 3.0, -2.6, 0.06));
     }
     g.add(block(10.0, 0.9, 0.9, wood, 0, 0.6, -1.8, 0.08));
     g.add(block(10.2, 0.14, 1.1, dark, 0, 1.1, -1.8, 0.05));
@@ -79,26 +79,26 @@ export class DinoShop {
       g.add(ball(0.16, mat(0xf4ead2), x + 0.2, 1.75, -1.7));
     }
     // Striped awning sloping down toward the customers.
-    const slope = Math.atan2(4.8 - 4.2, 5.0);
+    const slope = Math.atan2(1.0, 5.6);
     for (let i = 0; i < 10; i++) {
-      const w = block(1.06, 0.1, 5.8, mat(AWNING[i % 2]!), -4.77 + i * 1.06, 4.55, -0.1, 0.03);
+      const w = block(1.06, 0.1, 5.8, mat(AWNING[i % 2]!), -4.77 + i * 1.06, 5.5, -0.1, 0.03);
       w.rotation.x = slope;
       g.add(w);
     }
-    for (let i = 0; i < 10; i++) g.add(block(1.06, 0.34, 0.1, mat(AWNING[i % 2]!), -4.77 + i * 1.06, 4.04, 2.75, 0.03));
+    for (let i = 0; i < 10; i++) g.add(block(1.06, 0.34, 0.1, mat(AWNING[i % 2]!), -4.77 + i * 1.06, 4.78, 2.75, 0.03));
     // Sign above the awning's front.
     const signMat = new THREE.MeshStandardMaterial({ map: this.signTex, roughness: 0.8 });
     this.owned.push(signMat);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.5, 0.2), [mat(C.woodDark), mat(C.woodDark), mat(C.woodDark), mat(C.woodDark), signMat, mat(C.woodDark)]);
     this.owned.push(sign.geometry);
-    sign.position.set(0, 5.9, -2.45);
+    sign.position.set(0, 7.0, -2.45);
     sign.castShadow = true;
     g.add(sign);
-    g.add(cyl(0.06, 0.06, 1.3, dark, -2.2, 5.15, -2.45, 6), cyl(0.06, 0.06, 1.3, dark, 2.2, 5.15, -2.45, 6));
+    g.add(cyl(0.06, 0.06, 1.3, dark, -2.2, 6.3, -2.45, 6), cyl(0.06, 0.06, 1.3, dark, 2.2, 6.3, -2.45, 6));
     // Bunting along the front of the awning.
     const colors = [0xff9f43, 0x3bceac, 0xffd23f, 0xee4266, 0x7a4aa8];
     for (let i = 0; i < 12; i++) {
-      const f = block(0.4, 0.5, 0.05, mat(colors[i % colors.length]!), -4.4 + i * 0.8, 3.6 - Math.sin((i / 11) * Math.PI) * -0.1, 2.8, 0.02);
+      const f = block(0.4, 0.5, 0.05, mat(colors[i % colors.length]!), -4.4 + i * 0.8, 4.5, 2.8, 0.02);
       f.rotation.z = Math.PI / 4;
       g.add(f);
     }
@@ -210,7 +210,7 @@ export class DinoShop {
       s.rig.pose({ walk: 0, phase: 0, time: time + i, look: NaN, hop: 0 });
       const refusal = this.state(s.def);
       s.button.setState(refusal === null ? 'ready' : 'locked', formatCash(shopPrice(s.def.id)));
-      s.button.update(dt, time, camera, 4.4);
+      s.button.update(dt, time, camera, 3.5);
     }
   }
 

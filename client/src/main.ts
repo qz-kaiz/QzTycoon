@@ -12,6 +12,7 @@ import {
   backpackCapacity,
   DINOS,
   DINO_BY_ID,
+  DINO_SHOP_POS,
   RARITY_INFO,
   plotLayout,
   clampToIsland,
@@ -823,7 +824,19 @@ let showcase: Showcase | null = null;
 const devMode = import.meta.env.DEV ? new URLSearchParams(location.search).get('dinos') : null;
 if (devMode !== null) {
   const q = new URLSearchParams(location.search);
-  if (devMode === 'herd') {
+  if (devMode === 'shop') {
+    const dx = DINO_SHOP_POS.x;
+    const dz = DINO_SHOP_POS.z;
+    const len = Math.hypot(dx, dz);
+    showcase = {
+      rigs: [],
+      names: [],
+      update: (_dt, _t, cam) => {
+        cam.position.set(dx - (dx / len) * 13, 7, dz - (dz / len) * 13);
+        cam.lookAt(dx, 2.2, dz);
+      },
+    };
+  } else if (devMode === 'herd') {
     const view = plotViews[0]!;
     view.setState({ index: 0, ownerId: 'dev', ownerName: 'Tester', ownerColor: 0x44aaff, reserved: false, owned: [], vault: 0, furnace: new Map() });
     plotOwner[0] = 'dev';
