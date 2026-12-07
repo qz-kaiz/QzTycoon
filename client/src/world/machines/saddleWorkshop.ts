@@ -3,7 +3,7 @@ import { block, C, mat } from '../blocks';
 import type { MachineModel } from './types';
 
 /** A giant cartoon saddle made of blocks (seat, pommel, cantle, stirrups). */
-function saddle(scale: number): THREE.Group {
+export function saddle(scale: number): THREE.Group {
   const s = new THREE.Group();
   const leather = mat(0xb5733c);
   const leatherDark = mat(0x7a4a26);

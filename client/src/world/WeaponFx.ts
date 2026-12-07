@@ -5,7 +5,7 @@ import type { Fx } from './Fx';
 const FLIGHT_S = 0.5;
 const ARC_HEIGHT = 3.6;
 const SCORCH_S = 7;
-const FLASH_S = 0.28;
+const FLASH_S = 0.5;
 const RING_S = 0.45;
 const BOLT_S = 0.16;
 
@@ -13,8 +13,8 @@ const ringGeo = new THREE.RingGeometry(0.82, 1, 40).rotateX(-Math.PI / 2);
 const discGeo = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
 const ballGeo = new THREE.IcosahedronGeometry(1, 1);
 const lavaGeo = new THREE.IcosahedronGeometry(0.34, 1);
-const boltGeo = new THREE.BoxGeometry(0.1, 0.1, 0.9);
-const boltTipGeo = new THREE.BoxGeometry(0.2, 0.2, 0.22);
+const boltGeo = new THREE.BoxGeometry(0.15, 0.15, 1.2);
+const boltTipGeo = new THREE.BoxGeometry(0.3, 0.3, 0.3);
 
 type Effect = { t: number; dur: number; update(k: number, dt: number): void; end(): void };
 
@@ -117,9 +117,9 @@ export class WeaponFx {
       t: 0,
       dur: FLASH_S,
       update: (k) => {
-        flash.scale.setScalar(0.4 + R * 0.75 * Math.sqrt(k));
-        flashMat.opacity = (1 - k) * (1 - k);
-        flashMat.color.setHex(k < 0.4 ? 0xfff1b0 : 0xff9a3a);
+        flash.scale.setScalar(0.5 + R * 1.1 * Math.sqrt(k));
+        flashMat.opacity = (1 - k) * (1 - k) * 0.95;
+        flashMat.color.setHex(k < 0.2 ? 0xfff1b0 : k < 0.5 ? 0xffa23a : 0xff6a1a);
       },
       end: () => {
         flash.removeFromParent();
@@ -156,8 +156,8 @@ export class WeaponFx {
     this.fx.burst(x, 0.8, z, 0xffd23f, 18, 7, 0.22, 0.8);
     this.fx.burst(x, 0.8, z, 0xff7a1a, 22, 5.5, 0.28, 0.9);
     this.fx.burst(x, 0.6, z, 0xff3a14, 12, 3.5, 0.34, 1.0);
-    this.fx.burst(x, 0.9, z, 0x55494a, 10, 2.2, 0.7, 1.5, 1.8);
-    this.fx.burst(x, 0.9, z, 0x8a7d78, 8, 1.6, 0.55, 1.7, 2.2);
+    this.fx.burst(x, 0.9, z, 0xa89a90, 7, 2.2, 0.6, 1.4, 1.8);
+    this.fx.burst(x, 1.1, z, 0xd9cabd, 6, 1.6, 0.5, 1.6, 2.2);
     this.onShake?.(x, z, 0.34, 0.45);
   }
 
@@ -186,7 +186,7 @@ export class WeaponFx {
   smash(x: number, z: number): void {
     this.ring(x, z, 2.8, 0xffe4b0, 0.4);
     this.ring(x, z, 1.7, 0xffb04a, 0.28);
-    this.fx.burst(x, 0.2, z, 0xbfae98, 14, 3.2, 0.34, 0.8, 1.6);
+    this.fx.burst(x, 0.2, z, 0xd8c7ad, 12, 3.2, 0.24, 0.8, 1.2);
     this.fx.burst(x, 0.3, z, 0x8a7d78, 8, 4.2, 0.2, 0.55);
     this.fx.burst(x, 0.3, z, 0xffd23f, 5, 3.5, 0.14, 0.5);
     this.onShake?.(x, z, 0.12, 0.25);
@@ -199,7 +199,7 @@ export class WeaponFx {
     const tipMat = new THREE.MeshStandardMaterial({ color: 0xff5a3a, emissive: 0xff3a1a, emissiveIntensity: 0.9, flatShading: true });
     const shaft = new THREE.Mesh(boltGeo, shaftMat);
     const tip = new THREE.Mesh(boltTipGeo, tipMat);
-    tip.position.z = 0.5;
+    tip.position.z = 0.7;
     g.add(shaft, tip);
     g.position.set(fx0, fy0, fz0);
     g.lookAt(fx1, fy1, fz1);

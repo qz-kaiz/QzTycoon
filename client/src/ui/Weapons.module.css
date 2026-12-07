@@ -6,11 +6,11 @@
 @keyframes slotGlow { 50% { box-shadow: 0 4px 0 rgba(0,0,0,0.4), 0 0 26px #ffb13acc; } }
 .locked { filter: grayscale(0.85); opacity: 0.62; }
 .locked:hover { transform: none; border-color: rgba(255,255,255,0.18); }
-.icon { font-size: 30px; line-height: 1.05; }
+.icon { font-size: 30px; line-height: 1.05; margin-top: 6px; }
 .name { font-size: 11px; font-weight: 800; white-space: nowrap; }
 .key { position: absolute; left: 5px; top: 3px; font: inherit; font-size: 11px; font-weight: 900; background: #ffffff26; border-radius: 6px; padding: 0 6px; }
 .lock { position: absolute; right: 4px; top: 2px; font-size: 13px; }
-.count { position: absolute; right: 5px; top: 2px; font-size: 16px; font-weight: 900; color: #ffd23f; }
+.count { position: absolute; right: 5px; top: 1px; text-shadow: 0 1px 0 #000a; font-size: 16px; font-weight: 900; color: #ffd23f; }
 .count small { font-size: 10px; color: #fff; opacity: 0.7; }
 .bomb.on { border-color: #ff6a2a; background: linear-gradient(#6a2410, #3a160e); box-shadow: 0 4px 0 rgba(0,0,0,0.4), 0 0 20px #ff5a1acc; }
 .gap { width: 10px; }

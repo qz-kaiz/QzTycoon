@@ -1918,15 +1918,11 @@ function createSurfacePreview(q: URLSearchParams): Showcase {
 }
 
 /** A patch of open ground near a dock, for the weapons and riding previews (no server). */
-function previewGround(isl: IslandId): { x: number; z: number; out: { x: number; z: number } } {
-  applyRegion(ISLAND_REGIONS[isl].surface);
-  const c = ISLAND_CENTERS[isl];
-  const dock = ISLANDS[isl].dock;
-  const out = { x: dock.x - c.x, z: dock.z - c.z };
-  const l = Math.hypot(out.x, out.z) || 1;
-  out.x /= l;
-  out.z /= l;
-  return { x: dock.x - out.x * 14, z: dock.z - out.z * 14, out };
+function previewGround(): { x: number; z: number; out: { x: number; z: number } } {
+  applyRegion('volcano');
+  const l = plotLayout(3);
+  const len = Math.hypot(l.x, l.z) || 1;
+  return { x: l.x - (l.x / len) * 4, z: l.z - (l.z / len) * 4, out: { x: l.x / len, z: l.z / len } };
 }
 
 /**
@@ -1936,7 +1932,7 @@ function previewGround(isl: IslandId): { x: number; z: number; out: { x: number;
  */
 function createWeaponsPreview(q: URLSearchParams): Showcase {
   devPreview = true;
-  const g = previewGround('jungle');
+  const g = previewGround();
   const side = { x: -g.out.z, z: g.out.x };
   const at = (u: number, v: number) => ({ x: g.x + side.x * u + g.out.x * v, z: g.z + side.z * u + g.out.z * v });
   const face = Math.atan2(g.out.x, g.out.z) + Math.PI; // toward the dock's centre... away from the sea
@@ -1957,18 +1953,18 @@ function createWeaponsPreview(q: URLSearchParams): Showcase {
   const tp = at(7.5, 0);
   thrower.setPose(tp.x, 0, tp.z, face);
   const wild = at(-1, -9);
-  const sp = WILD_SPAWNS.find((w) => w.island === 'jungle')!;
-  mobField.setMob({ id: 'dev-wild', kind: 'wild_dino', region: sp.region, buffer: new SnapshotBuffer(100), hp: 80, maxHp: 100, alive: true, target: '', species: 'triceratops' });
+  mobField.setMob({ id: 'dev-wild', kind: 'wild_dino', region: 'volcano', buffer: new SnapshotBuffer(100), hp: 80, maxHp: 100, alive: true, target: '', species: 'triceratops' });
   mobField.setPose('dev-wild', wild.x, wild.z, face + Math.PI);
   const blast = at(5, -11);
   const view = q.get('view') ?? 'all';
-  hud = { status: 'connected', playerCount: 2, name: 'Tester', plot: 0, toasts: [], cash: 1_250_000, carried: {}, mined: {}, capacity: 20, power: 8800, boneDust: 175, dinos: {}, fossils: {}, panel: 'none', combat: { ...combatHud }, banner: null, place: placeChip(ISLAND_REGIONS.jungle.surface), goal: null, travel: [], weapons: { owned: ['pickaxe', 'hammer', 'crossbow'], equipped: q.get('equipped') ?? 'hammer', bombs: 4, aiming: q.get('aim') === '1' }, ride: { saddles: false, onSurface: true, mount: '' } };
+  hud = { status: 'connected', playerCount: 2, name: 'Tester', plot: 0, toasts: [], cash: 1_250_000, carried: {}, mined: {}, capacity: 20, power: 8800, boneDust: 175, dinos: {}, fossils: {}, panel: 'none', combat: { ...combatHud }, banner: null, place: placeChip('volcano'), goal: null, travel: [], weapons: { owned: ['pickaxe', 'hammer', 'crossbow'], equipped: q.get('equipped') ?? 'hammer', bombs: 4, aiming: q.get('aim') === '1' }, ride: { saddles: false, onSurface: true, mount: '' } };
   followCam.colliders = [];
   const clock = { swing: [0.4, 1.0, 0.7], bomb: 0.2 };
   return {
     rigs: [],
     names: [],
     update: (dt, t, cam) => {
+      mobField.setPose('dev-wild', wild.x, wild.z, face + Math.PI);
       dwarfs.forEach((w, i) => {
         w.d.update(dt, 0, false);
         clock.swing[i]! -= dt;
@@ -1993,11 +1989,17 @@ function createWeaponsPreview(q: URLSearchParams): Showcase {
         mobField.onHit('dev-wild');
       }
       if (q.get('aim') === '1') weaponFx.showReticle(at(2, -6).x, at(2, -6).z, true, t);
-      const target = view === 'hammer' ? at(-1.8, 0) : view === 'bomb' ? at(5, -5) : view === 'bolt' ? at(-1, -4) : at(0.5, -2);
-      const dist = view === 'all' ? 17 : view === 'bomb' ? 14 : 9;
-      const a = Math.atan2(g.out.x, g.out.z) + 0.5;
-      cam.position.set(target.x + Math.sin(a) * dist, view === 'all' ? 8 : 4.5, target.z + Math.cos(a) * dist);
-      cam.lookAt(target.x, 1.4, target.z);
+      const spots: Record<string, [number, number, number, number, number]> = {
+        hammer: [-5.5, -5, -1.8, -0.5, 3.2],
+        bomb: [9, 3, 5, -8, 8],
+        bolt: [7.5, -5.5, 1, -4.5, 3.4],
+        all: [1, 15, 0.5, -3, 8],
+      };
+      const [cu, cv, tu, tv, ch] = spots[view] ?? spots.all!;
+      const cp = at(cu, cv);
+      const tg = at(tu, tv);
+      cam.position.set(cp.x, ch, cp.z);
+      cam.lookAt(tg.x, 1.3, tg.z);
       void followCam;
     },
   };
@@ -2010,7 +2012,7 @@ function createWeaponsPreview(q: URLSearchParams): Showcase {
  */
 function createRidePreview(q: URLSearchParams): Showcase {
   devPreview = true;
-  const g = previewGround('jungle');
+  const g = previewGround();
   const id = q.get('dino') ?? 'tyrannosaurus';
   const def = DINO_BY_ID.get(id) ?? DINO_BY_ID.get('tyrannosaurus') ?? DINOS[0]!;
   const level = Number(q.get('level') ?? 1);
@@ -2024,7 +2026,7 @@ function createRidePreview(q: URLSearchParams): Showcase {
   const R = 7;
   const view = q.get('view') ?? 'follow';
   myMount = def.id;
-  hud = { status: 'connected', playerCount: 2, name: 'Tester', plot: 0, toasts: [], cash: 1_250_000, carried: {}, mined: {}, capacity: 20, power: 8800, boneDust: 175, dinos: { [def.id]: Math.max(1, level) }, fossils: {}, panel: q.get('panel') === 'squad' ? 'squad' : 'none', combat: { ...combatHud }, banner: null, place: placeChip(ISLAND_REGIONS.jungle.surface), goal: null, travel: [], weapons: { owned: ['pickaxe', 'hammer', 'crossbow'], equipped: 'pickaxe', bombs: 2, aiming: false }, ride: { saddles: true, onSurface: true, mount: def.id } };
+  hud = { status: 'connected', playerCount: 2, name: 'Tester', plot: 0, toasts: [], cash: 1_250_000, carried: {}, mined: {}, capacity: 20, power: 8800, boneDust: 175, dinos: q.get('panel') === 'squad' ? { [def.id]: Math.max(1, level), triceratops: 3, velociraptor: 2, argentinosaurus: 6, pteranodon: 4 } : { [def.id]: Math.max(1, level) }, fossils: {}, panel: q.get('panel') === 'squad' ? 'squad' : 'none', combat: { ...combatHud }, banner: null, place: placeChip('volcano'), goal: null, travel: [], weapons: { owned: ['pickaxe', 'hammer', 'crossbow'], equipped: 'pickaxe', bombs: 2, aiming: false }, ride: { saddles: true, onSurface: true, mount: def.id } };
   if (q.get('panel') === 'squad') myDinos = { [def.id]: Math.max(1, level), triceratops: 3, velociraptor: 2 };
   followCam.colliders = [];
   followCam.setRiding(true);
@@ -2045,7 +2047,10 @@ function createRidePreview(q: URLSearchParams): Showcase {
       dwarf.setPose(previewPos.x, 0, previewPos.z, previewRot);
       dwarf.update(dt, moving ? speed : 0, false);
       if (view === 'side') {
-        cam.position.set(previewPos.x + 7, 3.2, previewPos.z + 9);
+        const rx = Math.cos(previewRot);
+        const rz = -Math.sin(previewRot);
+        const sd = Number(q.get('d') ?? 9);
+        cam.position.set(previewPos.x + rx * sd, sd * 0.33, previewPos.z + rz * sd);
         cam.lookAt(previewPos.x, 2.2, previewPos.z);
       } else {
         followCam.yaw = previewRot + Math.PI + 0.5;

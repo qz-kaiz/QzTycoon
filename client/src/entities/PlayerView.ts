@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CHAT_BUBBLE_MS, MOUNT_SPEED_MULT, PLAYER_WALK_SPEED, isWeaponId, type DinoDef, type WeaponId } from '@qztycoon/shared';
 import { pickaxeMesh } from '../world/machines/tools';
 import { crossbowMesh, hammerMesh } from '../world/machines/weaponRack';
+import { saddle } from '../world/machines/saddleWorkshop';
 import { hpColor } from '../logic/combat';
 import { seatOffset, swingSeconds } from '../logic/weapons';
 import { DinoRig } from './dino/DinoModel';
@@ -15,7 +16,10 @@ const WALK_RATE_AT_FULL_SPEED = 1.7;
 const TURN_RATE = 14; // how fast the body turns to face its heading (1/s)
 const LABEL_Y = 2.45;
 /** How far the dwarf's feet hang below the saddle point when seated (his hips are about this high). */
-const SIT_DROP = 0.62;
+const SIT_DROP = 0.4;
+/** Mounts are drawn bigger than the same dino roaming a plot, and the seated dwarf a bit smaller, so he looks like he sits on a big beast. */
+const MOUNT_SCALE = 1.5;
+const RIDER_SCALE = 0.85;
 
 /** A player's dwarf avatar with a floating nameplate and Idle/Walk/Jump animation blending. */
 export class PlayerView {
@@ -49,6 +53,7 @@ export class PlayerView {
   /** Called once per swing at the moment of impact (hammer smash, crossbow shot, pick strike). */
   onImpact: ((kind: WeaponId) => void) | null = null;
   private mountRig: DinoRig | null = null;
+  private saddleMesh: THREE.Group | null = null;
   private mountId = '';
   private mountPhase = 0;
   private seatY = 0;
@@ -287,13 +292,18 @@ export class PlayerView {
     }
     this.mountRig?.dispose();
     this.mountRig = null;
+    this.saddleMesh?.removeFromParent();
+    this.saddleMesh = null;
     this.mountId = id;
     if (!def) {
       this.rider.position.set(0, 0, 0);
+      this.rider.scale.setScalar(1);
+      this.rider.rotation.x = 0;
       this.setLabelLift(0);
       return;
     }
     const rig = new DinoRig(def, level);
+    rig.root.scale.setScalar(MOUNT_SCALE);
     this.root.add(rig.root);
     this.mountRig = rig;
     this.placeSeat();
@@ -307,11 +317,18 @@ export class PlayerView {
     const rig = this.mountRig;
     if (!rig) return;
     const seat = seatOffset(rig.def.body, rig.torsoBox, rig.bodyLift, rig.worldScale);
-    this.seatY = seat.y;
-    this.seatZ = seat.z;
+    this.seatY = seat.y * MOUNT_SCALE;
+    this.seatZ = seat.z * MOUNT_SCALE;
     // The dwarf's hips sit about 0.55 above where the feet are when seated.
-    this.rider.position.set(0, seat.y - SIT_DROP, seat.z);
-    this.setLabelLift(seat.y);
+    if (!this.saddleMesh) {
+      this.saddleMesh = saddle(0.5);
+      this.saddleMesh.rotation.y = -Math.PI / 2;
+      this.root.add(this.saddleMesh);
+    }
+    this.saddleMesh.position.set(0, this.seatY - 0.1, this.seatZ);
+    this.rider.scale.setScalar(RIDER_SCALE);
+    this.rider.position.set(0, this.seatY - SIT_DROP, this.seatZ);
+    this.setLabelLift(this.seatY);
   }
 
   private setLabelLift(lift: number): void {
@@ -422,6 +439,7 @@ export class PlayerView {
     this.disposed = true;
     this.mountRig?.dispose();
     this.mountRig = null;
+    this.saddleMesh?.removeFromParent();
     this.bombMesh?.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
