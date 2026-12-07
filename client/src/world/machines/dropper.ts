@@ -4,7 +4,7 @@ import { block, C, cyl, mat } from '../blocks';
 import type { MachineModel } from './types';
 
 /** A funnel-shaped hopper on legs with a plunger that thunks down once per drop. Spout faces -z (the belt). */
-export function buildDropper(ore: OreId, rate: number): MachineModel {
+export function buildDropper(ore: OreId, rate: number, spoutLen = 1.1): MachineModel {
   const g = new THREE.Group();
   const col = ORES[ore].color;
   const iron = mat(C.ironDark);
@@ -26,7 +26,9 @@ export function buildDropper(ore: OreId, rate: number): MachineModel {
   g.add(block(1.5, 0.1, 1.5, oreMat, 0, 3.17, 0, 0.04));
   for (const x of [-0.6, 0.1, 0.55]) g.add(block(0.32, 0.4, 0.32, oreMat, x, 3.3, x * -0.4, 0.08));
   // Spout toward the belt.
-  g.add(block(0.5, 0.5, 1.1, iron, 0, 1.45, -1.2, 0.08));
+  g.add(block(0.5, 0.5, spoutLen, iron, 0, 1.45, -(0.65 + spoutLen / 2), 0.08));
+  // A long chute (back-row droppers) is held up by a pair of legs so it reaches the belt.
+  if (spoutLen > 2) for (const dz of [-2, -3.3]) g.add(block(0.14, 1.2, 0.14, iron, 0, 0.6, dz, 0.03));
   // Plunger piston on a rod.
   const piston = new THREE.Group();
   piston.add(cyl(0.12, 0.12, 1.2, mat(C.ironDark), 0, 0.6, 0, 6));

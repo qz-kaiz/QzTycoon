@@ -186,3 +186,41 @@ export function lowHpVignette(hp: number, maxHp: number): number {
   const f = hp / maxHp;
   return f >= 0.4 ? 0 : Math.min(1, (0.4 - f) / 0.4);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Plot borders (prediction)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Push a world position out of a square plot (centre cx,cz, rotated by rotY, half-size `half`).
+ * Writes into `out` and returns true if the point was inside and had to move.
+ */
+export function pushOutOfPlotSquare(
+  x: number,
+  z: number,
+  cx: number,
+  cz: number,
+  rotY: number,
+  half: number,
+  out: { x: number; z: number },
+): boolean {
+  out.x = x;
+  out.z = z;
+  const dx = x - cx;
+  const dz = z - cz;
+  const c = Math.cos(-rotY);
+  const s = Math.sin(-rotY);
+  let lx = dx * c + dz * s;
+  let lz = -dx * s + dz * c;
+  if (Math.abs(lx) >= half || Math.abs(lz) >= half) return false;
+  // Exit through the nearest side.
+  const toX = half - Math.abs(lx);
+  const toZ = half - Math.abs(lz);
+  if (toX < toZ) lx = Math.sign(lx || 1) * half;
+  else lz = Math.sign(lz || -1) * half;
+  const c2 = Math.cos(rotY);
+  const s2 = Math.sin(rotY);
+  out.x = cx + lx * c2 + lz * s2;
+  out.z = cz - lx * s2 + lz * c2;
+  return true;
+}

@@ -11,6 +11,7 @@ import {
   lowHpVignette,
   nearestCandidate,
   plotAt,
+  pushOutOfPlotSquare,
   pvpStatus,
   squadOptions,
   toggleSquad,
@@ -107,5 +108,27 @@ describe('formation and vignette', () => {
     expect(lowHpVignette(40, 100)).toBe(0);
     expect(lowHpVignette(0, 100)).toBe(1);
     expect(lowHpVignette(20, 100)).toBeCloseTo(0.5);
+  });
+});
+
+describe('plot border collision', () => {
+  it('pushes a point out through the nearest side', () => {
+    const p = plotLayout(1);
+    const out = { x: 0, z: 0 };
+    const moved = pushOutOfPlotSquare(p.x, p.z, p.x, p.z, p.rotY, 9.2, out);
+    expect(moved).toBe(true);
+    expect(Math.hypot(out.x - p.x, out.z - p.z)).toBeCloseTo(9.2, 5);
+  });
+  it('leaves outside points alone', () => {
+    const p = plotLayout(0);
+    const out = { x: 0, z: 0 };
+    expect(pushOutOfPlotSquare(p.x + 30, p.z, p.x, p.z, p.rotY, 9.2, out)).toBe(false);
+    expect(out.x).toBe(p.x + 30);
+  });
+  it('slides toward the closest edge', () => {
+    const out = { x: 0, z: 0 };
+    pushOutOfPlotSquare(8, 1, 0, 0, 0, 9.2, out);
+    expect(out.x).toBeCloseTo(9.2);
+    expect(out.z).toBeCloseTo(1);
   });
 });

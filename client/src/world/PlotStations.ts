@@ -11,6 +11,7 @@ import {
   ORES,
   ORE_IDS,
   PLOT_BUTTON_HEIGHT,
+  VAULT_THEFT_SHARE,
 } from '@qztycoon/shared';
 import { MAX_INGOTS, describeCarried, carriedTotal, ingotPileCount, pileOre, pileSlot, upgradeButtonView, type OreCounts } from '../logic/econ';
 import { boxGeo, C, mat, toGhost } from './blocks';
@@ -28,6 +29,10 @@ export interface StationsContext {
   collect(): void;
   buy(id: string): void;
   openLab(): void;
+  /** Steal from this plot's vault (other players' plots without borders). */
+  steal(plot: number): void;
+  /** The local player may attempt a theft right now (alive, on the surface). */
+  canSteal(): boolean;
   addButton(b: HoverButton): void;
   removeButton(b: HoverButton): void;
 }
@@ -40,6 +45,7 @@ const UPGRADE_ICONS: Record<string, string> = {
   washer: '💧',
   auto_collector: '🤖',
   smelter_line: '🏭',
+  borders: '🛡️',
 };
 /**
  * Hover-button heights and sizes per slot: spread so neighbours never overlap (the bench buttons
@@ -58,6 +64,9 @@ const BUTTON_HEIGHTS: Record<string, number> = {
   dropper_copper: 5.6,
   dropper_iron: 5.2,
   dropper_gold: 5.6,
+  dropper_obsidian: 6.3,
+  dropper_ruby: 6.7,
+  borders: 3.4,
 };
 const BUTTON_SIZE = 0.8;
 const MAX_BLOCKS = 48;
@@ -95,7 +104,10 @@ export class PlotStations {
   private readonly depositBtn: HoverButton;
   private readonly collectBtn: HoverButton;
   private readonly labBtn: HoverButton;
+  private readonly stealBtn: HoverButton;
+  private stealAdded = false;
   private readonly labSpot = new THREE.Group();
+  private readonly stealSpot = new THREE.Group();
   private readonly upgradeBtns = new Map<string, UpgradeButton>();
   private buttonsAdded = false;
   private readonly depositSpot = new THREE.Group();
@@ -155,6 +167,19 @@ export class PlotStations {
       onActivate: () => this.ctx.openLab(),
       size: BUTTON_SIZE,
     });
+    this.stealBtn = new HoverButton({
+      icon: '🗡️',
+      label: 'STEAL',
+      info: () => this.stealInfo(),
+      onActivate: () => this.ctx.steal(this.index),
+      size: BUTTON_SIZE,
+      keepIconWhenLocked: true,
+      danger: true,
+    });
+    this.stealSpot.position.set(PLOT_SLOTS.vault!.x, 0, PLOT_SLOTS.vault!.z - 2.6);
+    this.stealSpot.add(this.stealBtn.root);
+    this.stealBtn.root.visible = false;
+    group.add(this.stealSpot);
     this.labSpot.position.set(PLOT_SLOTS.fossil_lab!.x, 0, PLOT_SLOTS.fossil_lab!.z);
     this.labSpot.add(this.labBtn.root);
     this.depositSpot.position.set(PLOT_SLOTS.furnace!.x, 0, PLOT_SLOTS.furnace!.z - 2.6);
@@ -176,6 +201,23 @@ export class PlotStations {
     const { pieces, sets, dust } = this.ctx.stats().lab;
     const body = `Fossil pieces waiting: ${pieces}. Bone dust: ${dust}. ${sets > 0 ? `${sets} full set${sets === 1 ? '' : 's'} ready to revive!` : 'Dig up rocks to find fossils.'}`;
     return { title: 'Fossil Lab', body, action: 'Click or press E to open', state: 'ready' };
+  }
+
+  /** Plot has the Borders upgrade (nobody else can enter or steal). */
+  get hasBorders(): boolean {
+    return this.owned.has('borders');
+  }
+
+  private stealable(): boolean {
+    return this.claimed && !this.ctx.isMine() && !this.hasBorders;
+  }
+
+  private stealInfo(): ButtonInfo {
+    const amount = Math.floor(this.vaultValue * VAULT_THEFT_SHARE);
+    const title = `Steal ${Math.round(VAULT_THEFT_SHARE * 100)}% of this vault`;
+    if (this.vaultValue < 1) return { title, body: 'This vault is empty.', action: 'Nothing to steal', state: 'locked' };
+    if (!this.ctx.canSteal()) return { title, body: `You could take ${formatCash(amount)}.`, action: 'Not possible right now', state: 'locked' };
+    return { title, body: `You take ${formatCash(amount)} from this plot's vault. The owner is alerted, and the vault is safe for a while afterwards.`, action: 'Click or press E to steal', state: 'ready' };
   }
 
   private collectInfo(): ButtonInfo {
@@ -295,6 +337,16 @@ export class PlotStations {
       this.ctx.removeButton(this.labBtn);
       this.buttonsAdded = false;
     }
+    const steal = this.stealable();
+    this.stealBtn.root.visible = steal;
+    this.stealBtn.enabled = steal;
+    if (steal && !this.stealAdded) {
+      this.ctx.addButton(this.stealBtn);
+      this.stealAdded = true;
+    } else if (!steal && this.stealAdded) {
+      this.ctx.removeButton(this.stealBtn);
+      this.stealAdded = false;
+    }
     const want = mine ? visibleUpgrades(this.owned) : [];
     const wantIds = new Set(want.map((u) => u.id));
     for (const [id, ub] of this.upgradeBtns) {
@@ -387,6 +439,10 @@ export class PlotStations {
       }
     }
     this.updateBlocks(dt);
+    if (this.stealBtn.root.visible) {
+      this.stealBtn.setState(this.vaultValue >= 1 && this.ctx.canSteal() ? 'ready' : 'locked');
+      this.stealBtn.update(dt, time, camera, 3.2);
+    }
     if (!mine) return;
     const st = this.ctx.stats();
     this.depositBtn.setState(carriedTotal(st.carried) > 0 ? 'ready' : 'locked');
@@ -464,6 +520,8 @@ export class PlotStations {
       ub.ghost?.dispose?.();
     }
     this.upgradeBtns.clear();
+    if (this.stealAdded) this.ctx.removeButton(this.stealBtn);
+    this.stealBtn.dispose();
     this.depositBtn.dispose();
     this.collectBtn.dispose();
     this.labBtn.dispose();
