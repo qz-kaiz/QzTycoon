@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { ORES, ORE_IDS, formatCash } from '@qztycoon/shared';
+import { ORES, ORE_IDS, formatCash, powerIncomeMultiplier } from '@qztycoon/shared';
 import { carriedTotal, discoveryProgress, type OreCounts } from '../logic/econ';
 import type { ConnectionStatus } from '../net/NetClient';
+import { DexBook } from './DexBook';
+import { LabPanel } from './LabPanel';
+import dinoStyles from './Dino.module.css';
 import styles from './Hud.module.css';
 
 export interface Toast {
@@ -21,6 +24,25 @@ export interface HudState {
   carried: OreCounts;
   mined: OreCounts;
   capacity: number;
+  /** Phase 3: dinos. */
+  power: number;
+  boneDust: number;
+  dinos: Record<string, number>;
+  fossils: Record<string, number>;
+  panel: 'none' | 'lab' | 'dex';
+  banner: { id: number; text: string; color: number } | null;
+}
+
+export interface HudActions {
+  onLogout(): void;
+  onPanel(panel: 'none' | 'lab' | 'dex'): void;
+  onRevive(id: string): void;
+  onCraft(id: string): void;
+}
+
+/** Short number without the dollar sign (power, dust). */
+export function shortNumber(n: number): string {
+  return formatCash(n).replace('$', '');
 }
 
 /** Cash number that eases toward its target instead of jumping. */
@@ -59,7 +81,8 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
   retrying: 'Disconnected – retrying',
 };
 
-export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, onLogout }: HudState & { onLogout(): void }) {
+export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, banner, onLogout, onPanel, onRevive, onCraft }: HudState & HudActions) {
+  const bonus = Math.round((powerIncomeMultiplier(power) - 1) * 100);
   return (
     <div class={styles.hud}>
       <div class={styles.panel}>
@@ -77,11 +100,23 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
       <div class={styles.panel}>
         {plot >= 0 ? <span>🚩 Your plot: Plot {plot + 1}</span> : <span>🚩 Walk up to a free plot and claim it</span>}
       </div>
+      <button class={styles.dexBtn} onClick={() => onPanel(panel === 'dex' ? 'none' : 'dex')} title="Dino-dex (B)">
+        📖 Dino-dex <kbd>B</kbd>
+      </button>
       <div class={styles.hint}>WASD move, Space jump, drag to look, scroll to zoom. Click and hold a rock to mine it.</div>
       <div class={styles.econ}>
         <div class={styles.cash} id="cash-counter">
           <span class={styles.coin}>$</span>
           <CashCounter value={cash} />
+        </div>
+        <div class={styles.dinoRow}>
+          <div class={styles.power} title={`Dino power: +${bonus}% income. Revive and buy dinos to grow it.`}>
+            <span>⚡</span> <b>{shortNumber(power)}</b>
+            <small>+{bonus}% income</small>
+          </div>
+          <div class={styles.dust} title="Bone dust: craft missing fossil pieces at your Fossil Lab.">
+            🦴 <b>{shortNumber(boneDust)}</b>
+          </div>
         </div>
         <div class={`${styles.pack} ${carriedTotal(carried) >= capacity ? styles.packFull : ''}`}>
           <span>🎒 {carriedTotal(carried)} / {capacity}</span>
@@ -100,6 +135,13 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
           </div>
         ))}
       </div>
+      {banner && (
+        <div key={banner.id} class={dinoStyles.banner} style={{ '--rar': `#${banner.color.toString(16).padStart(6, '0')}` }}>
+          {banner.text}
+        </div>
+      )}
+      {panel === 'lab' && <LabPanel dinos={dinos} fossils={fossils} boneDust={boneDust} onRevive={onRevive} onCraft={onCraft} onClose={() => onPanel('none')} />}
+      {panel === 'dex' && <DexBook dinos={dinos} fossils={fossils} onClose={() => onPanel('none')} />}
       <div class={styles.toasts}>
         {toasts.map((t) => (
           <div key={t.id} class={`${styles.toast} ${t.error ? styles.toastError : ''}`}>

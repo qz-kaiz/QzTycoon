@@ -17,6 +17,8 @@ export interface DinoHit {
   level: number;
   /** World position just above the dino's head, for the name tag. */
   tagWorld: THREE.Vector3;
+  /** Distance from the ray origin. */
+  t: number;
 }
 
 class Actor {
@@ -68,7 +70,9 @@ export class PlotDinos {
 
   /** The next dino with this id to appear pops out after `delay` seconds (revive animation). */
   expectPop(id: string, delay: number): void {
-    this.spawnDelays.set(id, delay);
+    const a = this.actors.get(id);
+    if (a && a.spawnDelay > 0) a.spawnDelay = delay;
+    else this.spawnDelays.set(id, delay);
   }
 
   /** Make a dino hop (level-up or happy moment). */
@@ -269,7 +273,7 @@ export class PlotDinos {
       const t = hit.distanceTo(ray.origin);
       if (t < bestT) {
         bestT = t;
-        best = { rig: a.rig, level: a.level, tagWorld: new THREE.Vector3(this.v.x, this.v.y - a.rig.tagHeight * 0.45 + a.rig.tagHeight, this.v.z) };
+        best = { rig: a.rig, level: a.level, t, tagWorld: new THREE.Vector3(this.v.x, this.v.y - a.rig.tagHeight * 0.45 + a.rig.tagHeight, this.v.z) };
       }
     }
     return best;
