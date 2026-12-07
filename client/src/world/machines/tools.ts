@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { ball, block, C, cyl, mat } from '../blocks';
 import type { MachineModel } from './types';
 
-const HEAD_COLORS = [C.stoneDark, C.copper, 0xc9ced6, C.gold];
+const HEAD_COLORS = [C.stoneDark, C.copper, 0xc9ced6, C.gold, 0x4a2c5e, 0x2ecc71, 0xb9c7ff];
 
 /** A pickaxe made of blocks, handle along +y, head across x. Used on the bench and in the dwarf's hand. */
 export function pickaxeMesh(tier: number, scale = 1): THREE.Group {
   const g = new THREE.Group();
-  const head = mat(HEAD_COLORS[Math.max(0, Math.min(3, tier - 1))]!, tier >= 4 ? 0.4 : 0);
+  const head = mat(HEAD_COLORS[Math.max(0, Math.min(HEAD_COLORS.length - 1, tier - 1))]!, tier >= 4 ? 0.4 : 0);
   g.add(block(0.14, 1.5, 0.14, mat(C.wood), 0, 0, 0, 0.04));
   g.add(block(1.1, 0.2, 0.2, head, 0, 0.7, 0, 0.06));
   g.add(block(0.22, 0.3, 0.22, head, -0.6, 0.62, 0, 0.05));

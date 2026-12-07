@@ -1,46 +1,13 @@
 import * as THREE from 'three';
-import { INTERPOLATION_DELAY_MS, MOBS, isMobKind, type MobKind } from '@qztycoon/shared';
+import { DINO_BY_ID, DINOS, MOBS, REGIONS, isMobKind, isRegionId, wildDinoDef, type MobDef, type MobKind, type MonsterKind } from '@qztycoon/shared';
 import { hpColor, visibleInRegion, type HitCandidate } from '../logic/combat';
 import type { MobTrack } from '../net/NetClient';
 import type { Pose } from '../net/interpolation';
 import { ball, block, mat } from './blocks';
+import { DinoRig } from '../entities/dino/DinoModel';
+import { BLACK, DEATH_COLOR, WHITE, addEyes, buildAmberGolem, buildBeetle, buildCreeper, buildLurker, buildMudTitan, buildWisp, ownMat, type Model } from './monsterModels';
+import { wildLabel } from '../logic/world';
 import type { Fx } from './Fx';
-
-interface Model {
-  root: THREE.Group;
-  /** Materials owned by this mob (flashed white when hit; disposed with it). */
-  mats: THREE.MeshStandardMaterial[];
-  /** Height of the top of the model (HP bar sits above it). */
-  height: number;
-  /** Animate: walk 0..1, attack 0..1 (1 = just started), time in seconds, bounce phase. */
-  animate(walk: number, attack: number, time: number, phase: number): void;
-}
-
-function ownMat(list: THREE.MeshStandardMaterial[], color: number, glow = 0): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.7 });
-  if (glow > 0) {
-    m.emissive.setHex(color);
-    m.emissiveIntensity = glow;
-  }
-  m.userData.glow = glow;
-  m.userData.emissive = glow > 0 ? color : 0;
-  list.push(m);
-  return m;
-}
-
-const WHITE = mat(0xffffff);
-const BLACK = mat(0x1a1014);
-
-/** Cute but menacing eyes: white blocks, dark pupils, angled brows. Faces +z. */
-function addEyes(parent: THREE.Object3D, x: number, y: number, z: number, size: number, browMat: THREE.Material): void {
-  for (const s of [-1, 1]) {
-    parent.add(block(size, size * 1.15, size * 0.5, WHITE, s * x, y, z, size * 0.25));
-    parent.add(block(size * 0.5, size * 0.6, size * 0.3, BLACK, s * x, y - size * 0.05, z + size * 0.25, size * 0.1));
-    const brow = block(size * 1.3, size * 0.32, size * 0.5, browMat, s * x, y + size * 0.85, z + size * 0.05, size * 0.1);
-    brow.rotation.z = -s * 0.5;
-    parent.add(brow);
-  }
-}
 
 function buildSlime(): Model {
   const mats: THREE.MeshStandardMaterial[] = [];
@@ -193,15 +160,57 @@ function buildGolem(): Model {
   };
 }
 
-function buildModel(kind: MobKind): Model {
-  return kind === 'magma_slime' ? buildSlime() : kind === 'cave_bat' ? buildBat() : buildGolem();
+/** A wild dino: the Phase 3 dino rig of its species, animated from movement. */
+function buildWild(species: string): Model {
+  const def = DINO_BY_ID.get(species) ?? DINOS[0]!;
+  const rig = new DinoRig(def, 1);
+  const root = new THREE.Group();
+  root.add(rig.root);
+  return {
+    root,
+    mats: [],
+    height: rig.tagHeight,
+    animate(walk, attack, time, phase, hop = 0) {
+      const a = attack > 0 ? Math.sin(attack * Math.PI) : 0;
+      rig.root.position.z = a * 0.7;
+      rig.pose({ walk, phase, time, look: NaN, hop: Math.max(hop, a * 0.35) });
+    },
+    dispose: () => rig.dispose(),
+  };
+}
+
+const MONSTER_BUILDERS: Record<MonsterKind, () => Model> = {
+  magma_slime: buildSlime,
+  cave_bat: buildBat,
+  lava_golem: buildGolem,
+  crystal_beetle: buildBeetle,
+  vine_creeper: buildCreeper,
+  amber_golem: buildAmberGolem,
+  bog_lurker: buildLurker,
+  will_o_wisp: buildWisp,
+  mud_titan: buildMudTitan,
+};
+
+function buildModel(kind: MobKind, species: string): Model {
+  return kind === 'wild_dino' ? buildWild(species) : MONSTER_BUILDERS[kind]();
+}
+
+/** Stats of a mob: the monster table, or the wild species on this island. */
+function defFor(t: MobTrack): MobDef {
+  if (t.kind === 'wild_dino') {
+    const island = isRegionId(t.region) ? REGIONS[t.region].island : 'volcano';
+    return wildDinoDef(t.species, island);
+  }
+  return MOBS[t.kind as MobKind];
 }
 
 const BAR_W = 1.5;
 
 class MobActor {
   readonly root = new THREE.Group();
-  readonly model: Model;
+  model: Model;
+  def: MobDef;
+  species: string;
   readonly pose: Pose = { x: 0, y: 0, z: 0, rotY: 0 };
   readonly barBg: THREE.Sprite;
   readonly barFg: THREE.Sprite;
@@ -219,12 +228,15 @@ class MobActor {
   deathT = 0;
   wasAlive: boolean;
   yaw = 0;
-  constructor(
-    readonly track: MobTrack,
-    readonly def: (typeof MOBS)[MobKind],
-  ) {
-    this.model = buildModel(def.kind);
+  /** Seconds left of the taming celebration (hop, hearts, then the poof). */
+  tameT = 0;
+  hopT = 0;
+  constructor(readonly track: MobTrack) {
+    this.def = defFor(track);
+    this.species = track.species;
+    this.model = buildModel(this.def.kind, track.species);
     this.root.add(this.model.root);
+    const def = this.def;
     const bgM = new THREE.SpriteMaterial({ color: 0x2b2024, transparent: true, depthTest: false });
     const fgM = new THREE.SpriteMaterial({ color: 0x7be07b, transparent: true, depthTest: false });
     this.barMats = [bgM, fgM];
@@ -242,6 +254,21 @@ class MobActor {
     this.wasAlive = track.alive;
     this.root.visible = track.alive;
   }
+  /** A wild spot got a new species: swap the model and stats. */
+  rebuild(): void {
+    this.model.root.removeFromParent();
+    this.disposeModel();
+    this.def = defFor(this.track);
+    this.species = this.track.species;
+    this.model = buildModel(this.def.kind, this.species);
+    this.root.add(this.model.root);
+    this.barBg.position.y = this.barFg.position.y = this.model.height + 0.7;
+    this.popT = 0;
+  }
+  private disposeModel(): void {
+    for (const m of this.model.mats) m.dispose();
+    this.model.dispose?.();
+  }
   setBar(): void {
     const t = this.track;
     const frac = Math.max(0, Math.min(1, t.hp / Math.max(1, t.maxHp)));
@@ -254,7 +281,7 @@ class MobActor {
   }
   dispose(): void {
     this.root.removeFromParent();
-    for (const m of this.model.mats) m.dispose();
+    this.disposeModel();
     for (const m of this.barMats) m.dispose();
   }
 }
@@ -262,6 +289,17 @@ class MobActor {
 const _tmp: Pose = { x: 0, y: 0, z: 0, rotY: 0 };
 
 /** Every mob in the mine: models, interpolation, animation, hit flashes, death poofs and HP bars. */
+export interface WildInfo {
+  id: string;
+  x: number;
+  z: number;
+  top: number;
+  hp: number;
+  maxHp: number;
+  text: string;
+  color: number;
+}
+
 export class MobField {
   readonly group = new THREE.Group();
   private readonly actors = new Map<string, MobActor>();
@@ -274,19 +312,19 @@ export class MobField {
     if (!isMobKind(t.kind)) return;
     let a = this.actors.get(t.id);
     if (!a) {
-      a = new MobActor(t, MOBS[t.kind]);
+      a = new MobActor(t);
       this.actors.set(t.id, a);
       this.group.add(a.root);
-    }
+    } else if (t.kind === 'wild_dino' && a.species !== t.species) a.rebuild();
     const was = a.wasAlive;
     a.wasAlive = t.alive;
     a.setBar();
     if (was && !t.alive) {
-      // Death poof.
-      const p = a.root.position;
-      this.fx.burst(p.x, 1.0, p.z, 0xffffff, 12, 2.2, 0.5, 0.9, 1.6);
-      this.fx.burst(p.x, 1.0, p.z, a.def.kind === 'lava_golem' ? 0xff6a1f : 0xffc247, 14, 4, 0.2, 0.8);
-      a.deathT = 0.35;
+      // Death poof (a tamed wild dino hops and poofs from the taming celebration instead).
+      if (a.tameT <= 0) {
+        this.poof(a);
+        a.deathT = 0.35;
+      }
     } else if (!was && t.alive) {
       a.root.visible = true;
       a.popT = 0;
@@ -294,6 +332,27 @@ export class MobField {
     } else if (!t.alive && a.deathT <= 0) {
       a.root.visible = false;
     }
+  }
+
+  private poof(a: MobActor): void {
+    const p = a.root.position;
+    this.fx.burst(p.x, 1.0, p.z, 0xffffff, 12, 2.2, 0.5, 0.9, 1.6);
+    this.fx.burst(p.x, 1.0, p.z, a.def.kind === 'wild_dino' ? 0xffc247 : DEATH_COLOR[a.def.kind as MonsterKind], 14, 4, 0.2, 0.8);
+  }
+
+  /** Taming celebration: hearts and sparkles at the wild dino's spot, a hop, then a poof. */
+  tame(id: string): void {
+    const a = this.actors.get(id);
+    if (!a || !a.hasPose) return;
+    const x = a.pose.x;
+    const z = a.pose.z;
+    const h = a.model.height;
+    this.fx.burst(x, h * 0.6, z, 0xff6aa8, 14, 2.6, 0.2, 1.0);
+    this.fx.burst(x, h * 0.6, z, 0xffe08a, 12, 3.2, 0.14, 1.0);
+    for (let i = 0; i < 4; i++) this.fx.text('❤', '#ff6aa8', x + (Math.random() - 0.5) * 1.6, h + 0.6 + Math.random() * 0.8, z + (Math.random() - 0.5) * 1.6);
+    a.tameT = 1.0;
+    a.deathT = 0;
+    a.root.visible = true;
   }
 
   removeMob(id: string): void {
@@ -348,6 +407,17 @@ export class MobField {
     return out;
   }
 
+  /** Living wild dinos in the viewer's region (for name tags). `top` is the height of the tag anchor. */
+  wild(out: WildInfo[] = []): WildInfo[] {
+    out.length = 0;
+    for (const a of this.actors.values()) {
+      if (a.track.kind !== 'wild_dino' || !a.track.alive || !a.hasPose || !visibleInRegion(a.track.region, this.region)) continue;
+      const label = wildLabel(a.track.species);
+      out.push({ id: a.track.id, x: a.pose.x, z: a.pose.z, top: a.model.height + 0.5, hp: a.track.hp, maxHp: a.track.maxHp, text: label.text, color: label.color });
+    }
+    return out;
+  }
+
   /** The boss (alive or not) for the on-screen bar, if any. */
   boss(): { name: string; hp: number; maxHp: number; alive: boolean; x: number; z: number } | null {
     for (const a of this.actors.values()) {
@@ -378,8 +448,17 @@ export class MobField {
       }
       if (!a.hasPose) continue;
       const alive = a.track.alive;
-      a.root.visible = inRegion && (alive || a.deathT > 0);
+      a.root.visible = inRegion && (alive || a.deathT > 0 || a.tameT > 0);
       if (!a.root.visible) continue;
+      let hop = 0;
+      if (a.tameT > 0) {
+        hop = Math.abs(Math.sin((1 - a.tameT) * Math.PI * 3)) * 0.7;
+        a.tameT = Math.max(0, a.tameT - dt);
+        if (a.tameT === 0) {
+          this.poof(a);
+          if (!alive) a.deathT = 0.35;
+        } else if (!alive) a.root.scale.setScalar(1);
+      }
       if (a.deathT > 0) {
         a.deathT = Math.max(0, a.deathT - dt);
         a.root.scale.setScalar(Math.max(0.001, a.deathT / 0.35));
@@ -416,7 +495,7 @@ export class MobField {
         m.emissive.setHex(flash > 0 ? 0xffffff : (m.userData.emissive as number));
         m.emissiveIntensity = flash > 0 ? flash * 0.9 : (m.userData.glow as number);
       }
-      a.model.animate(a.walk, a.attackT, time, a.phase);
+      a.model.animate(a.walk, a.attackT, time, a.phase, hop);
     }
   }
 

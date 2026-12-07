@@ -17,6 +17,7 @@ import {
   type SetSquadMessage,
   type StealVaultMessage,
   type TeleportMessage,
+  type TravelMessage,
   type VaultStolenMessage,
   type ChatMessage,
   type ChatSendMessage,
@@ -68,6 +69,8 @@ export interface MobTrack {
   maxHp: number;
   alive: boolean;
   target: string;
+  /** For kind 'wild_dino': the species (dino id); '' for monsters. */
+  species: string;
 }
 
 export type OreRecord = Partial<Record<OreId, number>>;
@@ -86,6 +89,11 @@ export interface SelfInventory {
   boneDust: number;
   power: number;
   shopBought: string[];
+  /** Phase 5: islands unlocked by boat ticket, equipped weapon, bombs, ridden dino. */
+  islands: string[];
+  weapon: string;
+  bombs: number;
+  mount: string;
 }
 
 export interface NetEvents {
@@ -366,6 +374,12 @@ export class NetClient {
     this.room?.send(C2S.ENTER_PORTAL, msg);
   }
 
+  /** Phase 5: sail to another island from a dock (the server checks range, power and the ticket price). */
+  travel(island: string): void {
+    const msg: TravelMessage = { island: island as TravelMessage['island'] };
+    this.room?.send(C2S.TRAVEL, msg);
+  }
+
   stealVault(plot: number): void {
     const msg: StealVaultMessage = { plot };
     this.room?.send(C2S.STEAL_VAULT, msg);
@@ -436,10 +450,11 @@ export class NetClient {
       const dinos = toRecord(me.dinos) as Record<string, number>;
       const fossils = toRecord(me.fossils) as Record<string, number>;
       const shopBought = toArray(me.shopBought);
-      const invKey = `${recordKey(dinos)}|${recordKey(fossils)}|${me.boneDust}|${me.power}|${shopBought.join(',')}`;
+      const islands = toArray(me.islands);
+      const invKey = `${recordKey(dinos)}|${recordKey(fossils)}|${me.boneDust}|${me.power}|${shopBought.join(',')}|${islands.join(',')}|${me.weapon}|${me.bombs}|${me.mount}`;
       if (invKey !== this.invKey) {
         this.invKey = invKey;
-        this.events.selfInventory({ dinos, fossils, boneDust: me.boneDust ?? 0, power: me.power ?? 0, shopBought });
+        this.events.selfInventory({ dinos, fossils, boneDust: me.boneDust ?? 0, power: me.power ?? 0, shopBought, islands, weapon: me.weapon || 'pickaxe', bombs: me.bombs ?? 0, mount: me.mount ?? '' });
       }
       const carried = toRecord(me.carried);
       const mined = toRecord(me.mined);
@@ -460,11 +475,11 @@ export class NetClient {
       seen.add(key);
       let t = this.mobs.get(key);
       if (!t) {
-        t = { id: key, kind: m.kind, region: m.region, buffer: new SnapshotBuffer(INTERPOLATION_DELAY_MS), hp: m.hp, maxHp: m.maxHp, alive: m.alive, target: m.target };
+        t = { id: key, kind: m.kind, region: m.region, buffer: new SnapshotBuffer(INTERPOLATION_DELAY_MS), hp: m.hp, maxHp: m.maxHp, alive: m.alive, target: m.target, species: m.species ?? '' };
         this.mobs.set(key, t);
       }
       t.buffer.push(now, m.x, 0, m.z, m.rotY);
-      const k = `${m.kind}|${m.region}|${m.hp}|${m.maxHp}|${m.alive}|${m.target}`;
+      const k = `${m.kind}|${m.region}|${m.hp}|${m.maxHp}|${m.alive}|${m.target}|${m.species ?? ''}`;
       if (this.mobKeys.get(key) === k) return;
       this.mobKeys.set(key, k);
       t.kind = m.kind;
@@ -473,6 +488,7 @@ export class NetClient {
       t.maxHp = m.maxHp;
       t.alive = m.alive;
       t.target = m.target;
+      t.species = m.species ?? '';
       this.events.mobChanged(t);
     });
     for (const id of [...this.mobs.keys()]) if (!seen.has(id)) this.removeMob(id);

@@ -94,6 +94,8 @@ interface UpgradeButton {
 export class PlotStations {
   private readonly slots = new Map<string, SlotEntry>();
   private owned = new Set<string>();
+  /** Islands the local player has unlocked: upgrades gated to other islands stay hidden. */
+  private islands: readonly string[] = [];
   private claimed = false;
   private initialised = false;
   private smelting = false;
@@ -248,6 +250,12 @@ export class PlotStations {
     return b ? b.button.root.getWorldPosition(out) : null;
   }
 
+  /** The local player's unlocked islands changed (island-locked upgrades appear or hide). */
+  setIslands(islands: readonly string[]): void {
+    this.islands = islands;
+    this.syncButtons();
+  }
+
   setState(plot: PlotStateShape): void {
     const claimed = !!plot.ownerId || plot.reserved;
     const nextOwned = new Set(Array.from(plot.owned ?? []));
@@ -347,7 +355,7 @@ export class PlotStations {
       this.ctx.removeButton(this.stealBtn);
       this.stealAdded = false;
     }
-    const want = mine ? visibleUpgrades(this.owned) : [];
+    const want = mine ? visibleUpgrades(this.owned, this.islands) : [];
     const wantIds = new Set(want.map((u) => u.id));
     for (const [id, ub] of this.upgradeBtns) {
       if (wantIds.has(id)) continue;
@@ -401,7 +409,7 @@ export class PlotStations {
 
   private upgradeInfo(def: UpgradeDef): ButtonInfo {
     const st = this.ctx.stats();
-    const view = upgradeButtonView(def, buyRefusal(def.id, this.owned, st.mined, st.cash), st.mined);
+    const view = upgradeButtonView(def, buyRefusal(def.id, this.owned, st.mined, st.cash, this.islands), st.mined);
     return {
       title: `${def.name}  ${formatCash(def.price)}`,
       body: `${def.description} (${def.effect})`,
@@ -451,7 +459,7 @@ export class PlotStations {
     this.collectBtn.update(dt, time, camera, 2.5);
     this.labBtn.update(dt, time, camera, BUTTON_HEIGHTS.fossil_lab!);
     for (const ub of this.upgradeBtns.values()) {
-      const view = upgradeButtonView(ub.def, buyRefusal(ub.def.id, this.owned, st.mined, st.cash), st.mined);
+      const view = upgradeButtonView(ub.def, buyRefusal(ub.def.id, this.owned, st.mined, st.cash, this.islands), st.mined);
       ub.button.setState(view.state, view.label);
       ub.button.update(dt, time, camera, BUTTON_HEIGHTS[ub.def.slot] ?? PLOT_BUTTON_HEIGHT);
       if (ub.ghost && ub.ghostOn) {
