@@ -23,6 +23,10 @@ export interface HoverButtonOptions {
   info(): ButtonInfo;
   onActivate(): void;
   onHoverChange?(hovered: boolean): void;
+  /** Size multiplier of the coin (hit area included). Default 1. */
+  size?: number;
+  /** When locked, only grey the coin out and keep its own icon (no padlock). */
+  keepIconWhenLocked?: boolean;
 }
 
 const RADIUS = 0.95;
@@ -74,7 +78,7 @@ export class HoverButton {
     beam.name = 'beam';
     this.root.add(beam);
 
-    this.hitTarget = new THREE.Mesh(new THREE.SphereGeometry(RADIUS * 1.35, 10, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    this.hitTarget = new THREE.Mesh(new THREE.SphereGeometry(RADIUS * 1.35 * (opts.size ?? 1), 10, 8), new THREE.MeshBasicMaterial({ visible: false }));
     this.root.add(this.hitTarget);
   }
 
@@ -128,7 +132,8 @@ export class HoverButton {
       sx *= 1 + 0.25 * k;
       sy *= 1 - 0.35 * k;
     }
-    this.coin.scale.set(sx, sy, this.scale);
+    const sz = this.opts.size ?? 1;
+    this.coin.scale.set(sx * sz, sy * sz, this.scale * sz);
     let shake = 0;
     if (this.shakeT > 0) {
       this.shakeT = Math.max(0, this.shakeT - dt);
@@ -170,8 +175,10 @@ export class HoverButton {
     g.fill();
     g.textAlign = 'center';
     g.textBaseline = 'middle';
+    if (!ready && this.opts.keepIconWhenLocked) g.globalAlpha = 0.55;
     g.font = '96px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
-    g.fillText(ready ? this.opts.icon : '🔒', 128, 104);
+    g.fillText(ready || this.opts.keepIconWhenLocked ? this.opts.icon : '🔒', 128, 104);
+    g.globalAlpha = 1;
     g.font = '900 44px system-ui, sans-serif';
     g.lineWidth = 8;
     g.strokeStyle = ready ? '#8a3b12' : '#3d3d3d';

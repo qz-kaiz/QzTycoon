@@ -22,6 +22,15 @@ export interface PlayerStateShape {
   carried: Map<string, number>;
   /** Ore mined by hand so far, by OreId (DISCOVER_COUNT discovers it). */
   mined: Map<string, number>;
+  /** Dino id → copies owned (level = copies). Everyone sees everyone's dinos (they roam plots). */
+  dinos: Map<string, number>;
+  /** Dino id → fossil pieces waiting at the Fossil Lab. */
+  fossils: Map<string, number>;
+  boneDust: number;
+  /** Total power (sum of dinoPower over dinos), kept in sync by the server. */
+  power: number;
+  /** Species bought from the dino shop today (UTC). */
+  shopBought: ArrayLike<string>;
 }
 
 export interface RockStateShape {
@@ -59,6 +68,8 @@ export interface IslandStateShape {
   plots: ArrayLike<PlotStateShape>;
   /** ROCK_COUNT entries, index = rock index (positions from rockLayout). */
   rocks: ArrayLike<RockStateShape>;
+  /** Today's UTC day key; the shop's species are shopFor(shopDay). */
+  shopDay: string;
   /** Server time in ms since room creation; advanced every tick. */
   serverTime: number;
 }

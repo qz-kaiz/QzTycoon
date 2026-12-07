@@ -12,7 +12,14 @@ import {
   type BoughtMessage,
   type CollectedMessage,
   type OreId,
-  type SaveDataV1,
+  type SaveDataV2,
+  type DinoGainedMessage,
+  type FossilFoundMessage,
+  type DinoIdMessage,
+  BUTTON_RANGE,
+  DINO_BY_ID,
+  DINO_SHOP_POS,
+  shopDay,
   CLIENT_SEND_HZ,
   ISLAND_MAX_PLAYERS,
   PLAYER_COLORS,
@@ -32,6 +39,7 @@ import { IslandState, PlayerState, PlotState, RockState } from '../schema/Island
 import { SaveQueue, hasPlotData, type SaveStore } from '../saves/saveStore.js';
 import { MemoryStore } from '../auth/store.js';
 import {
+  addTo,
   checkBuy,
   createPlotRuntime,
   depositOre,
@@ -42,6 +50,7 @@ import {
   toRecord,
   type PlotRuntime,
 } from '../systems/economy.js';
+import { buyDino, craftPiece, findFossil, powerOf, reviveDino } from '../systems/dinos.js';
 import { nearSlot, upgradeSlot } from '../systems/stations.js';
 import { ChatLimiter, ChatLog, prepareChat } from '../systems/chat.js';
 import { PlotRegistry } from '../systems/plots.js';
@@ -66,6 +75,8 @@ interface PlayerRuntime {
   pending: PlotData | null;
   /** Load failed: never overwrite this account's save during this session. */
   readOnly: boolean;
+  /** Rocks broken by hand since the last fossil piece. */
+  sinceFossil: number;
 }
 
 interface PlotData {
@@ -80,9 +91,28 @@ interface Detached {
   mined: Partial<Record<OreId, number>>;
   carried: Partial<Record<OreId, number>>;
   readOnly: boolean;
+  dinos: Record<string, number>;
+  fossils: Record<string, number>;
+  boneDust: number;
+  sinceFossil: number;
+  shopDay: string;
+  shopBought: string[];
 }
 
 const FULL_NOTICE_MS = 3000;
+
+function toIdRecord(m: { forEach(cb: (v: number, k: string) => void): void }): Record<string, number> {
+  const out: Record<string, number> = {};
+  m.forEach((v, k) => {
+    if (v > 0) out[k] = v;
+  });
+  return out;
+}
+
+function fillIdMap(m: { clear(): void; set(k: string, v: number): unknown }, rec: Record<string, number>): void {
+  m.clear();
+  for (const [k, v] of Object.entries(rec)) if (v > 0) m.set(k, v);
+}
 
 const NOTICE_TEXT: Record<NoticeCode, string> = {
   plot_claimed: 'This plot is yours! Your forge will be built here.',
@@ -105,6 +135,13 @@ const NOTICE_TEXT: Record<NoticeCode, string> = {
   buy_too_poor: 'Not enough cash yet.',
   buy_owned: 'You already have that.',
   progress_loaded: 'Welcome back! Your progress was loaded.',
+  dino_not_enough_pieces: "You don't have a full set of fossil pieces yet.",
+  dino_max_level: 'That dino is already at its top level!',
+  dino_not_found_yet: "You haven't found any fossil of that dino yet.",
+  dino_too_little_dust: 'Not enough bone dust.',
+  shop_not_in_shop: "That dino isn't in today's shop.",
+  shop_already_bought: "You already bought that today. Come back tomorrow!",
+  shop_too_poor: 'Not enough cash for that dino.',
 };
 
 /**
@@ -146,9 +183,12 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private rockRespawnAt: number[] = [];
   private lastTickAt = 0;
   private lastSaveSweepAt = 0;
+  /** Random source for fossil finds (tests replace it). */
+  rand: () => number = Math.random;
 
   override onCreate(): void {
     this.state = new IslandState();
+    this.state.shopDay = shopDay(Date.now());
     this.saveQueue = new SaveQueue(this.saveStore);
     for (let i = 0; i < ROCK_COUNT; i++) {
       const rock = new RockState();
@@ -177,6 +217,9 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.onMessage(C2S.DEPOSIT, (client) => this.handleDeposit(client));
     this.onMessage(C2S.COLLECT, (client) => this.handleCollect(client));
     this.onMessage(C2S.BUY, (client, message: unknown) => this.handleBuy(client, message));
+    this.onMessage(C2S.REVIVE, (client, message: unknown) => this.handleRevive(client, message));
+    this.onMessage(C2S.CRAFT_PIECE, (client, message: unknown) => this.handleCraft(client, message));
+    this.onMessage(C2S.BUY_DINO, (client, message: unknown) => this.handleBuyDino(client, message));
   }
 
   override async onDispose(): Promise<void> {
@@ -196,10 +239,17 @@ export class IslandRoom extends Room<{ state: IslandState }> {
 
     respawnRocks(this.state.rocks, this.rockRespawnAt, now);
 
+    const today = shopDay(now);
+    if (today !== this.state.shopDay) {
+      this.state.shopDay = today;
+      this.state.players.forEach((p) => p.shopBought.clear());
+    }
+
     for (const plot of this.state.plots) {
       if (!plot.ownerId && !plot.reserved) continue;
       let rt = this.plotRuntime.get(plot.index);
       if (!rt) this.plotRuntime.set(plot.index, (rt = createPlotRuntime()));
+      rt.power = this.ownerPower(plot);
       const { autoCollectDue } = tickPlot(plot, rt, dt);
       if (autoCollectDue && plot.vault > 0) this.autoCollect(plot, rt, now);
       if (rt.autoPending > 0 && now - rt.autoNotifiedAt >= 5000) {
@@ -223,6 +273,15 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       this.lastSaveSweepAt = now;
       for (const sessionId of this.runtime.keys()) this.savePlayer(sessionId);
     }
+  }
+
+  /** Owner's power: live while online, last known while the plot is held for them. */
+  private ownerPower(plot: PlotState): number {
+    const player = plot.ownerId ? this.state.players.get(plot.ownerId) : undefined;
+    if (player) return player.power;
+    const accountId = this.plots.reservedFor(plot.index);
+    const d = accountId ? this.detached.get(accountId) : undefined;
+    return d ? powerOf(new Map(Object.entries(d.dinos))) : (this.plotRuntime.get(plot.index)?.power ?? 0);
   }
 
   private autoCollect(plot: PlotState, rt: PlotRuntime, now: number): void {
@@ -263,9 +322,9 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     plot.furnace.clear();
   }
 
-  private buildSave(p: Detached, plotIndex: number, plot: PlotData | null): SaveDataV1 {
+  private buildSave(p: Detached, plotIndex: number, plot: PlotData | null): SaveDataV2 {
     return {
-      v: 1,
+      v: 2,
       cash: p.cash,
       owned: plot?.owned ?? [],
       mined: { ...p.mined },
@@ -273,6 +332,12 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       vault: plot?.vault ?? 0,
       furnace: plot ? { ...plot.furnace } : {},
       plot: plotIndex,
+      dinos: { ...p.dinos },
+      fossils: { ...p.fossils },
+      boneDust: p.boneDust,
+      sinceFossil: p.sinceFossil,
+      shopDay: p.shopDay,
+      shopBought: [...p.shopBought],
     };
   }
 
@@ -287,7 +352,18 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   }
 
   private snapshotPlayer(player: PlayerState, rt: PlayerRuntime): Detached {
-    return { cash: player.cash, mined: toRecord(player.mined), carried: toRecord(player.carried), readOnly: rt.readOnly };
+    return {
+      cash: player.cash,
+      mined: toRecord(player.mined),
+      carried: toRecord(player.carried),
+      readOnly: rt.readOnly,
+      dinos: toIdRecord(player.dinos),
+      fossils: toIdRecord(player.fossils),
+      boneDust: player.boneDust,
+      sinceFossil: rt.sinceFossil,
+      shopDay: this.state.shopDay,
+      shopBought: [...player.shopBought],
+    };
   }
 
   /** A held plot's reservation ran out: write the owner's progress before the plot is cleared. */
@@ -313,7 +389,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     // Progress: fresher copy from a held plot, else the database.
     const held = this.detached.get(accountId);
     this.detached.delete(accountId);
-    let save: SaveDataV1 | null = null;
+    let save: SaveDataV2 | null = null;
     let readOnly = false;
     if (held) {
       readOnly = held.readOnly;
@@ -367,12 +443,17 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     player.z = spawn.z;
     player.rotY = rotY;
     player.plot = restored;
-    const base = held ?? (save ? { cash: save.cash, mined: save.mined, carried: save.carried, readOnly } : null);
+    const base: Detached | null = held ?? (save ? { ...save, readOnly } : null);
     if (base) {
       player.cash = base.cash;
       fillMap(player.mined, base.mined);
       fillMap(player.carried, base.carried);
+      fillIdMap(player.dinos, base.dinos);
+      fillIdMap(player.fossils, base.fossils);
+      player.boneDust = base.boneDust;
+      if (base.shopDay === this.state.shopDay) for (const id of base.shopBought) player.shopBought.push(id);
     }
+    player.power = powerOf(player.dinos);
     this.state.players.set(client.sessionId, player);
 
     this.runtime.set(client.sessionId, {
@@ -385,6 +466,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       lastFullNoticeAt: 0,
       pending,
       readOnly,
+      sinceFossil: base?.sinceFossil ?? 0,
     });
     if (held && restored >= 0) this.notify(client, 'plot_restored', false);
     else if (save && (loadedPlotData || pending || save.cash > 0 || Object.keys(save.mined).length > 0)) {
@@ -471,6 +553,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     }
     if (out.broke) this.rockRespawnAt[out.msg.rock] = now + ROCK_RESPAWN_MS;
     client.send(S2C.MINED, out.msg);
+    if (out.broke) {
+      const found = findFossil(player, rt, out.msg.ore, this.rand);
+      if (found) client.send(S2C.FOSSIL_FOUND, found);
+    }
     if (out.backpackFull && now - rt.lastFullNoticeAt >= FULL_NOTICE_MS) {
       rt.lastFullNoticeAt = now;
       this.notify(client, 'backpack_full', true);
@@ -533,6 +619,61 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     plot.owned.push(check.id);
     const msg: BoughtMessage = { plot: plot.index, id: check.id };
     this.broadcast(S2C.BOUGHT, msg);
+  }
+
+  /** Revive/craft: rate limit, own plot, near the Fossil Lab. */
+  private labCheck(client: Client): { player: PlayerState } | null {
+    const ctx = this.stationCheck(client, 'fossil_lab');
+    return ctx ? { player: ctx.player } : null;
+  }
+
+  private dinoRefused(client: Client, code: NoticeCode | 'ignore'): void {
+    if (code !== 'ignore') this.notify(client, code, true);
+  }
+
+  private announceDino(client: Client, player: PlayerState, id: string, level: number, how: DinoGainedMessage['how']): void {
+    player.power = powerOf(player.dinos);
+    const msg: DinoGainedMessage = { player: client.sessionId, id, level, how };
+    this.broadcast(S2C.DINO_GAINED, msg);
+    const name = DINO_BY_ID.get(id)?.name ?? id;
+    const verb = how === 'revived' ? 'revived' : 'bought';
+    this.systemChat(`${player.name} ${verb} a ${name}!${level > 1 ? ` (level ${level})` : ''}`);
+  }
+
+  private handleRevive(client: Client, message: unknown): void {
+    const ctx = this.labCheck(client);
+    if (!ctx) return;
+    const id = (message as Partial<DinoIdMessage> | null)?.id;
+    const res = reviveDino(ctx.player, id);
+    if (!res.ok) return this.dinoRefused(client, res.code);
+    this.announceDino(client, ctx.player, id as string, res.value, 'revived');
+  }
+
+  private handleCraft(client: Client, message: unknown): void {
+    const ctx = this.labCheck(client);
+    if (!ctx) return;
+    const res = craftPiece(ctx.player, (message as Partial<DinoIdMessage> | null)?.id);
+    if (!res.ok) return this.dinoRefused(client, res.code);
+    const found: FossilFoundMessage = res.value;
+    client.send(S2C.FOSSIL_FOUND, found);
+  }
+
+  private handleBuyDino(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player) return;
+    if (!rt.actionLimiter.allow(Date.now())) return;
+    if (Math.hypot(rt.motion.x - DINO_SHOP_POS.x, rt.motion.z - DINO_SHOP_POS.z) > BUTTON_RANGE) {
+      this.notify(client, 'station_too_far', true);
+      return;
+    }
+    const id = (message as Partial<DinoIdMessage> | null)?.id;
+    const bought = [...player.shopBought];
+    const res = buyDino(player, player.cash, bought, id, this.state.shopDay);
+    if (!res.ok) return this.dinoRefused(client, res.code);
+    player.cash -= res.value.price;
+    player.shopBought.push(id as string);
+    this.announceDino(client, player, id as string, res.value.level, 'bought');
   }
 
   private handleChat(client: Client, message: unknown): void {

@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryStore } from '../auth/store.js';
 import { SaveQueue, hasPlotData, sanitizeSave, type SaveStore } from './saveStore.js';
-import type { SaveDataV1 } from '@qztycoon/shared';
+import { DINO_MAX_LEVEL, type SaveDataV2 } from '@qztycoon/shared';
 
-const good: SaveDataV1 = { v: 1, cash: 12.5, owned: ['conveyor'], mined: { stone: 30 }, carried: { copper: 2 }, vault: 3, furnace: { stone: 4 }, plot: 2 };
+const good: SaveDataV2 = { v: 2, cash: 12.5, owned: ['conveyor'], mined: { stone: 30 }, carried: { copper: 2 }, vault: 3, furnace: { stone: 4 }, plot: 2, dinos: { stegosaurus: 2 }, fossils: { allosaurus: 3 }, boneDust: 9, sinceFossil: 4, shopDay: '2026-12-07', shopBought: ['stegosaurus'] };
 
 describe('sanitizeSave', () => {
   it('round-trips valid data', () => {
-    expect(sanitizeSave(JSON.parse(JSON.stringify(good)))).toEqual(good);
+    expect(sanitizeSave(JSON.parse(JSON.stringify(good)), '2026-12-07')).toEqual(good);
   });
   it('drops garbage and clamps numbers', () => {
     const s = sanitizeSave({
@@ -19,7 +19,7 @@ describe('sanitizeSave', () => {
       furnace: { stone: 100000 },
       plot: 99,
     })!;
-    expect(s).toMatchObject({ v: 1, cash: 0, owned: ['conveyor'], mined: { copper: 3 }, carried: { stone: 4 }, vault: 0, furnace: { stone: 500 }, plot: -1 });
+    expect(s).toMatchObject({ v: 2, cash: 0, owned: ['conveyor'], mined: { copper: 3 }, carried: { stone: 4 }, vault: 0, furnace: { stone: 500 }, plot: -1 });
     expect(s.mined).not.toHaveProperty('diamond');
   });
   it('caps carried ore at backpack capacity', () => {
@@ -31,6 +31,25 @@ describe('sanitizeSave', () => {
   it('detects plot data', () => {
     expect(hasPlotData(sanitizeSave({})!)).toBe(false);
     expect(hasPlotData(good)).toBe(true);
+  });
+});
+
+describe('sanitizeSave dinos', () => {
+  const day = '2026-12-07';
+  it('upgrades a v1 save with empty dinos', () => {
+    const s = sanitizeSave({ v: 1, cash: 5, owned: [], mined: {}, carried: {}, vault: 0, furnace: {}, plot: -1 }, day)!;
+    expect(s).toMatchObject({ v: 2, cash: 5, dinos: {}, fossils: {}, boneDust: 0, sinceFossil: 0, shopBought: [] });
+  });
+  it('drops unknown ids, clamps levels and counts', () => {
+    const s = sanitizeSave({ dinos: { stegosaurus: 99, nope: 3, allosaurus: -2, tarbosaurus: 2.9 }, fossils: { stegosaurus: 4.7, nope: 1, allosaurus: 'x' }, boneDust: -3 }, day)!;
+    expect(s.dinos).toEqual({ stegosaurus: DINO_MAX_LEVEL, tarbosaurus: 2 });
+    expect(s.fossils).toEqual({ stegosaurus: 4 });
+    expect(s.boneDust).toBe(0);
+  });
+  it('keeps shopBought only for today', () => {
+    const raw = { shopDay: '2026-12-06', shopBought: ['stegosaurus', 'nope', 'stegosaurus'] };
+    expect(sanitizeSave(raw, day)!.shopBought).toEqual([]);
+    expect(sanitizeSave({ ...raw, shopDay: day }, day)!.shopBought).toEqual(['stegosaurus']);
   });
 });
 

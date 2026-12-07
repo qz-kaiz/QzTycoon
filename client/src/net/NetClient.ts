@@ -11,6 +11,9 @@ import {
   type ChatMessage,
   type ChatSendMessage,
   type CollectedMessage,
+  type DinoGainedMessage,
+  type DinoIdMessage,
+  type FossilFoundMessage,
   type MineMessage,
   type MinedMessage,
   type OreId,
@@ -44,6 +47,15 @@ export interface SelfStats {
   mined: OreRecord;
 }
 
+/** The local player's dino collection (server-authoritative). */
+export interface SelfInventory {
+  dinos: Record<string, number>;
+  fossils: Record<string, number>;
+  boneDust: number;
+  power: number;
+  shopBought: string[];
+}
+
 export interface NetEvents {
   status(status: ConnectionStatus): void;
   playerCount(count: number): void;
@@ -69,6 +81,14 @@ export interface NetEvents {
   bought(msg: BoughtMessage): void;
   collected(msg: CollectedMessage): void;
   chat(msg: ChatMessage): void;
+  /** Own dinos, fossil pieces, bone dust, power or today's shop purchases changed. */
+  selfInventory(inv: SelfInventory): void;
+  /** Any player's dino collection changed (also once per player on join); drives the plot herds. */
+  playerDinos(id: string, dinos: [string, number][]): void;
+  /** Today's shop day key from the island state. */
+  shopDay(day: string): void;
+  fossilFound(msg: FossilFoundMessage): void;
+  dinoGained(msg: DinoGainedMessage): void;
   /** Recent lines, once per join (replace what's shown). */
   chatHistory(lines: ChatMessage[]): void;
 }
@@ -88,6 +108,9 @@ export class NetClient {
   private readonly plotKeys = new Map<number, string>();
   private readonly rockKeys = new Map<number, string>();
   private statsKey = '';
+  private invKey = '';
+  private shopDayKey = '';
+  private readonly dinoKeys = new Map<string, string>();
 
   constructor(
     private readonly token: string,
@@ -180,12 +203,17 @@ export class NetClient {
     this.plotKeys.clear();
     this.rockKeys.clear();
     this.statsKey = '';
+    this.invKey = '';
+    this.shopDayKey = '';
+    this.dinoKeys.clear();
     room.onStateChange((state) => this.syncState(state as unknown as SyncState, room.sessionId));
 
     room.onMessage(S2C.NOTICE, (m: NoticeMessage) => this.events.notice(m));
     room.onMessage(S2C.MINED, (m: MinedMessage) => this.events.mined(m));
     room.onMessage(S2C.BOUGHT, (m: BoughtMessage) => this.events.bought(m));
     room.onMessage(S2C.COLLECTED, (m: CollectedMessage) => this.events.collected(m));
+    room.onMessage(S2C.FOSSIL_FOUND, (m: FossilFoundMessage) => this.events.fossilFound(m));
+    room.onMessage(S2C.DINO_GAINED, (m: DinoGainedMessage) => this.events.dinoGained(m));
     room.onMessage(S2C.CHAT, (m: ChatMessage) => this.events.chat(m));
     room.onMessage(S2C.CHAT_HISTORY, (m: ChatMessage[]) => this.events.chatHistory(m));
 
@@ -248,6 +276,24 @@ export class NetClient {
     this.room?.send(C2S.BUY, msg);
   }
 
+  /** Fossil Lab: turn a full set of pieces into a dino (or a level). */
+  revive(id: string): void {
+    const msg: DinoIdMessage = { id };
+    this.room?.send(C2S.REVIVE, msg);
+  }
+
+  /** Fossil Lab: craft one piece of a found species with bone dust. */
+  craftPiece(id: string): void {
+    const msg: DinoIdMessage = { id };
+    this.room?.send(C2S.CRAFT_PIECE, msg);
+  }
+
+  /** Dino Shop: buy a dino from today's stock. */
+  buyDino(id: string): void {
+    const msg: DinoIdMessage = { id };
+    this.room?.send(C2S.BUY_DINO, msg);
+  }
+
   private syncState(state: SyncState, selfId: string): void {
     const plots = state.plots;
     for (let i = 0; plots && i < plots.length; i++) {
@@ -276,8 +322,31 @@ export class NetClient {
       this.rockKeys.set(i, key);
       this.events.rockChanged({ index: r.index, ore: r.ore, hp: r.hp, alive: r.alive });
     }
+    if (state.shopDay && state.shopDay !== this.shopDayKey) {
+      this.shopDayKey = state.shopDay;
+      this.events.shopDay(state.shopDay);
+    }
+    const seen = new Set<string>();
+    (state.players as unknown as { forEach?(cb: (p: SyncPlayer, key: string) => void): void } | undefined)?.forEach?.((p, key) => {
+      seen.add(key);
+      const dinos = toRecord(p.dinos) as Record<string, number>;
+      const key2 = recordKey(dinos);
+      if (this.dinoKeys.get(key) !== key2) {
+        this.dinoKeys.set(key, key2);
+        this.events.playerDinos(key, Object.entries(dinos));
+      }
+    });
+    for (const k of [...this.dinoKeys.keys()]) if (!seen.has(k)) this.dinoKeys.delete(k);
     const me = state.players?.get(selfId);
     if (me) {
+      const dinos = toRecord(me.dinos) as Record<string, number>;
+      const fossils = toRecord(me.fossils) as Record<string, number>;
+      const shopBought = toArray(me.shopBought);
+      const invKey = `${recordKey(dinos)}|${recordKey(fossils)}|${me.boneDust}|${me.power}|${shopBought.join(',')}`;
+      if (invKey !== this.invKey) {
+        this.invKey = invKey;
+        this.events.selfInventory({ dinos, fossils, boneDust: me.boneDust ?? 0, power: me.power ?? 0, shopBought });
+      }
       const carried = toRecord(me.carried);
       const mined = toRecord(me.mined);
       const key = `${me.cash}|${recordKey(carried)}|${recordKey(mined)}`;
@@ -308,8 +377,10 @@ export class NetClient {
 }
 
 /** The bits of the synced state this client reads. */
+type SyncPlayer = PlayerStateShape & { carried?: unknown; mined?: unknown; dinos?: unknown; fossils?: unknown };
 interface SyncState {
-  players?: { get(id: string): (PlayerStateShape & { carried?: unknown; mined?: unknown }) | undefined };
+  shopDay?: string;
+  players?: { get(id: string): SyncPlayer | undefined };
   plots?: ArrayLike<PlotStateShape>;
   rocks?: ArrayLike<RockStateShape>;
 }

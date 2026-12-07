@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { PLOT_BUTTON_HEIGHT, PLOT_SIZE, plotLayout, type PlotStateShape } from '@qztycoon/shared';
 import { HoverButton, type ButtonInfo } from './HoverButton';
 import { PALETTE } from './palette';
+import { PlotDinos } from './PlotDinos';
 import { PlotStations, type StationsContext } from './PlotStations';
+import type { Fx } from './Fx';
 
 const TILES = 6;
 const HALF = PLOT_SIZE / 2;
@@ -12,6 +14,7 @@ export interface PlotContext extends Omit<StationsContext, 'isMine'> {
   myPlot(): number;
   myColor(): number;
   claim(index: number): void;
+  fx: Fx;
 }
 
 /** One forge plot: stone floor, glowing corner lanterns, a name sign, an owner banner and a claim button. */
@@ -19,6 +22,7 @@ export class PlotView {
   readonly group = new THREE.Group();
   readonly button: HoverButton;
   readonly stations: PlotStations;
+  readonly dinos: PlotDinos;
   private readonly signTex: THREE.CanvasTexture;
   private readonly flag: THREE.Mesh;
   private readonly flagMat: THREE.MeshStandardMaterial;
@@ -157,6 +161,7 @@ export class PlotView {
     this.group.add(this.button.root);
 
     this.stations = new PlotStations(this.group, index, { ...ctx, isMine: () => ctx.myPlot() === index });
+    this.dinos = new PlotDinos(this.group, ctx.fx);
     this.redraw();
   }
 
@@ -249,6 +254,7 @@ export class PlotView {
 
   dispose(): void {
     this.stations.dispose();
+    this.dinos.dispose();
     this.button.dispose();
     this.group.removeFromParent();
     for (const d of this.disposables) d.dispose();

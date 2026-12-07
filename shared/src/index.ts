@@ -5,3 +5,4 @@ export * from './logic';
 export * from './auth';
 export * from './filter';
 export * from './economy';
+export * from './dinos';

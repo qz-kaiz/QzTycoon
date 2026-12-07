@@ -16,6 +16,12 @@ export const C2S = {
   COLLECT: 'collect',
   /** Buy an upgrade. Payload: BuyMessage. Within BUTTON_RANGE of its slot on your own plot. */
   BUY: 'buy',
+  /** Revive one dino from a full fossil set. Payload: DinoIdMessage. Within BUTTON_RANGE of your Fossil Lab. */
+  REVIVE: 'revive',
+  /** Craft one fossil piece with bone dust. Payload: DinoIdMessage. Within BUTTON_RANGE of your Fossil Lab. */
+  CRAFT_PIECE: 'craftPiece',
+  /** Buy a dino from today's shop. Payload: DinoIdMessage. Within BUTTON_RANGE of DINO_SHOP_POS. */
+  BUY_DINO: 'buyDino',
 } as const;
 
 export const S2C = {
@@ -33,7 +39,36 @@ export const S2C = {
   BOUGHT: 'bought',
   /** Cash went into your pocket from the vault (flying coins). Payload: CollectedMessage. Sent to the owner. */
   COLLECTED: 'collected',
+  /** You dug up a fossil piece. Payload: FossilFoundMessage. Sent to the finder. */
+  FOSSIL_FOUND: 'fossilFound',
+  /** Someone revived or bought a dino (celebration + chat line). Payload: DinoGainedMessage. Broadcast. */
+  DINO_GAINED: 'dinoGained',
 } as const;
+
+export interface DinoIdMessage {
+  id: string;
+}
+
+export interface FossilFoundMessage {
+  id: string;
+  /** Pieces of this species now waiting at the Fossil Lab. */
+  pieces: number;
+  /** Pieces a full set needs. */
+  need: number;
+  /** Bone dust gained with it. */
+  dust: number;
+  /** True if this was the first piece ever of this species for the player (new Dino-dex entry). */
+  firstFind: boolean;
+}
+
+export interface DinoGainedMessage {
+  /** Session id of the player who got it. */
+  player: string;
+  id: string;
+  /** Level after gaining it (1 = new dino). */
+  level: number;
+  how: 'revived' | 'bought';
+}
 
 export interface MineMessage {
   rock: number;
@@ -105,7 +140,14 @@ export type NoticeCode =
   | 'buy_not_discovered'
   | 'buy_too_poor'
   | 'buy_owned'
-  | 'progress_loaded';
+  | 'progress_loaded'
+  | 'dino_not_enough_pieces'
+  | 'dino_max_level'
+  | 'dino_not_found_yet'
+  | 'dino_too_little_dust'
+  | 'shop_not_in_shop'
+  | 'shop_already_bought'
+  | 'shop_too_poor';
 
 export interface NoticeMessage {
   code: NoticeCode;

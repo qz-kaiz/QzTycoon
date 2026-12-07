@@ -1,0 +1,144 @@
+import { useMemo, useState } from 'preact/hooks';
+import { RARITIES, RARITY_INFO, dinoPower, type DinoDef, type Rarity } from '@qztycoon/shared';
+import { groupDex, type DexEntry } from '../logic/dinos';
+import { DinoThumb } from './DinoThumb';
+import styles from './Dino.module.css';
+
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+
+export interface DexBookProps {
+  dinos: Record<string, number>;
+  fossils: Record<string, number>;
+  onClose(): void;
+}
+
+/** The Dino-dex: every species by home island; unfound ones are silhouettes. */
+export function DexBook({ dinos, fossils, onClose }: DexBookProps) {
+  const [rarity, setRarity] = useState<Rarity | 'all'>('all');
+  const [selected, setSelected] = useState<string | null>(null);
+  const groups = useMemo(() => groupDex(dinos, fossils, rarity), [dinos, fossils, rarity]);
+  const total = groups.reduce((s, g) => s + g.entries.length, 0);
+  const all = useMemo(() => groupDex(dinos, fossils), [dinos, fossils]);
+  const found = all.reduce((s, g) => s + g.found, 0);
+  const count = all.reduce((s, g) => s + g.entries.length, 0);
+  const sel = useMemo(() => all.flatMap((g) => g.entries).find((e) => e.def.id === selected) ?? null, [all, selected]);
+  return (
+    <div class={`${styles.panel} ${styles.book}`} role="dialog" aria-label="Dino-dex">
+      <div class={styles.head}>
+        <div class={styles.title}>📖 Dino-dex</div>
+        <div class={styles.progress}>
+          <b>
+            {found} / {count}
+          </b>{' '}
+          found
+          <div class={styles.progBar}>
+            <div style={{ width: `${(found / Math.max(1, count)) * 100}%` }} />
+          </div>
+        </div>
+        <button class={styles.close} onClick={onClose} aria-label="Close">
+          ✕
+        </button>
+      </div>
+      <div class={styles.filters}>
+        <button class={rarity === 'all' ? styles.chipOn : styles.chip} onClick={() => setRarity('all')}>
+          All
+        </button>
+        {RARITIES.map((r) => (
+          <button
+            key={r}
+            class={rarity === r ? styles.chipOn : styles.chip}
+            style={rarity === r ? { background: hex(RARITY_INFO[r].color) } : { borderColor: hex(RARITY_INFO[r].color) }}
+            onClick={() => setRarity(r)}
+          >
+            {RARITY_INFO[r].name}
+          </button>
+        ))}
+      </div>
+      <div class={styles.bookBody}>
+        <div class={`${styles.scroll} ${styles.dexList}`}>
+          {total === 0 && <p class={styles.empty}>Nothing in this rarity.</p>}
+          {groups.map(
+            (g) =>
+              g.entries.length > 0 && (
+                <section key={g.island}>
+                  <h3 class={styles.island}>
+                    {g.name} <span>{g.found} found</span>
+                  </h3>
+                  <div class={styles.grid}>
+                    {g.entries.map((e) => (
+                      <DexCell key={e.def.id} e={e} on={selected === e.def.id} onSelect={() => setSelected(e.def.id)} />
+                    ))}
+                  </div>
+                </section>
+              ),
+          )}
+        </div>
+        <Detail entry={sel} />
+      </div>
+    </div>
+  );
+}
+
+function DexCell({ e, on, onSelect }: { e: DexEntry; on: boolean; onSelect(): void }) {
+  const info = RARITY_INFO[e.def.rarity];
+  return (
+    <button class={`${styles.cell} ${on ? styles.cellOn : ''} ${e.found ? '' : styles.cellDark}`} onClick={onSelect} style={e.found ? { borderColor: hex(info.color) } : undefined}>
+      <DinoThumb def={e.def} silhouette={!e.found} size={64} />
+      <span class={styles.cellName}>{e.found ? e.def.name : '???'}</span>
+      {e.found && e.copies > 0 && <span class={styles.cellLvl}>Lv {e.copies}</span>}
+    </button>
+  );
+}
+
+function Detail({ entry }: { entry: DexEntry | null }) {
+  if (!entry) return <div class={styles.detail}><p class={styles.empty}>Pick an entry to read about it.</p></div>;
+  const d: DinoDef = entry.def;
+  if (!entry.found) {
+    return (
+      <div class={styles.detail}>
+        <DinoThumb def={d} silhouette size={150} />
+        <div class={styles.dName}>???</div>
+        <p class={styles.dText}>Not found yet. Dig up fossils to discover it!</p>
+        <p class={styles.dText}>Lives on {d.home === 'volcano' ? 'Volcano' : d.home === 'jungle' ? 'Jungle' : 'Swamp'} Island.</p>
+      </div>
+    );
+  }
+  const info = RARITY_INFO[d.rarity];
+  const level = Math.max(1, entry.copies);
+  return (
+    <div class={styles.detail}>
+      <DinoThumb def={d} size={150} />
+      <div class={styles.dName}>{d.name}</div>
+      <div class={styles.dSub}>"{d.meaning}"</div>
+      <div class={styles.dTags}>
+        <span class={styles.rar} style={{ background: hex(info.color) }}>
+          {info.name}
+        </span>
+        {d.notDinosaur && <span class={styles.badge}>Not technically a dinosaur</span>}
+        {entry.copies > 0 && <span class={styles.lvl}>Level {entry.copies}</span>}
+      </div>
+      <dl class={styles.facts}>
+        <dt>Period</dt>
+        <dd>{d.period}</dd>
+        <dt>Length</dt>
+        <dd>{d.lengthM} m</dd>
+        <dt>Diet</dt>
+        <dd>{d.diet}</dd>
+        <dt>Power</dt>
+        <dd>
+          ⚡ {dinoPower(d.id, level).toLocaleString('en-US')}
+          {entry.copies === 0 ? ' (level 1)' : ` (level ${level})`}
+        </dd>
+        {entry.copies === 0 && (
+          <>
+            <dt>Pieces</dt>
+            <dd>
+              {entry.pieces} / {info.pieces}
+            </dd>
+          </>
+        )}
+      </dl>
+      <p class={styles.dText}>{d.funFact}</p>
+    </div>
+  );
+}
