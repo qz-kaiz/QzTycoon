@@ -67,6 +67,9 @@ export class PlayerView {
   private hpFg: THREE.Sprite | null = null;
   private readonly name: string;
   private badges: number[] = [];
+  private party = false;
+  private hover = false;
+  private labelAspect = 1;
   private hatId = '';
   private hat: Hat | null = null;
   private head: THREE.Object3D | null = null;
@@ -75,11 +78,11 @@ export class PlayerView {
   /** `showLabel` is off for the local player: you know your own name. */
   constructor(name: string, color: number, showLabel = true) {
     this.name = name;
-    this.labelTex = makeLabelTexture(name, []);
+    this.labelTex = makeLabelTexture(name, [], false);
     this.labelMat = new THREE.SpriteMaterial({ map: this.labelTex, depthTest: false, transparent: true });
     this.label = new THREE.Sprite(this.labelMat);
-    const aspect = this.labelTex.image.width / this.labelTex.image.height;
-    this.label.scale.set(0.42 * aspect, 0.42, 1);
+    this.labelAspect = this.labelTex.image.width / this.labelTex.image.height;
+    this.applyLabelScale();
     this.label.position.y = LABEL_Y;
     this.label.renderOrder = 10;
     this.label.visible = showLabel;
@@ -140,13 +143,45 @@ export class PlayerView {
   setBadges(colors: readonly number[]): void {
     if (colors.length === this.badges.length && colors.every((c, i) => c === this.badges[i])) return;
     this.badges = [...colors];
+    this.rebuildLabel();
+  }
+
+  /** Party members get a coloured tag with a small mark so friends stand out. */
+  setParty(on: boolean): void {
+    if (on === this.party) return;
+    this.party = on;
+    this.rebuildLabel();
+  }
+
+  /** The tag grows a little while the pointer is on it (it can be clicked to invite). */
+  setLabelHover(on: boolean): void {
+    if (on === this.hover) return;
+    this.hover = on;
+    this.applyLabelScale();
+  }
+
+  private rebuildLabel(): void {
     const old = this.labelTex;
-    this.labelTex = makeLabelTexture(this.name, this.badges);
+    this.labelTex = makeLabelTexture(this.name, this.badges, this.party);
     this.labelMat.map = this.labelTex;
     this.labelMat.needsUpdate = true;
-    const aspect = this.labelTex.image.width / this.labelTex.image.height;
-    this.label.scale.set(0.42 * aspect, 0.42, 1);
+    this.labelAspect = this.labelTex.image.width / this.labelTex.image.height;
+    this.applyLabelScale();
     old.dispose();
+  }
+
+  private applyLabelScale(): void {
+    const k = this.hover ? 1.22 : 1;
+    this.label.scale.set(0.42 * this.labelAspect * k, 0.42 * k, 1);
+  }
+
+  /** World position and size (blocks) of the name tag, or false when it is not shown. */
+  labelBox(out: THREE.Vector3, size: { w: number; h: number }): boolean {
+    if (!this.showLabel || !this.root.visible) return false;
+    this.label.getWorldPosition(out);
+    size.w = 0.42 * this.labelAspect;
+    size.h = 0.42;
+    return true;
   }
 
   setPose(x: number, y: number, z: number, rotY: number): void {
@@ -508,25 +543,41 @@ export class PlayerView {
   }
 }
 
-function makeLabelTexture(text: string, badges: readonly number[]): THREE.CanvasTexture {
+function makeLabelTexture(text: string, badges: readonly number[], party: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
   const font = 'bold 40px system-ui, sans-serif';
   ctx.font = font;
   const BADGE = 34;
   const badgeW = badges.length ? badges.length * (BADGE + 6) + 4 : 0;
-  const w = Math.ceil(ctx.measureText(text).width) + 32 + badgeW;
+  const markW = party ? 40 : 0;
+  const w = Math.ceil(ctx.measureText(text).width) + 32 + badgeW + markW;
   canvas.width = w;
   canvas.height = 64;
   ctx.font = font;
-  ctx.fillStyle = 'rgba(20,20,28,0.72)';
+  ctx.fillStyle = party ? 'rgba(14,66,56,0.85)' : 'rgba(20,20,28,0.72)';
   ctx.beginPath();
   ctx.roundRect(0, 4, w, 56, 18);
   ctx.fill();
+  if (party) {
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#3bceac';
+    ctx.stroke();
+    // A little banner flag as the party mark.
+    ctx.fillStyle = '#3bceac';
+    ctx.fillRect(18, 16, 4, 32);
+    ctx.beginPath();
+    ctx.moveTo(22, 16);
+    ctx.lineTo(42, 24);
+    ctx.lineTo(22, 33);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+  }
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, (w - badgeW) / 2 + 2, 33);
+  ctx.fillText(text, (w - badgeW + markW) / 2 + 2, 33);
   // Badges: little shields in the island colours.
   badges.forEach((c, i) => {
     const x = w - badgeW + 2 + i * (BADGE + 6) + 4;
