@@ -62,7 +62,7 @@ export interface Knobs {
   power: number;
   /** Offline earnings rate (game: 0.25). */
   offline: number;
-  /** Embers per Reforge = embers x sqrt(net worth in billions) (game: 10). */
+  /** Embers per Reforge = embers x sqrt(net worth in billions) (game: EMBER_SCALE). */
   embers: number;
   /** Other players sharing the Crater Depths' rocks during an eruption. */
   others: number;
@@ -88,7 +88,7 @@ export interface Knobs {
 // Originals, captured once when this module loads (before any knob is applied)
 // ---------------------------------------------------------------------------------------------
 
-const ORIG = {
+export const ORIG = {
   ingot: Object.fromEntries(ORE_IDS.map((o) => [o, ORES[o].ingotValue])) as Record<OreId, number>,
   price: new Map(UPGRADES.map((u) => [u.id, u.price])),
   dropRate: new Map(UPGRADES.filter((u) => u.dropperRate).map((u) => [u.id, u.dropperRate!])),

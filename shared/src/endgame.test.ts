@@ -162,8 +162,8 @@ describe('Grand Forge, Reforge and Embers', () => {
     expect(reforgeRefusal(['furnace_5'])).toBe('no_grand_forge');
     expect(reforgeRefusal(['grand_forge'])).toBeNull();
     expect(embersForReforge(0)).toBe(0);
-    expect(embersForReforge(1e9)).toBe(10);
-    expect(embersForReforge(1e10)).toBe(31);
+    expect(embersForReforge(1e9)).toBe(4);
+    expect(embersForReforge(1e10)).toBe(12);
     expect(netWorth(5, 10, ['conveyor', 'grand_forge'])).toBe(15 + UPGRADE_BY_ID.get('conveyor')!.price + UPGRADE_BY_ID.get('grand_forge')!.price);
     expect(reforgeResult(['conveyor', 'borders', 'grand_forge'], { stone: 30 }, [])).toEqual({ owned: ['borders'], cash: 0, mined: {} });
     expect(reforgeResult(['grand_forge'], { stone: 30 }, ['head_start', 'memory_stone'])).toEqual({ owned: [], cash: HEAD_START_CASH, mined: { stone: 30 } });

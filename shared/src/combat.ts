@@ -219,7 +219,7 @@ export const MOBS: Record<MobKind, MobDef> = {
   amber_golem: {
     kind: 'amber_golem', name: 'Amber Golem', hp: 20_000, damage: 180, attackMs: 2000, speed: 2.2, aggroRange: 12,
     leashRange: 20, reach: 3.4, radius: 2.2, respawnMs: 5 * 60_000, boss: true, cash: 20_000,
-    fossilChance: 1, fossilOdds: { epic: 40, legendary: 55, mythic: 5 }, ...MONSTER,
+    fossilChance: 1, fossilOdds: { epic: 40, legendary: 55, mythic: 10 }, ...MONSTER,
   },
   // Swamp mine (Sunken Mine)
   bog_lurker: {
@@ -230,12 +230,12 @@ export const MOBS: Record<MobKind, MobDef> = {
   will_o_wisp: {
     kind: 'will_o_wisp', name: "Will-o'-Wisp", hp: 600, damage: 72, attackMs: 800, speed: 6.5, aggroRange: 10,
     leashRange: 18, reach: 1.8, radius: 0.6, respawnMs: 30_000, boss: false, cash: 2500,
-    fossilChance: 0.12, fossilOdds: { epic: 55, legendary: 40, mythic: 5 }, ...MONSTER,
+    fossilChance: 0.12, fossilOdds: { epic: 55, legendary: 40, mythic: 10 }, ...MONSTER,
   },
   mud_titan: {
     kind: 'mud_titan', name: 'Mud Titan', hp: 60_000, damage: 540, attackMs: 2200, speed: 2, aggroRange: 12,
     leashRange: 20, reach: 3.6, radius: 2.4, respawnMs: 6 * 60_000, boss: true, cash: 200_000,
-    fossilChance: 1, fossilOdds: { legendary: 80, mythic: 20 }, ...MONSTER,
+    fossilChance: 1, fossilOdds: { legendary: 80, mythic: 40 }, ...MONSTER,
   },
   // Template only: a real wild dino uses wildDinoDef(species, island).
   wild_dino: {

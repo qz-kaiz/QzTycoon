@@ -24,8 +24,9 @@ export function reforgeRefusal(owned: Iterable<string>): ReforgeRefusal | null {
   return hasGrandForge(owned) ? null : 'no_grand_forge';
 }
 
-/** Embers a Reforge pays: EMBER_SCALE x the square root of net worth in billions (10 at $1B, ~32 at $10B, 100 at $100B). */
-export const EMBER_SCALE = 10;
+/** Embers a Reforge pays: EMBER_SCALE x the square root of net worth in billions (4 at $1B, ~28 at $50B, 40 at $100B).
+ *  Tuned in the Phase 7 balance pass (tools/sim): a first Reforge pays about 35 Embers. */
+export const EMBER_SCALE = 4;
 export function embersForReforge(netWorth: number): number {
   return Math.floor(EMBER_SCALE * Math.sqrt(Math.max(0, netWorth) / 1e9));
 }

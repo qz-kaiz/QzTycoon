@@ -64,9 +64,9 @@ Scale knobs multiply a group of numbers (1 = today); the others are absolute val
 | `--magma.tier` | 5 | Pickaxe tier Magma Core needs (6 = Moonstone Pickaxe). |
 | `--gate.jungle` `--gate.swamp` | 1500, 15000 | Island power gates. |
 | `--ticket.jungle` `--ticket.swamp` | 250000, 25000000 | Boat ticket prices. |
-| `--forge` | 0 (= $10B x `--prices`) | Grand Forge price. |
+| `--forge` | 0 (= the game's price x `--prices`) | Grand Forge price. |
 | `--offline` | 0.25 | Offline earnings rate. |
-| `--embers` | 10 | `EMBER_SCALE`: Embers per Reforge = embers x sqrt(net worth in billions). |
+| `--embers` | game | `EMBER_SCALE`: Embers per Reforge = embers x sqrt(net worth in billions). |
 | `--others` | 2 | Other players around: they share the crater's rocks and tame wild dinos too. |
 | `--idle` | 0 | Share of each session spent on other things (chat, looking around, menus). |
 

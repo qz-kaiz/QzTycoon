@@ -55,7 +55,7 @@
  */
 import { DINO_COUNT, EMBER_ITEM_BY_ID, ISLANDS } from '@qztycoon/shared';
 import { Sim, fmt, POLICY, type DayRow, type Milestone, type PowerBreakdown, type SimOptions, type SimResult } from './sim.js';
-import { KNOB_FLAGS, SCALE_KNOBS, applyKnobs, defaultKnobs, defaultSweepValues, describeKnobs, type Knobs } from './knobs.js';
+import { KNOB_FLAGS, ORIG, SCALE_KNOBS, applyKnobs, defaultKnobs, defaultSweepValues, describeKnobs, type Knobs } from './knobs.js';
 
 const DAY_S = 86_400;
 
@@ -212,7 +212,7 @@ const SWEEP_COLS: { key: string; run: 1 | 2; head: string }[] = [
 ];
 
 function forgePrice(k: Knobs): number {
-  return k.forge > 0 ? k.forge : 10_000_000_000 * k.prices;
+  return k.forge > 0 ? k.forge : (ORIG.price.get('grand_forge') ?? 0) * k.prices;
 }
 
 function fmtCash(n: number): string {
