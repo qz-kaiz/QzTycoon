@@ -17,6 +17,7 @@ import {
 } from '@qztycoon/shared';
 import { reforgeCardBody, reforgeEstimate } from '../logic/endgame';
 import { bombButtonView } from '../logic/weapons';
+import { FirstDropTracker } from '../logic/momentFx';
 import { MAX_INGOTS, describeCarried, carriedTotal, ingotPileCount, pileOre, pileSlot, upgradeButtonView, type OreCounts } from '../logic/econ';
 import { boxGeo, C, mat, toGhost } from './blocks';
 import { probeStatic } from './bake';
@@ -144,6 +145,10 @@ export class PlotStations {
   private far = false;
   private readonly liveCache = new WeakMap<MachineModel, Set<THREE.Mesh>>();
   private readonly dropTimers = new Map<string, number>();
+  private readonly firstDrops = new FirstDropTracker();
+  /** A freshly bought dropper dropped its first block (world position, ore, dropper id). */
+  onFirstDrop: ((x: number, y: number, z: number, ore: OreId, id: string) => void) | null = null;
+  private readonly _fd = new THREE.Vector3();
   private readonly m = new THREE.Matrix4();
   private readonly tmp = { x: 0, z: 0 };
   private readonly col = new THREE.Color();
@@ -392,6 +397,7 @@ export class PlotStations {
     this.blockCount = 0;
     this.blocks.count = 0;
     this.dropTimers.clear();
+    this.firstDrops.clear();
   }
 
   private removeEntry(e: SlotEntry): void {
@@ -561,6 +567,7 @@ export class PlotStations {
 
   /** Called when the server confirms a purchase on this plot: a little coin-square hop on the button. */
   onBought(id: string): void {
+    if (UPGRADE_BY_ID.get(id)?.dropperOre) this.firstDrops.bought(id);
     const ub = this.upgradeBtns.get(id);
     if (ub) ub.button.hovered = false;
   }
@@ -639,6 +646,11 @@ export class PlotStations {
         while (t >= period) {
           t -= period;
           if (this.blockCount < MAX_BLOCKS) {
+            if (this.firstDrops.take(id) && this.onFirstDrop) {
+              beltPointAt(beltStartFor(slot.x), this.tmp);
+              const w = this.group.localToWorld(this._fd.set(this.tmp.x, BELT_Y + 0.9, this.tmp.z));
+              this.onFirstDrop(w.x, w.y, w.z, def.dropperOre as OreId, id);
+            }
             this.blockS[this.blockCount] = beltStartFor(slot.x);
             this.blockOre[this.blockCount] = ORE_IDS.indexOf(def.dropperOre as OreId);
             this.blocks.setColorAt(this.blockCount, this.col.setHex(ORES[def.dropperOre as OreId].color));

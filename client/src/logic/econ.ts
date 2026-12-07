@@ -183,3 +183,12 @@ export function edgeArrow(ndcX: number, ndcY: number, behind: boolean, w: number
   out.angle = Math.atan2(-dy * (h / 2), dx * (w / 2));
   return out;
 }
+
+/** Keep the edge arrow (and its label) clear of the weapon bar along the bottom and the buttons in the bottom-right corner. */
+export function clearArrowOfBars(out: EdgeArrow, w: number, h: number): EdgeArrow {
+  if (!out.visible) return out;
+  const bottom = h - 120;
+  if (out.y > bottom) out.y = bottom;
+  if (out.x > w - 190 && out.y > h - 280) out.y = h - 280;
+  return out;
+}

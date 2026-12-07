@@ -111,3 +111,26 @@ export function rarityGlow(rarity: Rarity): number {
       return 0;
   }
 }
+
+/**
+ * "First ore of a new dropper": remember droppers bought this session; `take(id)` is true once, the first time
+ * that dropper drops a block. Droppers already owned when the plot loaded never fire.
+ */
+export class FirstDropTracker {
+  private readonly fresh = new Set<string>();
+  /** A dropper was just bought. */
+  bought(id: string): void {
+    this.fresh.add(id);
+  }
+  /** The dropper `id` dropped a block: true the first time after `bought(id)`. */
+  take(id: string): boolean {
+    return this.fresh.delete(id);
+  }
+  /** The plot was reset (reforge, a different owner). */
+  clear(): void {
+    this.fresh.clear();
+  }
+  get pending(): number {
+    return this.fresh.size;
+  }
+}

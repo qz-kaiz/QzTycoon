@@ -14,6 +14,7 @@ const RINGS = 14;
 const FLASHES = 8;
 const STREAKS = 6;
 const STAR_SETS = 5;
+const ASH = 160;
 const ringGeo = new THREE.RingGeometry(0.82, 1, 40).rotateX(-Math.PI / 2);
 const starGeo = new THREE.OctahedronGeometry(0.16, 0);
 
@@ -47,8 +48,19 @@ export class MomentFx {
   private readonly starDur = new Float32Array(STAR_SETS);
   private readonly starPos = new Float32Array(STAR_SETS * 3);
   private readonly _c = new THREE.Color();
+  // Ash flakes falling around the camera (one Points draw call).
+  private readonly ashPos = new Float32Array(ASH * 3);
+  private readonly ashGeo = new THREE.BufferGeometry();
+  private readonly ashMat = new THREE.PointsMaterial({ color: 0x4a403c, size: 0.16, transparent: true, opacity: 0.85, depthWrite: false, fog: true });
+  private readonly ash: THREE.Points;
+  private ashSeeded = false;
 
   constructor(private readonly fx: Fx) {
+    this.ashGeo.setAttribute('position', new THREE.BufferAttribute(this.ashPos, 3));
+    this.ash = new THREE.Points(this.ashGeo, this.ashMat);
+    this.ash.frustumCulled = false;
+    this.ash.visible = false;
+    this.group.add(this.ash);
     for (let i = 0; i < RINGS; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
       const m = new THREE.Mesh(ringGeo, mat);
@@ -179,6 +191,39 @@ export class MomentFx {
     this.fx.burst(x, y, z, color, sparkCount(damage, 1), 2.4 + sc * 1.2, 0.12 + sc * 0.06, 0.4 + sc * 0.12);
   }
 
+  /** Ash falling in a box around `cam` (level 0..1 = how many flakes); hidden at 0. */
+  updateAsh(dt: number, cam: THREE.Vector3, level: number): void {
+    const n = Math.round(ASH * Math.max(0, Math.min(1, level)) * this.density);
+    this.ash.visible = n > 0;
+    if (n <= 0) return;
+    const R = 22;
+    const a = this.ashPos;
+    if (!this.ashSeeded) {
+      for (let i = 0; i < ASH; i++) {
+        a[i * 3] = cam.x + (Math.random() - 0.5) * 2 * R;
+        a[i * 3 + 1] = cam.y + Math.random() * 16 - 4;
+        a[i * 3 + 2] = cam.z + (Math.random() - 0.5) * 2 * R;
+      }
+      this.ashSeeded = true;
+    }
+    for (let i = 0; i < ASH; i++) {
+      let x = a[i * 3]!;
+      let y = a[i * 3 + 1]! - dt * (1.1 + (i % 5) * 0.28);
+      let z = a[i * 3 + 2]!;
+      x += dt * (0.5 + Math.sin(y * 0.6 + i) * 0.4);
+      if (y < cam.y - 8 || y > cam.y + 14 || Math.abs(x - cam.x) > R || Math.abs(z - cam.z) > R) {
+        x = cam.x + (Math.random() - 0.5) * 2 * R;
+        y = cam.y + 8 + Math.random() * 6;
+        z = cam.z + (Math.random() - 0.5) * 2 * R;
+      }
+      a[i * 3] = x;
+      a[i * 3 + 1] = y;
+      a[i * 3 + 2] = z;
+    }
+    this.ashGeo.setDrawRange(0, n);
+    (this.ashGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
   update(dt: number): void {
     this.ringPool.tick(dt, (i) => {
       this.rings[i]!.visible = false;
@@ -251,6 +296,8 @@ export class MomentFx {
     for (const m of this.ringMats) m.dispose();
     for (const s of this.flashes) (s.material as THREE.Material).dispose();
     for (const s of this.streaks) (s.material as THREE.Material).dispose();
+    this.ashGeo.dispose();
+    this.ashMat.dispose();
     this.glow.dispose();
   }
 }
