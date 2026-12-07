@@ -54,3 +54,17 @@ else uses 2567, 2599 or 5173 while you work.
 
 ## Report
 Append "Report (client-dev)" to this file. Commit often, don't push.
+
+## Report (client-dev)
+- Done:
+  1. Crater camera: `FollowCamera` got `bounds` (round room), `minPitch` and `maxDist`. Inside the crater the camera stays inside the bowl (radius 25) and goes steeper instead of leaving it, pitch >= 0.8, distance <= 14 (default 11), so the wall, jagged rocks and exit arch are never between camera and dwarf. The magma pillar hides while it is between camera and dwarf. The jagged wall rocks were pushed out and made smaller (they reached 5 blocks into the bowl). Arrival camera comes in 0.85 rad from the side so the exit button at the spawn does not cover the dwarf.
+  2. Eruption banner: text is now "ERUPTION! Crater open 2:55 · the crack in the Volcano Mine is glowing", `width: max-content` so it stays on one line at 1280 and clears the HP / Safe chip.
+  3. Dino-dex: `groupDex`/`dexProgress`/`isFound` take the `found` (ever owned) list; a cell is found if owned, has pieces, or is in `found`. New unit test.
+  4. Name-tag badges: confirmed working as is (two browsers; Tester4 sees three badges on Tester3's tag). No code change.
+  5. Crack open: verified as a glowing lava fissure with rim stones, an ENTER button and "Crater Depths" card. Lowered and halved its point light (it washed out the button).
+- Tests before/after: 130 -> 131 client tests. typecheck (shared + client), tests and build pass.
+- Screenshots (/mnt/project-files/phase6/): fixed-crater-spawn.png, fixed-crater-rock.png, fixed-crater-pillar.png, fixed-crater-edge.png, fixed-eruption-banner.png, fixed-crack-open.png, fixed-nametag-badges.png, fixed-dex-found-cells.png.
+- Not done / untested: standing right at the crater wall with the camera swung outward still shows nearby wall pieces close up (dwarf stays visible). The crack's ENTER button looks bright while hovered and sits behind the HUD chips at low camera pitch; not changed further. Swiftshader only (~5 fps); no phone check.
+- How to try it: playtest server + `npm run dev -w client`, teleport as in the brief.
+- Proposed shared changes: none.
+- New dependencies: none.

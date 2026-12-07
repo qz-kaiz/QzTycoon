@@ -23,9 +23,9 @@ export interface DexBookProps {
 export function DexBook({ dinos, fossils, found: everOwned = [], ride, onClose }: DexBookProps) {
   const [rarity, setRarity] = useState<Rarity | 'all'>('all');
   const [selected, setSelected] = useState<string | null>(null);
-  const groups = useMemo(() => groupDex(dinos, fossils, rarity), [dinos, fossils, rarity]);
+  const groups = useMemo(() => groupDex(dinos, fossils, rarity, everOwned), [dinos, fossils, rarity, everOwned]);
   const total = groups.reduce((s, g) => s + g.entries.length, 0);
-  const all = useMemo(() => groupDex(dinos, fossils), [dinos, fossils]);
+  const all = useMemo(() => groupDex(dinos, fossils, 'all', everOwned), [dinos, fossils, everOwned]);
   const found = all.reduce((s, g) => s + g.found, 0);
   const count = all.reduce((s, g) => s + g.entries.length, 0);
   const sel = useMemo(() => all.flatMap((g) => g.entries).find((e) => e.def.id === selected) ?? null, [all, selected]);
