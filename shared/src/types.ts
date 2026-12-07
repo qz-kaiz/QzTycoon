@@ -49,6 +49,20 @@ export interface PlayerStateShape {
   bombs: number;
   /** Phase 5: dino id being ridden, or ''. Never saved: everyone joins on foot. */
   mount: string;
+  /** Phase 6: species ever owned (Dino-dex rewards, name-tag badges). Never shrinks. */
+  found: ArrayLike<string>;
+  /** Phase 6: unspent Embers. */
+  embers: number;
+  /** Phase 6: Embers ever earned (income bonus). */
+  embersEarned: number;
+  /** Phase 6: Ember shop items owned (EmberItemId). */
+  emberItems: ArrayLike<string>;
+  /** Phase 6: Reforges done. */
+  reforges: number;
+  /** Phase 6: hat worn (HatId), '' for the plain cap. */
+  hat: string;
+  /** Phase 6 wave 2: party id ('' = not in a party). Players with the same id are in one party. */
+  party: string;
 }
 
 export interface MobStateShape {
@@ -112,6 +126,12 @@ export interface IslandStateShape {
   mobs: Map<string, MobStateShape>;
   /** Server time in ms since room creation; advanced every tick. */
   serverTime: number;
+  /** Phase 6: eruption phase now (EruptionPhase: 'calm' | 'warning' | 'open'). */
+  eruptionPhase: string;
+  /** Phase 6: serverTime (ms) at which the current eruption phase ends. */
+  eruptionEndsAt: number;
+  /** Phase 6: eruption cycle number (seeds the lava rain: lavaDropsBetween). */
+  eruptionCycle: number;
 }
 
 /**

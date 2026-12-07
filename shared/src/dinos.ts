@@ -135,6 +135,13 @@ export const FOSSIL_ODDS: Record<OreId, Partial<Record<Rarity, number>>> = {
   bogsteel: { rare: 35, epic: 45, legendary: 20 },
   moonstone: { rare: 20, epic: 50, legendary: 30 },
   sunstone: { epic: 42, legendary: 50, mythic: 8 },
+  // Crater Depths (Phase 6): every Magma Core rock gives a piece.
+  magma_core: { legendary: 85, mythic: 15 },
+};
+
+/** Ores whose rocks find fossils more often than FOSSIL_CHANCE (1 = every rock). */
+export const FOSSIL_CHANCE_BY_ORE: Partial<Record<OreId, number>> = {
+  magma_core: 1,
 };
 
 /** Roll a piece from a weighted rarity table (mob loot uses this too). */
@@ -168,12 +175,18 @@ const POOLS: Record<Rarity, DinoDef[]> = {
 };
 for (const d of DINOS) POOLS[d.rarity].push(d);
 
+/** Chance that breaking a rock of `ore` by hand finds a piece; `luck` multiplies it (Lucky Pick). */
+export function fossilChance(ore: OreId, luck = 1): number {
+  return Math.min(1, (FOSSIL_CHANCE_BY_ORE[ore] ?? FOSSIL_CHANCE) * luck);
+}
+
 /**
  * Roll a fossil for a broken rock. `rand` returns [0, 1). `sinceLast` = rocks broken since the last
- * piece. Returns the species id, or null for no fossil.
+ * piece. `luck` multiplies the chance (Phase 6 Lucky Pick: LUCKY_PICK_MULT). Returns the species id,
+ * or null for no fossil.
  */
-export function rollFossil(ore: OreId, sinceLast: number, rand: () => number): string | null {
-  if (sinceLast + 1 < FOSSIL_PITY && rand() >= FOSSIL_CHANCE) return null;
+export function rollFossil(ore: OreId, sinceLast: number, rand: () => number, luck = 1): string | null {
+  if (sinceLast + 1 < FOSSIL_PITY && rand() >= fossilChance(ore, luck)) return null;
   return rollFromOdds(FOSSIL_ODDS[ore], rand);
 }
 

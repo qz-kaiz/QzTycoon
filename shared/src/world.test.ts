@@ -56,7 +56,7 @@ describe('world layout', () => {
       const c = collideRegion(p.region, p.x, p.z);
       expect(Math.hypot(c.x - p.x, c.z - p.z), `${p.id} reachable`).toBeLessThan(3);
     }
-    const cave = PORTALS[0]!;
+    const cave = PORTALS.find((p) => p.id === 'volcano_mine_in')!;
     for (let i = 0; i < SURFACE_ROCK_COUNT; i++) {
       const r = rockLayout(i);
       expect(Math.hypot(r.x - cave.x, r.z - cave.z), `cave vs rock ${i}`).toBeGreaterThan(4);

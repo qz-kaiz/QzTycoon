@@ -4,7 +4,7 @@
  * helpers so prices, multipliers and unlock rules can never disagree.
  */
 import { PLOT_COUNT } from './constants';
-import { ISLAND_CENTERS, MINE_ORIGINS, type IslandId, type RegionId } from './world';
+import { CRATER_ORIGIN, ISLAND_CENTERS, MINE_ORIGINS, REGIONS, type IslandId, type RegionId } from './world';
 
 export const ECONOMY_VERSION = 1;
 
@@ -14,10 +14,10 @@ export const ECONOMY_VERSION = 1;
 
 export type OreId =
   | 'stone' | 'copper' | 'iron' | 'gold' | 'obsidian' | 'ruby'
-  | 'emerald' | 'silver' | 'mythril' | 'amber' | 'bogsteel' | 'moonstone' | 'sunstone';
+  | 'emerald' | 'silver' | 'mythril' | 'amber' | 'bogsteel' | 'moonstone' | 'sunstone' | 'magma_core';
 export const ORE_IDS: readonly OreId[] = [
   'stone', 'copper', 'iron', 'gold', 'obsidian', 'ruby',
-  'emerald', 'silver', 'mythril', 'amber', 'bogsteel', 'moonstone', 'sunstone',
+  'emerald', 'silver', 'mythril', 'amber', 'bogsteel', 'moonstone', 'sunstone', 'magma_core',
 ];
 
 export interface OreDef {
@@ -52,6 +52,8 @@ export const ORES: Record<OreId, OreDef> = {
   bogsteel: { id: 'bogsteel', name: 'Bogsteel', ingotValue: 40000, rockHp: 140, pickaxeTier: 5, yield: 2, color: 0x5d6b4f },
   moonstone: { id: 'moonstone', name: 'Moonstone', ingotValue: 100000, rockHp: 180, pickaxeTier: 5, yield: 2, color: 0xb9c7ff },
   sunstone: { id: 'sunstone', name: 'Sunstone', ingotValue: 300000, rockHp: 250, pickaxeTier: 6, yield: 2, color: 0xffe066 },
+  // Crater Depths, only during eruptions (Phase 6). No dropper: it can't be automated.
+  magma_core: { id: 'magma_core', name: 'Magma Core', ingotValue: 1_000_000, rockHp: 300, pickaxeTier: 5, yield: 1, color: 0xff3d00 },
 };
 
 /** Which island each ore is found on (for the HUD and the Dino-dex style grouping). */
@@ -59,6 +61,7 @@ export const ORE_ISLAND: Record<OreId, IslandId> = {
   stone: 'volcano', copper: 'volcano', iron: 'volcano', gold: 'volcano', obsidian: 'volcano', ruby: 'volcano',
   emerald: 'jungle', silver: 'jungle', mythril: 'jungle', amber: 'jungle',
   bogsteel: 'swamp', moonstone: 'swamp', sunstone: 'swamp',
+  magma_core: 'volcano',
 };
 
 export function isOreId(v: unknown): v is OreId {
@@ -162,8 +165,16 @@ function buildRocks(): RockLayout[] {
   mine('jungle', 'jungle_mine');
   outer('swamp');
   mine('swamp', 'swamp_mine');
+  // Crater Depths (Phase 6): a ring of Magma Core rocks around the magma pillar.
+  for (let k = 0; k < CRATER_ROCK_COUNT; k++) {
+    const a = ((k * 360) / CRATER_ROCK_COUNT) * (Math.PI / 180);
+    push('magma_core', 'crater', CRATER_ORIGIN.x + Math.cos(a) * 19, CRATER_ORIGIN.z + Math.sin(a) * 19);
+  }
   return out;
 }
+
+/** Magma Core rocks in the Crater Depths (the last CRATER_ROCK_COUNT rock indices). */
+export const CRATER_ROCK_COUNT = 10;
 
 const ROCKS: readonly RockLayout[] = buildRocks();
 export const ROCK_COUNT = ROCKS.length;
@@ -180,9 +191,17 @@ export function isRockIndex(n: unknown): n is number {
 /** A broken surface rock grows back after this long; mine rocks take longer. */
 export const ROCK_RESPAWN_MS = 30_000;
 export const MINE_ROCK_RESPAWN_MS = 45_000;
+/** Crater rocks regrow faster (the crater is only open 3 minutes); they all reset when it opens. */
+export const CRATER_ROCK_RESPAWN_MS = 40_000;
 export function rockRespawnMs(index: number): number {
   const r = ROCKS[index];
-  return r && r.region.endsWith('_mine') ? MINE_ROCK_RESPAWN_MS : ROCK_RESPAWN_MS;
+  if (!r) return ROCK_RESPAWN_MS;
+  if (r.region === 'crater') return CRATER_ROCK_RESPAWN_MS;
+  return REGIONS[r.region].kind === 'mine' ? MINE_ROCK_RESPAWN_MS : ROCK_RESPAWN_MS;
+}
+/** True for the Magma Core rocks of the Crater Depths. */
+export function isCraterRock(index: number): boolean {
+  return ROCKS[index]?.region === 'crater';
 }
 /** Max distance (blocks, horizontal) from a player to a rock's centre to hit it. */
 export const MINE_RANGE = 4;
@@ -235,6 +254,8 @@ export interface UpgradeDef {
   weapon?: WeaponId;
   /** Lets you ride big dinos (Phase 5). */
   saddles?: boolean;
+  /** The Grand Forge: unlocks Reforge (Phase 6). */
+  reforge?: boolean;
 }
 
 /** Weapons (Phase 5). The pickaxe is always owned; the others are bought at the weapon rack. */
@@ -276,6 +297,11 @@ export const PLOT_SLOTS: Record<string, SlotDef> = {
   smelter_line: { id: 'smelter_line', x: 0, z: 2 },
   /** Free with every plot (Phase 3): revive dinos from fossil sets, craft pieces with bone dust. */
   fossil_lab: { id: 'fossil_lab', x: 7, z: -6 },
+  /** Phase 6: the Grand Forge showpiece (its button turns into Reforge once built). */
+  grand_forge: { id: 'grand_forge', x: 0, z: -2.6 },
+  /** Phase 6: Ember-only machines (bought with Embers, kept through Reforge; see endgame.ts). */
+  ember_anvil: { id: 'ember_anvil', x: 3.6, z: 2.2 },
+  ember_bellows: { id: 'ember_bellows', x: -3.6, z: 2.2 },
 };
 
 /** Base stats with nothing bought. */
@@ -325,6 +351,8 @@ export const UPGRADES: readonly UpgradeDef[] = [
   { id: 'washer', name: 'Ore Washer', description: 'Clean ore makes better ingots.', effect: 'x1.5 ingot value', price: 1500, kind: 'machine', requires: ['dropper_copper'], slot: 'washer', valueMultiplier: 1.5 },
   { id: 'auto_collector', name: 'Auto-Collector', description: 'Empties your vault into cash for you.', effect: 'Collects automatically', price: 5000, kind: 'machine', requires: ['dropper_iron'], slot: 'auto_collector', autoCollect: true },
   { id: 'smelter_line', name: 'Smelter Line', description: 'A proper forge line. Ingots worth double.', effect: 'x2 ingot value', price: 25000, kind: 'machine', requires: ['dropper_gold'], slot: 'smelter_line', valueMultiplier: 2 },
+  // Phase 6: the final showpiece. Needs every ore automated back home.
+  { id: 'grand_forge', name: 'Grand Forge', description: 'The greatest forge a dwarf ever built. Lets you Reforge for Embers.', effect: 'x2 ingot value, unlocks Reforge', price: 10_000_000_000, kind: 'machine', requires: ['furnace_5', 'dropper_amber', 'dropper_sunstone'], requiresIsland: 'swamp', slot: 'grand_forge', valueMultiplier: 2, reforge: true },
 ];
 
 export const UPGRADE_BY_ID: ReadonlyMap<string, UpgradeDef> = new Map(UPGRADES.map((u) => [u.id, u]));
@@ -371,6 +399,16 @@ export function hasBorders(owned: Owned): boolean {
 }
 export function hasSaddles(owned: Owned): boolean {
   return ownedDefs(owned).some((u) => u.saddles === true);
+}
+export function hasGrandForge(owned: Owned): boolean {
+  return ownedDefs(owned).some((u) => u.reforge === true);
+}
+/**
+ * Net worth (Richest leaderboard, Embers from a Reforge): cash + uncollected vault + what every
+ * owned upgrade cost. Island tickets and dinos are not counted.
+ */
+export function netWorth(cash: number, vault: number, owned: Owned): number {
+  return Math.max(0, cash) + Math.max(0, vault) + ownedDefs(owned).reduce((s, u) => s + u.price, 0);
 }
 /** Weapons available with these upgrades (the pickaxe always). */
 export function ownedWeapons(owned: Owned): WeaponId[] {
@@ -507,4 +545,29 @@ export interface SaveDataV4 extends Omit<SaveDataV3, 'v'> {
   bombs: number;
 }
 
-export type SaveData = SaveDataV4;
+/** Phase 6: endgame, Dino-dex rewards, offline earnings and leaderboard stats. */
+export interface SaveDataV5 extends Omit<SaveDataV4, 'v'> {
+  v: 5;
+  /** When this save was written (epoch ms). Offline earnings count from here. */
+  savedAt: number;
+  /** Species ever owned (revived, bought, tamed or won). Never shrinks, even when a dino is stolen. */
+  found: string[];
+  /** Unspent Embers. */
+  embers: number;
+  /** Embers ever earned (sets the income bonus; spending never lowers it). */
+  embersEarned: number;
+  /** Ember shop items bought (EmberItemId). Kept through Reforge. */
+  emberItems: string[];
+  /** Reforges done. */
+  reforges: number;
+  /** Hat worn (HatId), '' for the plain cap. */
+  hat: string;
+  /** Leaderboard stats: total power (kept in sync with dinos), lifetime cash earned, best net worth. */
+  power: number;
+  earned: number;
+  bestNetWorth: number;
+  /** Stats when the current leaderboard week began (weekly boards count gains since then). */
+  week: { id: string; power: number; species: number; earned: number };
+}
+
+export type SaveData = SaveDataV5;
