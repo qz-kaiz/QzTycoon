@@ -38,6 +38,7 @@ import { Interactor } from './world/Interactor';
 import { RockField } from './world/RockField';
 import { createIsland } from './world/island';
 import { PlotView } from './world/PlotView';
+import { createShowcase, type Showcase } from './dev/showcase';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const renderer = createRenderer(canvas);
@@ -500,10 +501,14 @@ function frame(): void {
     net.sendMove(now, myPos.x, myPos.y, myPos.z, myRot);
     followCam.update(dt, myPos);
   } else {
-    // Menu backdrop: slow orbit around the island.
-    menuYaw += dt * 0.08;
-    camera.position.set(Math.sin(menuYaw) * 75, 38, Math.cos(menuYaw) * 75);
-    camera.lookAt(0, 4, 0);
+    if (showcase) {
+      showcase.update(dt, now / 1000, camera);
+    } else {
+      // Menu backdrop: slow orbit around the island.
+      menuYaw += dt * 0.08;
+      camera.position.set(Math.sin(menuYaw) * 75, 38, Math.cos(menuYaw) * 75);
+      camera.lookAt(0, 4, 0);
+    }
   }
 
   if (net) {
@@ -575,6 +580,14 @@ if (import.meta.env.DEV) {
   });
 }
 
-renderUi();
-void resumeSession();
+// Dev-only art review (?dinos=all): no login or server needed.
+let showcase: Showcase | null = null;
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('dinos')) {
+  showcase = createShowcase(scene, new URLSearchParams(location.search));
+  screen = { kind: 'hidden' };
+  renderUi();
+} else {
+  renderUi();
+  void resumeSession();
+}
 requestAnimationFrame(frame);
