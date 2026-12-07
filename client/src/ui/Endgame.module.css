@@ -13,7 +13,7 @@
 .emberBtn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0,0,0,0.35); }
 .emberBtn kbd { font: inherit; font-size: 11px; background: #ffffff33; border-radius: 6px; padding: 0 6px; margin-left: 4px; }
 
-.big { position: fixed; left: 50%; top: 34%; transform: translateX(-50%); z-index: 16; pointer-events: none; padding: 14px 30px; font-size: 28px; font-weight: 900; text-align: center; color: #fff; text-shadow: 0 2px 0 #0009; background: #2b2024f4; border: 5px solid #3bceac; border-radius: 22px; box-shadow: 0 6px 0 rgba(0,0,0,0.4), 0 0 30px #3bceac88; animation: bigIn 0.45s cubic-bezier(0.3, 1.6, 0.5, 1); max-width: min(92vw, 640px); }
+.big { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); z-index: 16; pointer-events: none; padding: 14px 30px; font-size: 28px; font-weight: 900; text-align: center; color: #fff; text-shadow: 0 2px 0 #0009; background: #2b2024f4; border: 5px solid #3bceac; border-radius: 22px; box-shadow: 0 6px 0 rgba(0,0,0,0.4), 0 0 30px #3bceac88; animation: bigIn 0.45s cubic-bezier(0.3, 1.6, 0.5, 1); max-width: min(92vw, 640px); }
 @keyframes bigIn { from { transform: translateX(-50%) scale(0.4); opacity: 0; } }
 
 .modalBack { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: #0008; pointer-events: auto; animation: fadeIn 0.15s; }
