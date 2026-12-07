@@ -1064,6 +1064,8 @@ function startGame(): void {
       if (panel === 'travel') openPanel('none');
       myRot = arrivalYaw(m.region, m.x, m.z, m.via);
       followCam.yaw = myRot + Math.PI;
+      // The crater spawn is a few steps from the wall: look down from high up so the camera clears it.
+      if (m.region === 'crater') followCam.pitch = Math.max(followCam.pitch, 0.95);
       meView?.setPose(myPos.x, myPos.y, myPos.z, myRot);
       followCam.snapTo(myPos);
       mineHolding = attackHolding = false;
@@ -1889,6 +1891,9 @@ if (import.meta.env.DEV) {
       get mounted() {
         return myMount;
       },
+      get camera() {
+        return { x: camera.position.x, y: camera.position.y, z: camera.position.z, pitch: followCam.pitch, yaw: followCam.yaw };
+      },
       get eruption() {
         const sn = eruptionClock.snapshot(performance.now());
         return { phase: sn.phase, endsInMs: Math.round(sn.endsInMs), cycle: sn.cycle };
@@ -2373,8 +2378,8 @@ function createEruptionPreview(q: URLSearchParams): Showcase {
       dwarf.update(dt, 0, false);
       // Keep the clock fed like state patches would.
       if (view === 'ground') {
-        cam.position.set(30, 3.5, 30);
-        cam.lookAt(0, 12, 0);
+        cam.position.set(-4, 9, -46);
+        cam.lookAt(0, 13, 0);
       } else {
         const a = 0.7 + t * 0.05;
         cam.position.set(Math.sin(a) * 62, 26, Math.cos(a) * 62);
@@ -2402,6 +2407,10 @@ function createGrandForgePreview(q: URLSearchParams): Showcase {
   view.stations.setEmberItems(q.get('items') === '0' ? [] : ['ember_anvil', 'ember_bellows']);
   view.refresh();
   hud = previewHud('volcano', { plot: 0, cash: myCash, eg: { ...defaultEndgame(), hasForge: true, embers: 22, embersEarned: 31, emberItems: ['ember_anvil', 'ember_bellows'], income: incomeBreakdown(8800, [], 31, ['ember_anvil']) } });
+  eg = hud.eg!;
+  if (q.get('welcome') === '1') hud.eg = eg = { ...eg, welcome: welcomeBackText(3 * 3_600_000 + 12 * 60_000, 3 * 3_600_000 + 12 * 60_000, 12_400_000) };
+  if (q.get('welcome') === '2') hud.eg = eg = { ...eg, welcome: welcomeBackText(9 * 3_600_000, 4 * 3_600_000, 41_000_000) };
+  if (q.get('overlay') === '1') hud.eg = eg = { ...eg, reforged: { id: 1, ...reforgedOverlay(31, 62) }, big: { id: 2, text: 'The crater sealed! You made it out with your ore.' } };
   const wantReforge = q.get('reforge') === '1';
   if (wantReforge) {
     previewHover = view.stations.reforgeButton;
@@ -2416,9 +2425,9 @@ function createGrandForgePreview(q: URLSearchParams): Showcase {
     rigs: [],
     names: [],
     update: (_dt, t, cam) => {
-      view.group.localToWorld(pos.set(7 + Math.sin(t * 0.2) * 2, 6.5, -17));
+      view.group.localToWorld(pos.set(8 + Math.sin(t * 0.2) * 2, 9, -23));
       cam.position.copy(pos);
-      view.group.localToWorld(look.set(0, 4.2, -2.6));
+      view.group.localToWorld(look.set(0, 3.2, -2.6));
       cam.lookAt(look);
     },
   };

@@ -167,10 +167,19 @@ export function createCrater(): Mine {
   }
 
   // ---- The way out: a tunnel up, in the wall south of the spawn (portal crater_out at z = -23.5)
-  const tz = -(CRATER_RADIUS - 2.5);
-  for (const x of [-2.6, 2.6]) group.add(block(1.5, 6.6, 1.6, mat(BASALT_LIGHT), x, 3.3, tz - 0.6, 0.15));
-  group.add(block(6.8, 1.3, 1.6, mat(BASALT_LIGHT), 0, 6.9, tz - 0.6, 0.15));
-  group.add(block(3.8, 6, 0.6, mat(0x120a0c), 0, 3, tz - 1.6, 0.05));
+  const tz = -(CRATER_RADIUS + 0.6);
+  // The arch sits in the wall, behind the exit button; the camera collides with it instead of ending up inside it.
+  for (const x of [-2.6, 2.6]) {
+    const jamb = block(1.5, 6.6, 1.6, mat(BASALT_LIGHT), x, 3.3, tz - 0.6, 0.15);
+    group.add(jamb);
+    colliders.push(jamb);
+  }
+  const lintel = block(6.8, 1.3, 1.6, mat(BASALT_LIGHT), 0, 6.9, tz - 0.6, 0.15);
+  group.add(lintel);
+  colliders.push(lintel);
+  const dark = block(3.8, 6, 0.6, mat(0x120a0c), 0, 3, tz - 1.6, 0.05);
+  group.add(dark);
+  colliders.push(dark);
   const shaftMat = track(new THREE.MeshBasicMaterial({ color: 0xffe9b8, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   const shaft = new THREE.Mesh(track(new THREE.CylinderGeometry(1.5, 1.9, 16, 10, 1, true)), shaftMat);
   shaft.position.set(0, 8, tz - 0.8);
@@ -189,8 +198,8 @@ export function createCrater(): Mine {
     group.add(chev);
     chevrons.push(chev as unknown as THREE.Mesh);
   }
-  const exitLight = new THREE.PointLight(0xfff0c8, 50, 16, 1.6);
-  exitLight.position.set(0, 4, tz + 1.5);
+  const exitLight = new THREE.PointLight(0xfff0c8, 22, 14, 1.8);
+  exitLight.position.set(0, 4.5, tz + 2.2);
   group.add(exitLight);
 
   // ---- Floating embers

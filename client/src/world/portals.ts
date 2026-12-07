@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ISLAND_CENTERS, PORTALS, PORTAL_BY_ID, PORTAL_RANGE, REGIONS, type PortalDef, type RegionId } from '@qztycoon/shared';
 
 /** True for a cave entrance (goes down into a mine), false for an exit arch. */
-export const isEntrance = (def: PortalDef): boolean => def.to.endsWith('_mine') || def.to === 'crater';
+export const isEntrance = (def: PortalDef): boolean => def.region !== 'crater' && (def.to.endsWith('_mine') || def.to === 'crater');
 import { block, mat } from './blocks';
 import { HoverButton, type ButtonInfo } from './HoverButton';
 import { signTexture } from './signs';
@@ -178,10 +178,12 @@ export class PortalButtons {
       if (!this.near(def)) return { title, body, action: 'Walk closer to the crack', state: 'locked' };
       return { title, body, action: 'Click or press E to go down', state: 'ready' };
     }
-    const title = down ? 'Enter the mine' : 'Back to the surface';
+    const title = down ? 'Enter the mine' : def.region === 'crater' ? 'Back up to the mine' : 'Back to the surface';
     const body = down
       ? `${def.name}: monsters, ore and a boss. PvP is on: if a player knocks you out, they take one of your squad dinos.`
-      : 'Leave the mine and return to the safety of the island.';
+      : def.region === 'crater'
+        ? 'Climb the tunnel back to the Volcano Mine. The crater seals when the eruption ends, and you will be carried out.'
+        : 'Leave the mine and return to the safety of the island.';
     if (!this.near(def)) return { title, body, action: 'Walk closer to the cave', state: 'locked' };
     return { title, body, action: 'Click or press E to go', state: 'ready' };
   }

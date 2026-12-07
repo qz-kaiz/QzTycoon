@@ -141,11 +141,11 @@ export class EruptionFx {
       if (!on) continue;
       const y = CRATER_TOP.y + k * (14 + lv * 18);
       sp.position.set(CRATER_TOP.x + Math.sin(i * 2.3) * 1.6 + k * k * 14, y, CRATER_TOP.z + Math.cos(i * 1.7) * 1.6 + k * 4);
-      sp.scale.setScalar(3.5 + k * (7 + lv * 6));
+      sp.scale.setScalar(5 + k * (10 + lv * 9));
       const mat = this.smokeMats[i]!;
-      mat.opacity = Math.sin(Math.PI * Math.min(1, k * 1.15)) * (0.3 + lv * 0.45);
+      mat.opacity = Math.sin(Math.PI * Math.min(1, k * 1.15)) * (0.35 + lv * 0.5);
       // Dark ash high up, a hot orange underside near the vent while it rumbles.
-      this.col.setHex(0x514640).lerp(this.rockMat.color, Math.max(0, 1 - k * 2.2) * lv);
+      this.col.setHex(0x8a7a72).lerp(this.rockMat.color, Math.max(0, 1 - k * 2.2) * lv);
       mat.color.copy(this.col);
     }
     this.light.intensity = lv > 0.2 ? (lv - 0.1) * (150 + Math.sin(time * 9) * 35) : 0;
@@ -178,7 +178,7 @@ export class EruptionFx {
       this.fp[i * 3 + 2]! += this.fv[i * 3 + 2]! * dt;
       if (this.fp[i * 3 + 1]! < CRATER_TOP.y - 1) this.fLife[i] = 0;
       if (this.fLife[i]! <= 0) continue;
-      const sz = 0.6 + (this.fLife[i]! % 0.5);
+      const sz = 0.9 + (this.fLife[i]! % 0.5);
       this.m.compose(this.p.set(this.fp[i * 3]!, this.fp[i * 3 + 1]!, this.fp[i * 3 + 2]!), this.q.identity(), this.s.setScalar(sz));
       this.fountain.setMatrixAt(live++, this.m);
     }
