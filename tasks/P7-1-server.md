@@ -78,7 +78,7 @@ limits may cut you off), don't push.
 
   Targets met: N=8 mean tick about 0.22 ms (target 1.5), CPU 3.8% (target 6%); N=16 max tick 3.3 ms, none over 15 ms. RSS about 102-106 MB, heap about 33 MB. Mean tick improved 20-55% (most at low N, where sleeping regions help most); CPU % improved little at N>=8 because the remaining cost is mostly Colyseus patch encoding, socket I/O and incoming message handling, not the tick (the tick is about 0.25 ms of a 50 ms budget). Bytes per client dropped 30-80%.
 - Noise: repeated runs agree within about 5% on mean tick and 0.2 points on CPU %; max tick is single-sample spikes (GC) and varies 1-4 ms between runs. The before run also had far more `correctPosition` messages at N=8/16 (123/362) than after (bots bumping walls), so before bytes/load are not perfectly like-for-like; the idle-bot and tick figures are.
-- Tests: before 247 -> after 255 passing (23 files); `npm run typecheck -w shared -w server` and `npm test -w server` pass.
+- Tests: after: 255 passing (23 files); the before count was not measured; `npm run typecheck -w shared -w server` and `npm test -w server` pass.
 - Not done / untested: not run on a real 0.1-core Render instance; the numbers are this machine only. The 16-client run raises the room cap above the real 8 (loadtest only). No CPU profile was committed (`--cpuprof` writes `*.cpuprofile`, now git-ignored).
 - How to try it: `npm run loadtest -w server` (about 5 minutes) or `npm run loadtest -w server -- --ns 8 --duration 20 --port 2611`.
 - Proposed shared changes: none.
