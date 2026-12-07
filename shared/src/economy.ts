@@ -4,6 +4,7 @@
  * helpers so prices, multipliers and unlock rules can never disagree.
  */
 import { PLOT_COUNT } from './constants';
+import { MINE_ORIGIN, type RegionId } from './world';
 
 export const ECONOMY_VERSION = 1;
 
@@ -11,8 +12,8 @@ export const ECONOMY_VERSION = 1;
 // Ores
 // ---------------------------------------------------------------------------------------------
 
-export type OreId = 'stone' | 'copper' | 'iron' | 'gold';
-export const ORE_IDS: readonly OreId[] = ['stone', 'copper', 'iron', 'gold'];
+export type OreId = 'stone' | 'copper' | 'iron' | 'gold' | 'obsidian' | 'ruby';
+export const ORE_IDS: readonly OreId[] = ['stone', 'copper', 'iron', 'gold', 'obsidian', 'ruby'];
 
 export interface OreDef {
   id: OreId;
@@ -34,6 +35,9 @@ export const ORES: Record<OreId, OreDef> = {
   copper: { id: 'copper', name: 'Copper', ingotValue: 4, rockHp: 5, pickaxeTier: 1, yield: 2, color: 0xd9793b },
   iron: { id: 'iron', name: 'Iron', ingotValue: 12, rockHp: 8, pickaxeTier: 2, yield: 2, color: 0xc9c2b8 },
   gold: { id: 'gold', name: 'Gold', ingotValue: 40, rockHp: 12, pickaxeTier: 3, yield: 2, color: 0xffc83d },
+  // Volcano mine ores (Phase 4)
+  obsidian: { id: 'obsidian', name: 'Obsidian', ingotValue: 120, rockHp: 20, pickaxeTier: 3, yield: 2, color: 0x3b2a4f },
+  ruby: { id: 'ruby', name: 'Ruby', ingotValue: 300, rockHp: 30, pickaxeTier: 4, yield: 2, color: 0xe0115f },
 };
 
 export function isOreId(v: unknown): v is OreId {
@@ -53,33 +57,64 @@ const ROCK_PATTERN: readonly OreId[] = [
   'iron', 'stone', 'copper', 'stone', 'gold', 'stone', 'copper', 'stone',
   'iron', 'copper', 'stone', 'stone', 'iron', 'stone', 'copper', 'gold',
 ];
-export const ROCK_COUNT = ROCK_PATTERN.length;
+/** Rocks on the island surface: indices 0..SURFACE_ROCK_COUNT-1. */
+export const SURFACE_ROCK_COUNT = ROCK_PATTERN.length;
 const ROCK_RING_INNER = 17.5;
 const ROCK_RING_OUTER = 25;
+
+/** Rocks in the volcano mine (local coords: x across, z from the entrance). Indices follow the surface rocks. */
+const MINE_ROCKS: readonly { ore: OreId; x: number; z: number }[] = [
+  { ore: 'obsidian', x: -15, z: 12 },
+  { ore: 'obsidian', x: 15, z: 10 },
+  { ore: 'obsidian', x: -6, z: 31 },
+  { ore: 'obsidian', x: 8, z: 34 },
+  { ore: 'obsidian', x: -18, z: 33 },
+  { ore: 'obsidian', x: 18, z: 30 },
+  { ore: 'obsidian', x: -15, z: 50 },
+  { ore: 'obsidian', x: 16, z: 48 },
+  { ore: 'obsidian', x: -3, z: 72 },
+  { ore: 'ruby', x: 1, z: 52 },
+  { ore: 'ruby', x: -17, z: 73 },
+  { ore: 'ruby', x: 17, z: 75 },
+  { ore: 'ruby', x: -11, z: 108 },
+  { ore: 'ruby', x: 11, z: 108 },
+  { ore: 'ruby', x: 0, z: 114 },
+];
+
+export const ROCK_COUNT = SURFACE_ROCK_COUNT + MINE_ROCKS.length;
 
 export interface RockLayout {
   index: number;
   ore: OreId;
+  region: RegionId;
   x: number;
   z: number;
 }
 
-/** Fixed position and ore of rock `index` (0..ROCK_COUNT-1). Rocks avoid the plot spawn lines. */
+/** Fixed region, position and ore of rock `index` (0..ROCK_COUNT-1). Surface rocks avoid the plots. */
 export function rockLayout(index: number): RockLayout {
+  if (index >= SURFACE_ROCK_COUNT) {
+    const m = MINE_ROCKS[index - SURFACE_ROCK_COUNT] ?? MINE_ROCKS[0]!;
+    return { index, ore: m.ore, region: 'volcano_mine', x: MINE_ORIGIN.x + m.x, z: MINE_ORIGIN.z + m.z };
+  }
   const ore = ROCK_PATTERN[index] ?? 'stone';
   // Offset half a step so rocks sit between the plot directions (plots are at k * 360/PLOT_COUNT).
-  const a = ((index + 0.5) / ROCK_COUNT) * Math.PI * 2 + Math.PI / PLOT_COUNT / 3;
+  const a = ((index + 0.5) / SURFACE_ROCK_COUNT) * Math.PI * 2 + Math.PI / PLOT_COUNT / 3;
   const inner = ore === 'gold' || ore === 'iron' || index % 2 === 0;
   const r = inner ? ROCK_RING_INNER : ROCK_RING_OUTER;
-  return { index, ore, x: Math.cos(a) * r, z: Math.sin(a) * r };
+  return { index, ore, region: 'volcano', x: Math.cos(a) * r, z: Math.sin(a) * r };
 }
 
 export function isRockIndex(n: unknown): n is number {
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < ROCK_COUNT;
 }
 
-/** A broken rock grows back after this long. */
+/** A broken surface rock grows back after this long; mine rocks take longer. */
 export const ROCK_RESPAWN_MS = 30_000;
+export const MINE_ROCK_RESPAWN_MS = 45_000;
+export function rockRespawnMs(index: number): number {
+  return index >= SURFACE_ROCK_COUNT ? MINE_ROCK_RESPAWN_MS : ROCK_RESPAWN_MS;
+}
 /** Max distance (blocks, horizontal) from a player to a rock's centre to hit it. */
 export const MINE_RANGE = 4;
 /** Minimum time between two pickaxe swings. */
@@ -123,6 +158,8 @@ export interface UpgradeDef {
   valueMultiplier?: number;
   /** Vault is emptied into cash automatically. */
   autoCollect?: boolean;
+  /** Plot becomes a safe zone that other players can't enter (Phase 4). */
+  borders?: boolean;
 }
 
 export interface SlotDef {
@@ -138,10 +175,14 @@ export const PLOT_SLOTS: Record<string, SlotDef> = {
   pickaxe: { id: 'pickaxe', x: -3, z: -6 },
   backpack: { id: 'backpack', x: 3, z: -6 },
   conveyor: { id: 'conveyor', x: -7, z: 2 },
-  dropper_stone: { id: 'dropper_stone', x: -6, z: 6 },
-  dropper_copper: { id: 'dropper_copper', x: -2, z: 6 },
-  dropper_iron: { id: 'dropper_iron', x: 2, z: 6 },
-  dropper_gold: { id: 'dropper_gold', x: 6, z: 6 },
+  dropper_stone: { id: 'dropper_stone', x: -6, z: 5 },
+  dropper_copper: { id: 'dropper_copper', x: -2, z: 5 },
+  dropper_iron: { id: 'dropper_iron', x: 2, z: 5 },
+  dropper_gold: { id: 'dropper_gold', x: 6, z: 5 },
+  dropper_obsidian: { id: 'dropper_obsidian', x: -4, z: 7.8 },
+  dropper_ruby: { id: 'dropper_ruby', x: 0, z: 7.8 },
+  /** Phase 4: the plot gate where borders are bought (front edge, facing the volcano). */
+  borders: { id: 'borders', x: 0, z: -8 },
   washer: { id: 'washer', x: -7, z: -4 },
   auto_collector: { id: 'auto_collector', x: 7, z: 2 },
   smelter_line: { id: 'smelter_line', x: 0, z: 2 },
@@ -159,7 +200,8 @@ export const UPGRADES: readonly UpgradeDef[] = [
   // Tools
   { id: 'pickaxe_2', name: 'Copper Pickaxe', description: 'Hits harder and can break iron rocks.', effect: '2 damage, mines Iron', price: 25, kind: 'tool', requires: [], slot: 'pickaxe', pickaxeTier: 2, pickaxeDamage: 2 },
   { id: 'pickaxe_3', name: 'Iron Pickaxe', description: 'Strong enough for gold.', effect: '3 damage, mines Gold', price: 250, kind: 'tool', requires: ['pickaxe_2'], slot: 'pickaxe', pickaxeTier: 3, pickaxeDamage: 3 },
-  { id: 'pickaxe_4', name: 'Gold Pickaxe', description: 'Shiny, fast and very heavy.', effect: '5 damage', price: 3000, kind: 'tool', requires: ['pickaxe_3'], slot: 'pickaxe', pickaxeTier: 3, pickaxeDamage: 5 },
+  { id: 'pickaxe_4', name: 'Gold Pickaxe', description: 'Shiny, heavy, and hard enough for rubies.', effect: '5 damage, mines Ruby', price: 3000, kind: 'tool', requires: ['pickaxe_3'], slot: 'pickaxe', pickaxeTier: 4, pickaxeDamage: 5 },
+  { id: 'pickaxe_5', name: 'Obsidian Pickaxe', description: 'Volcanic glass, sharp as a dragon tooth.', effect: '8 damage', price: 40000, kind: 'tool', requires: ['pickaxe_4'], requiresDiscovered: 'obsidian', slot: 'pickaxe', pickaxeTier: 4, pickaxeDamage: 8 },
   { id: 'backpack_2', name: 'Leather Backpack', description: 'Carry more ore per trip.', effect: '20 ore', price: 30, kind: 'tool', requires: [], slot: 'backpack', backpackCapacity: 20 },
   { id: 'backpack_3', name: 'Miner Backpack', description: 'Even bigger pockets.', effect: '40 ore', price: 300, kind: 'tool', requires: ['backpack_2'], slot: 'backpack', backpackCapacity: 40 },
   { id: 'backpack_4', name: 'Dwarven Pack', description: 'Fits half a mountain.', effect: '80 ore', price: 3000, kind: 'tool', requires: ['backpack_3'], slot: 'backpack', backpackCapacity: 80 },
@@ -172,6 +214,9 @@ export const UPGRADES: readonly UpgradeDef[] = [
   { id: 'dropper_copper', name: 'Copper Dropper', description: 'A steady stream of copper.', effect: '+1 copper/s', price: 600, kind: 'machine', requires: ['conveyor'], requiresDiscovered: 'copper', slot: 'dropper_copper', dropperOre: 'copper', dropperRate: 1 },
   { id: 'dropper_iron', name: 'Iron Dropper', description: 'Iron without the sweat.', effect: '+1 iron/s', price: 3000, kind: 'machine', requires: ['conveyor'], requiresDiscovered: 'iron', slot: 'dropper_iron', dropperOre: 'iron', dropperRate: 1 },
   { id: 'dropper_gold', name: 'Gold Dropper', description: 'Now you are rich.', effect: '+1 gold/s', price: 12000, kind: 'machine', requires: ['conveyor'], requiresDiscovered: 'gold', slot: 'dropper_gold', dropperOre: 'gold', dropperRate: 1 },
+  { id: 'dropper_obsidian', name: 'Obsidian Dropper', description: 'Mine-grade ore, delivered home.', effect: '+1 obsidian/s', price: 60000, kind: 'machine', requires: ['conveyor'], requiresDiscovered: 'obsidian', slot: 'dropper_obsidian', dropperOre: 'obsidian', dropperRate: 1 },
+  { id: 'dropper_ruby', name: 'Ruby Dropper', description: 'Rubies on tap. Very fancy.', effect: '+1 ruby/s', price: 200000, kind: 'machine', requires: ['conveyor'], requiresDiscovered: 'ruby', slot: 'dropper_ruby', dropperOre: 'ruby', dropperRate: 1 },
+  { id: 'borders', name: 'Plot Borders', description: 'A glowing fence. Nobody else can enter your plot, fight you there or touch your vault.', effect: 'Plot becomes a safe zone', price: 50000, kind: 'machine', requires: ['dropper_gold'], slot: 'borders', borders: true },
   { id: 'washer', name: 'Ore Washer', description: 'Clean ore makes better ingots.', effect: 'x1.5 ingot value', price: 1500, kind: 'machine', requires: ['dropper_copper'], slot: 'washer', valueMultiplier: 1.5 },
   { id: 'auto_collector', name: 'Auto-Collector', description: 'Empties your vault into cash for you.', effect: 'Collects automatically', price: 5000, kind: 'machine', requires: ['dropper_iron'], slot: 'auto_collector', autoCollect: true },
   { id: 'smelter_line', name: 'Smelter Line', description: 'A proper forge line. Ingots worth double.', effect: 'x2 ingot value', price: 25000, kind: 'machine', requires: ['dropper_gold'], slot: 'smelter_line', valueMultiplier: 2 },
@@ -215,6 +260,9 @@ export function valueMultiplier(owned: Owned): number {
 }
 export function hasAutoCollect(owned: Owned): boolean {
   return ownedDefs(owned).some((u) => u.autoCollect === true);
+}
+export function hasBorders(owned: Owned): boolean {
+  return ownedDefs(owned).some((u) => u.borders === true);
 }
 /** Ore per second produced by each owned dropper. */
 export function dropperRates(owned: Owned): Partial<Record<OreId, number>> {
@@ -317,4 +365,10 @@ export interface SaveDataV2 extends Omit<SaveDataV1, 'v'> {
   shopBought: string[];
 }
 
-export type SaveData = SaveDataV2;
+export interface SaveDataV3 extends Omit<SaveDataV2, 'v'> {
+  v: 3;
+  /** Dino ids chosen for the mine squad (at most SQUAD_SIZE, all owned). */
+  squad: string[];
+}
+
+export type SaveData = SaveDataV3;

@@ -31,6 +31,34 @@ export interface PlayerStateShape {
   power: number;
   /** Species bought from the dino shop today (UTC). */
   shopBought: ArrayLike<string>;
+  /** Region the player is in (RegionId). Clients render only their own region. */
+  region: string;
+  hp: number;
+  maxHp: number;
+  /** True while knocked out (waiting RESPAWN_MS). */
+  ko: boolean;
+  /** Mine squad: up to SQUAD_SIZE owned dino ids. */
+  squad: ArrayLike<string>;
+  /** Power of the squad dinos (sets strength in fights). */
+  squadPower: number;
+}
+
+export interface MobStateShape {
+  /** Spawn id (also the MapSchema key). */
+  id: string;
+  /** MobKind. */
+  kind: string;
+  /** RegionId. */
+  region: string;
+  x: number;
+  z: number;
+  rotY: number;
+  hp: number;
+  maxHp: number;
+  /** False while dead and waiting to respawn. */
+  alive: boolean;
+  /** Session id of the player it is chasing, or ''. */
+  target: string;
 }
 
 export interface RockStateShape {
@@ -70,6 +98,8 @@ export interface IslandStateShape {
   rocks: ArrayLike<RockStateShape>;
   /** Today's UTC day key; the shop's species are shopFor(shopDay). */
   shopDay: string;
+  /** Keyed by spawn id (MOB_SPAWNS). */
+  mobs: Map<string, MobStateShape>;
   /** Server time in ms since room creation; advanced every tick. */
   serverTime: number;
 }

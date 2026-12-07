@@ -19,6 +19,7 @@ import {
   isUpgradeId,
   pickaxeDamage,
   pickaxeTier,
+  type RegionId,
   powerIncomeMultiplier,
   rockLayout,
   smeltRate,
@@ -94,6 +95,8 @@ export interface MineInput {
   /** Time of this player's previous accepted swing. */
   lastSwingAt: number;
   now: number;
+  /** Region the player is in (default: the island). Rocks only work in their own region. */
+  region?: RegionId;
 }
 
 export type MineOutcome =
@@ -109,6 +112,7 @@ export function mineRock(i: MineInput): MineOutcome {
   const rock = i.rocks[i.rock];
   if (!rock || !rock.alive || !isOreId(rock.ore)) return { kind: 'ignored' };
   const layout = rockLayout(i.rock);
+  if (layout.region !== (i.region ?? 'volcano')) return { kind: 'ignored' };
   if (Math.hypot(i.x - layout.x, i.z - layout.z) > MINE_RANGE + MINE_RANGE_SLACK) {
     return { kind: 'refused', code: 'mine_too_far' };
   }

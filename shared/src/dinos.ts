@@ -126,7 +126,26 @@ export const FOSSIL_ODDS: Record<OreId, Partial<Record<Rarity, number>>> = {
   copper: { common: 65, uncommon: 32, rare: 3 },
   iron: { common: 40, uncommon: 45, rare: 14, epic: 1 },
   gold: { common: 20, uncommon: 48, rare: 28, epic: 4 },
+  obsidian: { common: 10, uncommon: 40, rare: 38, epic: 11, legendary: 1 },
+  ruby: { uncommon: 25, rare: 45, epic: 25, legendary: 5 },
 };
+
+/** Roll a piece from a weighted rarity table (mob loot uses this too). */
+export function rollFromOdds(odds: Partial<Record<Rarity, number>>, rand: () => number): string {
+  const entries = RARITIES.filter((r) => (odds[r] ?? 0) > 0).map((r) => [r, odds[r]!] as const);
+  const total = entries.reduce((s, [, w]) => s + w, 0);
+  let x = rand() * total;
+  let rarity: Rarity = entries[0]![0];
+  for (const [r, w] of entries) {
+    if (x < w) {
+      rarity = r;
+      break;
+    }
+    x -= w;
+  }
+  const pool = POOLS[rarity];
+  return pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))]!.id;
+}
 
 /** Species that fossils of `rarity` can belong to. */
 export function fossilPool(rarity: Rarity): readonly DinoDef[] {
@@ -148,20 +167,7 @@ for (const d of DINOS) POOLS[d.rarity].push(d);
  */
 export function rollFossil(ore: OreId, sinceLast: number, rand: () => number): string | null {
   if (sinceLast + 1 < FOSSIL_PITY && rand() >= FOSSIL_CHANCE) return null;
-  const odds = FOSSIL_ODDS[ore];
-  const entries = RARITIES.filter((r) => (odds[r] ?? 0) > 0).map((r) => [r, odds[r]!] as const);
-  const total = entries.reduce((s, [, w]) => s + w, 0);
-  let x = rand() * total;
-  let rarity: Rarity = entries[0]![0];
-  for (const [r, w] of entries) {
-    if (x < w) {
-      rarity = r;
-      break;
-    }
-    x -= w;
-  }
-  const pool = POOLS[rarity];
-  return pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))]!.id;
+  return rollFromOdds(FOSSIL_ODDS[ore], rand);
 }
 
 /** Bone dust a found piece gives (always, on top of the piece). */

@@ -94,9 +94,18 @@ rules in `shared/src/dinos.ts`. Fossils from hand-broken rocks (12%, pity 10), F
 → income bonus (cap +50%), Dino-dex (key B). Dinos are code-built (12 body types,
 `client/src/entities/dino/`), no Blender. Dev previews without a server: `/?dinos=all|every|herd|shop|dex|lab|hud`.
 
+## Phase 4 status: combat and the volcano mine
+Regions, not rooms: the mine is a region of the same room, 1000 blocks east (`shared/src/world.ts`,
+`REGIONS`, `PORTALS`, `collideRegion`). Rules in `shared/src/combat.ts` (strength = sqrt(1 + squadPower/100),
+mobs, spawns, theft rule). Server systems `server/src/systems/combat.ts` and `mobs.ts`; the room has a
+replaceable `timeSource` for tests. Client: `world/mine.ts`, `world/mobs.ts`, `world/Squads.ts`,
+`world/portals.ts`, `world/borders.ts`, `ui/SquadPanel.tsx`. Borders (plot safe zone) currently require
+the Gold Dropper; Phase 5 should switch the requirement to unlocking the Jungle.
+Dev preview: `/?preview=mine&at=<z>`.
+
 ## Headless playtest recipe
 `npm run dev`; register with `POST /auth/register` (Origin http://localhost:5173), put the token in
-localStorage `dwarfland.session`, click Play, probe WASD to learn directions, then drive the game with
+localStorage `dwarfland.session`, click Play, wait ~2 s, probe S and D (W can be blocked by the gold rock at (17.5, 0)) to learn directions, then drive the game with
 `window.__dwarfland.net.*` (dev only: mine, deposit, collect, buy, revive, craftPiece, buyDino).
 Launch Chromium with `--use-gl=angle --use-angle=swiftshader`.
 

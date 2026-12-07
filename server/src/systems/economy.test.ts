@@ -5,6 +5,7 @@ import {
   MINE_SWING_MS,
   ORES,
   ROCK_COUNT,
+  rockRespawnMs,
   ROCK_RESPAWN_MS,
   rockLayout,
   BUTTON_RANGE,
@@ -45,6 +46,20 @@ function mineInput(over: Partial<MineInput> & { rockIdx: number }): MineInput {
     ...over,
   };
 }
+
+describe('mining in the mine', () => {
+  it('only works from the rocks own region and respawns on the mine timer', () => {
+    const idx = firstRock('obsidian').index;
+    const input = { ...mineInput({ rockIdx: idx }), owned: ['pickaxe_2', 'pickaxe_3', 'pickaxe_4'] };
+    expect(mineRock({ ...input, now: 10_000, lastSwingAt: 0 })).toEqual({ kind: 'ignored' });
+    const out = mineRock({ ...input, region: 'volcano_mine', now: 10_000, lastSwingAt: 0 });
+    expect(out).toMatchObject({ kind: 'swing' });
+    // A surface rock is not minable from inside the mine.
+    const surface = mineInput({ rockIdx: firstRock('stone').index });
+    expect(mineRock({ ...surface, region: 'volcano_mine', now: 10_000, lastSwingAt: 0 })).toEqual({ kind: 'ignored' });
+    expect(rockRespawnMs(idx)).toBeGreaterThan(rockRespawnMs(0));
+  });
+});
 
 describe('mining', () => {
   const stone = firstRock('stone').index;

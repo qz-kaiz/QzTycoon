@@ -7,9 +7,9 @@
  * cannot beat the speed limit by sending many tiny messages or by idling then teleporting.
  */
 import {
-  clampToIsland,
   isFiniteNumber,
-  isInsideVolcano,
+  isWalkable,
+  type RegionId,
   JUMP_HEIGHT_TOLERANCE,
   JUMP_MAX_HEIGHT,
   PLAYER_WALK_SPEED,
@@ -73,7 +73,14 @@ export function normalizeAngle(a: number): number {
  * Validate a move against the player's motion state. On success the state is updated in place
  * (position, rotation, budget). On failure the state is left untouched except for the budget refill.
  */
-export function applyMove(state: MotionState, raw: unknown, now: number): MoveResult {
+export function applyMove(
+  state: MotionState,
+  raw: unknown,
+  now: number,
+  region: RegionId = 'volcano',
+  /** Extra position veto (plot borders). */
+  vetoed?: (x: number, z: number) => boolean,
+): MoveResult {
   const dtSec = Math.min(Math.max(now - state.lastMoveAt, 0) / 1000, MAX_REFILL_SECONDS);
   state.budget = Math.min(MAX_BUDGET, state.budget + dtSec * MAX_SPEED);
   state.lastMoveAt = now;
@@ -81,10 +88,11 @@ export function applyMove(state: MotionState, raw: unknown, now: number): MoveRe
   const move = parseMove(raw);
   if (!move) return { ok: false, reason: 'invalid' };
 
-  const { x, z } = clampToIsland(move.x, move.z);
+  const { x, z } = move;
   if (move.y > MAX_Y) return { ok: false, reason: 'too_high' };
-  // Small tolerance so a client resting exactly on the volcano's edge isn't snapped back.
-  if (isInsideVolcano(x, z, 0.05)) return { ok: false, reason: 'blocked' };
+  // Walls, pillars, the volcano and the region edge (small tolerance so resting on an edge is fine).
+  if (!isWalkable(region, x, z, 0.05)) return { ok: false, reason: 'blocked' };
+  if (vetoed?.(x, z)) return { ok: false, reason: 'blocked' };
   const y = Math.max(MIN_Y, move.y);
   const dist = Math.hypot(x - state.x, z - state.z);
   if (dist > state.budget + EPSILON) return { ok: false, reason: 'too_fast' };

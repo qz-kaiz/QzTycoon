@@ -11,6 +11,8 @@ import {
   piecesNeeded,
   reviveRefusal,
   rollFossil,
+  rollFromOdds,
+  type Rarity,
   shopPrice,
   shopRefusal,
   totalPower,
@@ -46,6 +48,16 @@ export function findFossil(p: DinoHolder, since: { sinceFossil: number }, ore: O
     return null;
   }
   since.sinceFossil = 0;
+  return grantFossil(p, id);
+}
+
+/** A mob kill that rolled a fossil: same path as a rock fossil but without the pity counter. */
+export function mobFossil(p: DinoHolder, odds: Partial<Record<Rarity, number>>, rand: () => number): FossilFoundMessage {
+  return grantFossil(p, rollFromOdds(odds, rand));
+}
+
+/** Gives one piece of `id` (or dust at max level). */
+function grantFossil(p: DinoHolder, id: string): FossilFoundMessage {
   const need = piecesNeeded(id);
   if (dinoLevel(p.dinos.get(id) ?? 0) >= DINO_MAX_LEVEL) {
     // Nothing left to revive: the piece turns straight into dust.

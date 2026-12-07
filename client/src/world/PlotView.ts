@@ -5,6 +5,7 @@ import { PALETTE } from './palette';
 import { PlotDinos } from './PlotDinos';
 import { PlotStations, type StationsContext } from './PlotStations';
 import type { Fx } from './Fx';
+import { createBorders, type Borders } from './borders';
 
 const TILES = 6;
 const HALF = PLOT_SIZE / 2;
@@ -32,6 +33,7 @@ export class PlotView {
   private readonly lanternMat: THREE.MeshStandardMaterial;
   private state: PlotStateShape;
   private readonly disposables: { dispose(): void }[] = [];
+  private readonly borders: Borders;
 
   constructor(
     readonly index: number,
@@ -160,6 +162,9 @@ export class PlotView {
     });
     this.group.add(this.button.root);
 
+    this.borders = createBorders();
+    this.borders.group.visible = false;
+    this.group.add(this.borders.group);
     this.stations = new PlotStations(this.group, index, { ...ctx, isMine: () => ctx.myPlot() === index });
     this.dinos = new PlotDinos(this.group, ctx.fx);
     this.redraw();
@@ -209,6 +214,13 @@ export class PlotView {
     this.trimMat.emissive.setHex(owned ? this.state.ownerColor : 0x000000);
     this.trimMat.emissiveIntensity = owned ? 0.35 : 0;
     this.drawSign();
+    this.borders.group.visible = !!this.state.ownerName && Array.from(this.state.owned ?? []).includes('borders');
+    this.borders.setColor(this.state.ownerColor || 0x6cc8ff);
+  }
+
+  /** Plot has the Borders upgrade. */
+  get hasBorders(): boolean {
+    return this.borders.group.visible;
   }
 
   private drawSign(): void {
@@ -249,12 +261,14 @@ export class PlotView {
     this.flag.rotation.y = flutter;
     this.ghost.rotation.y = flutter;
     this.stations.update(dt, time, camera);
+    if (this.borders.group.visible) this.borders.update(time, this.ctx.myPlot() === this.index);
     this.lanternMat.emissiveIntensity = 1.4 + Math.sin(time * 2 + this.index) * 0.3;
   }
 
   dispose(): void {
     this.stations.dispose();
     this.dinos.dispose();
+    this.borders.dispose();
     this.button.dispose();
     this.group.removeFromParent();
     for (const d of this.disposables) d.dispose();

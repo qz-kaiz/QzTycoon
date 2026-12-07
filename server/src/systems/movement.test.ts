@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JUMP_MAX_HEIGHT, VOLCANO_RADIUS, WORLD_RADIUS } from '@qztycoon/shared';
+import { JUMP_MAX_HEIGHT, REGIONS, VOLCANO_RADIUS, WORLD_RADIUS } from '@qztycoon/shared';
 import { MAX_BUDGET, MAX_SPEED, MAX_Y, RateLimiter, applyMove, createMotion, spawnPosition } from './movement.js';
 
 /** Tests walk along x on a line clear of the volcano. */
@@ -62,10 +62,10 @@ describe('applyMove', () => {
     expect(s.x).toBe(0);
   });
 
-  it('clamps to the island circle and the ground', () => {
+  it('rejects moves past the island edge and clamps to the ground', () => {
     const s = createMotion(WORLD_RADIUS - 0.1, 0, 0, 0, 0);
-    const r = applyMove(s, { x: 1e9, y: 1, z: 0, rotY: 0 }, 50);
-    expect(r.ok).toBe(true);
+    expect(applyMove(s, { x: 1e9, y: 1, z: 0, rotY: 0 }, 50)).toEqual({ ok: false, reason: 'blocked' });
+    expect(applyMove(s, { x: WORLD_RADIUS, y: 1, z: 0, rotY: 0 }, 60).ok).toBe(true);
     expect(s.x).toBeCloseTo(WORLD_RADIUS, 5);
     expect(s.y).toBe(1);
     applyMove(s, { x: WORLD_RADIUS, y: -20, z: 0, rotY: 0 }, 100);
@@ -77,6 +77,18 @@ describe('applyMove', () => {
     expect(applyMove(s, { x: VOLCANO_RADIUS, y: 0, z: 0, rotY: 0 }, 50).ok).toBe(true);
     expect(applyMove(s, { x: VOLCANO_RADIUS - 0.4, y: 0, z: 0, rotY: 0 }, 100)).toEqual({ ok: false, reason: 'blocked' });
     expect(s.x).toBeCloseTo(VOLCANO_RADIUS, 5);
+  });
+
+  it('validates against the mine region (rect and pillars) and the veto', () => {
+    const sp = REGIONS.volcano_mine.spawn;
+    const s = createMotion(sp.x, 0, sp.z, 0, 0);
+    expect(applyMove(s, { x: sp.x + 1, y: 0, z: sp.z, rotY: 0 }, 1000, 'volcano_mine').ok).toBe(true);
+    // The island is walkable only as the island: the same spot is out of bounds there.
+    expect(applyMove(s, { x: sp.x + 1.5, y: 0, z: sp.z, rotY: 0 }, 2000, 'volcano')).toEqual({ ok: false, reason: 'blocked' });
+    // Out the back of the cavern.
+    expect(applyMove(s, { x: sp.x + 1, y: 0, z: -3, rotY: 0 }, 3000, 'volcano_mine')).toEqual({ ok: false, reason: 'blocked' });
+    expect(applyMove(s, { x: sp.x + 1.2, y: 0, z: sp.z, rotY: 0 }, 4000, 'volcano_mine', () => true)).toEqual({ ok: false, reason: 'blocked' });
+    expect(applyMove(s, { x: sp.x + 1.2, y: 0, z: sp.z, rotY: 0 }, 5000, 'volcano_mine', () => false).ok).toBe(true);
   });
 
   it('accepts a full jump but rejects flying', () => {
