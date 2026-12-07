@@ -54,20 +54,23 @@ export function plotAt(x: number, z: number): number {
   return -1;
 }
 
-export type PvpCheck = { ok: true } | { ok: false; code: 'attack_no_pvp' | 'ignore' };
+export type PvpCheck = { ok: true } | { ok: false; code: 'attack_no_pvp' | 'attack_party' | 'ignore' };
 
 /**
  * Player vs player: same region, both up, different players; PvP everywhere in a mine, and on the
- * surface only when both stand in the same plot square whose plot has no borders.
+ * surface only when both stand in the same plot square whose plot has no borders. Players in the
+ * same (non-empty) party are never hittable.
  * `plotHasBorders(i)` tells whether plot i has bought borders.
  */
 export function canHitPlayer(
-  attacker: Positioned & { id: string },
-  victim: Positioned & { id: string },
+  attacker: Positioned & { id: string; party?: string },
+  victim: Positioned & { id: string; party?: string },
   plotHasBorders: (plot: number) => boolean,
 ): PvpCheck {
   if (attacker.id === victim.id || attacker.ko || victim.ko) return { ok: false, code: 'ignore' };
   if (attacker.region !== victim.region) return { ok: false, code: 'ignore' };
+  // Party members never hurt each other (attacks, bombs and squad dinos all come through here).
+  if (attacker.party && attacker.party === victim.party) return { ok: false, code: 'attack_party' };
   if (REGIONS[attacker.region].pvp) return { ok: true };
   const plot = plotAt(attacker.x, attacker.z);
   if (plot < 0 || plot !== plotAt(victim.x, victim.z) || plotHasBorders(plot)) return { ok: false, code: 'attack_no_pvp' };

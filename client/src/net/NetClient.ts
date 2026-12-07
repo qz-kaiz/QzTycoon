@@ -44,6 +44,13 @@ import {
   type ReforgedMessage,
   type EmberItemMessage,
   type SetHatMessage,
+  type PartyInvitedMessage,
+  type PartyInviteMessage,
+  type PartyRespondMessage,
+  type LeaderboardMessage,
+  type LeaderboardRequestMessage,
+  type LeaderboardId,
+  type LeaderboardPeriod,
 } from '@qztycoon/shared';
 import { backoffMs } from './backoff';
 import { SnapshotBuffer, type Pose } from './interpolation';
@@ -69,6 +76,9 @@ export interface CombatState {
   /** Phase 5: equipped weapon (WeaponId) and the dino being ridden ('' = on foot). */
   weapon: string;
   mount: string;
+  /** Phase 6 wave 2: party id ('' = none) and dino power (player card). */
+  party: string;
+  power: number;
 }
 
 /** A mob with its interpolation buffer and the last synced fields. */
@@ -188,6 +198,10 @@ export interface NetEvents {
   playerLook(id: string, look: PlayerLook, self: boolean): void;
   welcomeBack(msg: WelcomeBackMessage): void;
   reforged(msg: ReforgedMessage): void;
+  /** Phase 6 wave 2: someone invited you to their party. */
+  partyInvite(msg: PartyInvitedMessage): void;
+  /** Phase 6 wave 2: a leaderboard reply. */
+  leaderboard(msg: LeaderboardMessage): void;
 }
 
 const WAKING_AFTER_MS = 3000;
@@ -332,6 +346,8 @@ export class NetClient {
     room.onMessage(S2C.VAULT_STOLEN, (m: VaultStolenMessage) => this.events.vaultStolen(m));
     room.onMessage(S2C.WELCOME_BACK, (m: WelcomeBackMessage) => this.events.welcomeBack(m));
     room.onMessage(S2C.REFORGED, (m: ReforgedMessage) => this.events.reforged(m));
+    room.onMessage(S2C.PARTY_INVITE, (m: PartyInvitedMessage) => this.events.partyInvite(m));
+    room.onMessage(S2C.LEADERBOARD, (m: LeaderboardMessage) => this.events.leaderboard(m));
     room.onMessage(S2C.CHAT, (m: ChatMessage) => this.events.chat(m));
     room.onMessage(S2C.CHAT_HISTORY, (m: ChatMessage[]) => this.events.chatHistory(m));
 
@@ -475,6 +491,26 @@ export class NetClient {
     this.room?.send(C2S.SET_HAT, msg);
   }
 
+  /** Phase 6 wave 2: invite a player (session id) to your party. */
+  partyInvite(target: string): void {
+    const msg: PartyInviteMessage = { target };
+    this.room?.send(C2S.PARTY_INVITE, msg);
+  }
+
+  partyRespond(from: string, accept: boolean): void {
+    const msg: PartyRespondMessage = { from, accept };
+    this.room?.send(C2S.PARTY_RESPOND, msg);
+  }
+
+  partyLeave(): void {
+    this.room?.send(C2S.PARTY_LEAVE);
+  }
+
+  leaderboard(board: LeaderboardId, period: LeaderboardPeriod): void {
+    const msg: LeaderboardRequestMessage = { board, period };
+    this.room?.send(C2S.LEADERBOARD, msg);
+  }
+
   stealVault(plot: number): void {
     const msg: StealVaultMessage = { plot };
     this.room?.send(C2S.STEAL_VAULT, msg);
@@ -535,12 +571,12 @@ export class NetClient {
         this.events.playerLook(key, { hat: p.hat ?? '', found, emberItems }, key === selfId);
       }
       const squad = toArray(p.squad);
-      const ck = `${p.region}|${p.hp}|${p.maxHp}|${p.ko}|${p.squadPower}|${squad.join(',')}|${p.weapon}|${p.mount}`;
+      const ck = `${p.region}|${p.hp}|${p.maxHp}|${p.ko}|${p.squadPower}|${squad.join(',')}|${p.weapon}|${p.mount}|${p.party ?? ''}|${p.power ?? 0}`;
       if (this.combatKeys.get(key) !== ck) {
         this.combatKeys.set(key, ck);
         this.events.playerCombat(
           key,
-          { region: p.region || 'volcano', hp: p.hp ?? 0, maxHp: p.maxHp ?? 0, ko: !!p.ko, squad, squadPower: p.squadPower ?? 0, weapon: p.weapon || 'pickaxe', mount: p.mount ?? '' },
+          { region: p.region || 'volcano', hp: p.hp ?? 0, maxHp: p.maxHp ?? 0, ko: !!p.ko, squad, squadPower: p.squadPower ?? 0, weapon: p.weapon || 'pickaxe', mount: p.mount ?? '', party: p.party ?? '', power: p.power ?? 0 },
           key === selfId,
         );
       }

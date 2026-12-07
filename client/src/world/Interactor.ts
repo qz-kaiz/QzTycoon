@@ -23,6 +23,8 @@ export class Interactor {
   private hoveredByPointer = false;
   /** Disabled while menus are open. */
   active = false;
+  /** Set while a pointer press began on something that must not click a button (a name tag). */
+  blockClick = false;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -116,6 +118,10 @@ export class Interactor {
     const d = this.down;
     this.down = null;
     if (!d) return;
+    if (this.blockClick) {
+      this.blockClick = false;
+      return;
+    }
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= CLICK_MAX_MOVE_PX && performance.now() - d.t <= CLICK_MAX_MS) {
       this.clickQueued = true;
     }

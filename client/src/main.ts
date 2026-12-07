@@ -1,6 +1,27 @@
 import * as THREE from 'three';
 import { render, h } from 'preact';
 import {
+  InviteBook,
+  LeaderboardGate,
+  MINIMAP_KEY,
+  TAG_CLICK_RANGE,
+  acceptSteps,
+  boardKey,
+  elsewhereLines,
+  inviteAction,
+  minimapWanted,
+  partyMembers,
+  pickTag,
+  pixelsPerUnit,
+  regionName,
+  tagHint as tagHintText,
+  type PlayerInfo,
+  type TagBox,
+} from './logic/social';
+import { defaultSocial, type SocialActions, type SocialHud } from './ui/Social';
+import type { MinimapFrame } from './ui/Minimap';
+import { LEADERBOARD_IDS, LEADERBOARD_PERIODS, LEADERBOARD_INFO, type LeaderboardId, type LeaderboardPeriod, type LeaderboardMessage } from '@qztycoon/shared';
+import {
   GRAVITY,
   JUMP_SPEED,
   PLAYER_COLORS,
@@ -638,7 +659,7 @@ window.addEventListener('keydown', (e) => {
 function renderUi(): void {
   render(
     h('div', null, [
-      hud ? h(Hud, { ...hud, onLogout: logout, onPanel: openPanel, onSaveSquad: (ids) => net?.setSquad(ids), onRevive: (id) => net?.revive(id), onCraft: (id) => net?.craftPiece(id), onSail, onEquip: equipWeapon, onBomb: toggleBombAim, onRide: rideDino, onBuyEmber: (id) => net?.buyEmber(id), onSetHat: (id) => net?.setHat(id), onReforgeConfirm: () => { net?.reforge(); setHud({ eg: setEg({ confirm: null }) }); }, onReforgeCancel: () => setHud({ eg: setEg({ confirm: null }) }), onWelcomeClose: () => setHud({ eg: setEg({ welcome: null }) }) }) : null,
+      hud ? h(Hud, { ...hud, socialActions, onLogout: logout, onPanel: openPanel, onSaveSquad: (ids) => net?.setSquad(ids), onRevive: (id) => net?.revive(id), onCraft: (id) => net?.craftPiece(id), onSail, onEquip: equipWeapon, onBomb: toggleBombAim, onRide: rideDino, onBuyEmber: (id) => net?.buyEmber(id), onSetHat: (id) => net?.setHat(id), onReforgeConfirm: () => { net?.reforge(); setHud({ eg: setEg({ confirm: null }) }); }, onReforgeCancel: () => setHud({ eg: setEg({ confirm: null }) }), onWelcomeClose: () => setHud({ eg: setEg({ welcome: null }) }) }) : null,
       hud ? h(Chat, { lines: chatLines, open: chatOpen, initial: chatInitial, onSend: sendChat, onClose: closeChat }) : null,
       h(Menu, { screen, onSignedIn, onPlay: () => session && startGame(), onLogout: logout }),
     ]),
@@ -694,8 +715,10 @@ function openPanel(p: Panel): void {
   panel = p;
   worldHudKey = '';
   worldHudAt = 0;
+  closeCard();
   setHud({ panel: p });
   syncWorldHud(performance.now());
+  syncSocial(true);
 }
 window.addEventListener('keydown', (e) => {
   if (!net || !meView || chatOpen) return;
@@ -708,6 +731,17 @@ window.addEventListener('keydown', (e) => {
     openPanel(panel === 'embers' ? 'none' : 'embers');
   } else if (e.key === 'Escape' && eg.confirm !== null) {
     setHud({ eg: setEg({ confirm: null }) });
+  } else if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    openPanel(panel === 'party' ? 'none' : 'party');
+  } else if ((e.key === 'l' || e.key === 'L') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    openPanel(panel === 'leaderboard' ? 'none' : 'leaderboard');
+  } else if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    socialActions.onToggleMap();
+  } else if (e.key === 'Escape' && socialCard) {
+    closeCard();
   } else if (e.key === 'k' || e.key === 'K') {
     e.preventDefault();
     openPanel(panel === 'squad' ? 'none' : 'squad');
@@ -1005,6 +1039,14 @@ function startGame(): void {
       myPos.set(x, y, z);
       myVy = 0;
     },
+    partyInvite: (m) => {
+      inviteBook.receive(m.from, m.name, m.expiresInMs, performance.now());
+      syncSocial(true);
+    },
+    leaderboard: (m) => {
+      boardGate.reply(m, performance.now());
+      syncSocial(true);
+    },
     remoteAdded: (p) => {
       const view = new PlayerView(p.name, p.color);
       remoteViews.set(p.id, { view, lastX: NaN, lastZ: NaN, lastRot: 0, speed: 0 });
@@ -1013,16 +1055,24 @@ function startGame(): void {
       refreshRemotePickaxes();
       applyLoadout(p.id);
       applyLook(p.id);
+      applyPartyMarks();
     },
     remoteRemoved: (id) => {
       remoteViews.get(id)?.view.dispose();
       remoteViews.delete(id);
       combatOf.delete(id);
       squads.removeOwner(id);
+      inviteBook.remove(id);
+      if (socialCard?.id === id) closeCard();
+      syncSocial(true);
     },
     playerCombat: (id, st, self) => {
       const prev = combatOf.get(id);
       combatOf.set(id, st);
+      if (!prev || prev.party !== st.party) {
+        applyPartyMarks();
+        syncSocial(true);
+      }
       if (!prev || prev.squad.join(',') !== st.squad.join(',') || prev.mount !== st.mount) refreshSquad(id);
       if (!prev || prev.weapon !== st.weapon || prev.mount !== st.mount) applyLoadout(id);
       if (self) {
@@ -1294,6 +1344,11 @@ function stopGame(): void {
   panel = 'none';
   chatLines = [];
   chatOpen = false;
+  inviteBook.clear();
+  boardGate.clear();
+  socialCard = null;
+  tagHoverId = null;
+  socialKey = '';
 }
 
 function hexCss(c: number): string {
@@ -1457,7 +1512,7 @@ const _hitPt = new THREE.Vector3();
 function combatants(): HitCandidate[] {
   mobField.candidates(_cands);
   for (const [id, rv] of remoteViews) {
-    if (Number.isNaN(rv.lastX) || regionOfPlayer(id) !== myRegion || combatOf.get(id)?.ko) continue;
+    if (Number.isNaN(rv.lastX) || regionOfPlayer(id) !== myRegion || combatOf.get(id)?.ko || isPartyMate(id)) continue;
     _cands.push({ kind: 'player', id, x: rv.lastX, z: rv.lastZ, radius: 0.7, cy: 1.0, pickR: 0.9 });
   }
   return _cands;
@@ -1489,6 +1544,7 @@ function setPointer(e: PointerEvent): void {
 }
 input.dragFilter = (e) => {
   if (bombAiming && e.button === 0) return true;
+  if (e.button === 0 && net && meView && tagUnderPointer(e) !== null) return true;
   if (!net || !meView || myKo || interactor.current || e.button !== 0) return false;
   setPointer(e);
   return combatPick() !== null || rockUnderPointer() >= 0;
@@ -1499,6 +1555,16 @@ canvas.addEventListener('pointerdown', (e) => {
     if (e.button === 0) tryThrowBomb(performance.now());
     else if (e.button === 2) setBombAim(false);
     return;
+  }
+  // A name-tag click comes first: it opens the player card and never swings, mines or presses a button.
+  if (e.button === 0 && net && meView && !myKo) {
+    const id = tagUnderPointer(e);
+    interactor.blockClick = id !== null;
+    if (id !== null) {
+      openCard(id, e.clientX, e.clientY);
+      return;
+    }
+    if (socialCard) closeCard();
   }
   if (!net || !meView || myKo || interactor.current || e.button !== 0) return;
   setPointer(e);
@@ -1700,6 +1766,241 @@ function updateCombatHud(dt: number): void {
   pushCombat();
 }
 
+// ---------- Parties, minimap and leaderboards (Phase 6, wave 2) ----------
+const inviteBook = new InviteBook();
+const boardGate = new LeaderboardGate((b, p) => net?.leaderboard(b, p));
+let socialCard: { id: string; x: number; y: number } | null = null;
+let tagHoverId: string | null = null;
+let tagHintShown: { id: string; x: number; y: number } | null = null;
+let socialKey = '';
+let socialAt = 0;
+/** Fake players for the dev previews (no server). */
+let previewSocial: { selfId: string; infos: PlayerInfo[]; frame: MinimapFrame | null; invites: boolean; card: boolean } | null = null;
+const _tagBoxes: TagBox[] = [];
+const _tagV = new THREE.Vector3();
+const _tagV2 = new THREE.Vector3();
+const _tagSize = { w: 0, h: 0 };
+
+function selfIdNow(): string {
+  return previewSocial?.selfId ?? net?.sessionId ?? '';
+}
+/** Everyone I know about (me and the players in the room), with their party and combat state. */
+function playerInfos(): PlayerInfo[] {
+  if (previewSocial) return previewSocial.infos;
+  const selfId = net?.sessionId ?? '';
+  const out: PlayerInfo[] = [];
+  for (const [id, st] of combatOf) {
+    const remote = net?.remotes.get(id);
+    if (id !== selfId && !remote) continue;
+    out.push({ id, name: id === selfId ? (session?.account.name ?? 'You') : remote!.name, color: id === selfId ? myColor : remote!.color, party: st.party, region: st.region, hp: st.hp, maxHp: st.maxHp, ko: st.ko, power: st.power });
+  }
+  return out;
+}
+function myPartyId(): string {
+  return playerInfos().find((p) => p.id === selfIdNow())?.party ?? '';
+}
+function isPartyMate(id: string): boolean {
+  const mine = combatOf.get(net?.sessionId ?? '')?.party ?? '';
+  return mine !== '' && combatOf.get(id)?.party === mine;
+}
+/** Party members' name tags get the party colour and mark. */
+function applyPartyMarks(): void {
+  for (const [id, rv] of remoteViews) rv.view.setParty(isPartyMate(id));
+}
+function closeCard(): void {
+  if (!socialCard) return;
+  socialCard = null;
+  syncSocial(true);
+}
+function openCard(id: string, x: number, y: number): void {
+  socialCard = { id, x, y };
+  syncSocial(true);
+}
+
+/** Name tags of players in my region within TAG_CLICK_RANGE, as screen boxes (reused objects). */
+function buildTagBoxes(): TagBox[] {
+  _tagBoxes.length = 0;
+  const rect = canvas.getBoundingClientRect();
+  const fov = camera.fov;
+  let n = 0;
+  for (const [id, rv] of remoteViews) {
+    if (Number.isNaN(rv.lastX) || regionOfPlayer(id) !== myRegion || combatOf.get(id)?.ko) continue;
+    if (Math.hypot(rv.lastX - myPos.x, rv.lastZ - myPos.z) > TAG_CLICK_RANGE) continue;
+    if (!rv.view.labelBox(_tagV, _tagSize)) continue;
+    _tagV2.copy(_tagV).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -_tagV2.z;
+    if (depth <= 0.1) continue;
+    _tagV.project(camera);
+    const ppu = pixelsPerUnit(rect.height, fov, depth);
+    let b = _tagBoxes[n];
+    if (!b) b = _tagBoxes[n] = { id: '', sx: 0, sy: 0, hw: 0, hh: 0, depth: 0 };
+    b.id = id;
+    b.sx = rect.left + ((_tagV.x + 1) / 2) * rect.width;
+    b.sy = rect.top + ((1 - _tagV.y) / 2) * rect.height;
+    b.hw = (_tagSize.w * ppu) / 2;
+    b.hh = (_tagSize.h * ppu) / 2;
+    b.depth = depth;
+    n++;
+  }
+  _tagBoxes.length = n;
+  return _tagBoxes;
+}
+function tagUnderPointer(e: { clientX: number; clientY: number }): string | null {
+  if (!net || !meView || bombAiming) return null;
+  return pickTag(e.clientX, e.clientY, buildTagBoxes());
+}
+let lastClientX = 0;
+let lastClientY = 0;
+window.addEventListener('pointermove', (e) => {
+  lastClientX = e.clientX;
+  lastClientY = e.clientY;
+});
+
+/** Per frame: hover the name tag under the pointer (bigger tag, pointer cursor, hint). */
+function updateTagHover(): void {
+  let id: string | null = null;
+  if (pointerInside && net && meView && !myKo && panel === 'none' && !bombAiming) id = pickTag(lastClientX, lastClientY, buildTagBoxes());
+  if (id !== tagHoverId) {
+    if (tagHoverId) remoteViews.get(tagHoverId)?.view.setLabelHover(false);
+    tagHoverId = id;
+    if (id) remoteViews.get(id)?.view.setLabelHover(true);
+    canvas.style.cursor = id ? 'pointer' : interactor.current ? canvas.style.cursor : '';
+  }
+  const box = id ? _tagBoxes.find((b) => b.id === id) : undefined;
+  const moved = !!box && (!tagHintShown || tagHintShown.id !== id || Math.hypot(tagHintShown.x - box.sx, tagHintShown.y - (box.sy + box.hh)) > 4);
+  if (!box && tagHintShown) {
+    tagHintShown = null;
+    syncSocial(true);
+  } else if (box && moved) {
+    tagHintShown = { id: id!, x: box.sx, y: box.sy + box.hh };
+    syncSocial(true);
+  }
+}
+
+function buildSocial(now: number): SocialHud {
+  const selfId = selfIdNow();
+  const infos = playerInfos();
+  const members = partyMembers(selfId, infos);
+  const me = infos.find((p) => p.id === selfId);
+  const myParty = me?.party ?? '';
+  const inParty = members.length > 0;
+  const mineRegion = previewSocial?.frame?.region ?? myRegion;
+  const rows = members.map((m) => ({ id: m.id, name: m.name, color: m.color, region: m.region, regionName: regionName(m.region), away: m.region !== mineRegion, hp: m.hp, maxHp: m.maxHp, ko: m.ko, isSelf: m.id === selfId }));
+  const invites = previewSocial?.invites ? previewInvites() : inviteBook.shown(now);
+  const everyone =
+    panel === 'party'
+      ? infos
+          .filter((p) => p.id !== selfId)
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((p) => ({ id: p.id, name: p.name, regionName: regionName(p.region), power: p.power, party: myParty !== '' && p.party === myParty, action: inviteAction(p, myParty, members.length, inviteBook.sentLive(p.id, now), true) }))
+      : [];
+  let card: SocialHud['card'] = null;
+  if (previewSocial?.card) {
+    const t = infos.find((p) => p.id !== selfId);
+    if (t) card = { id: t.id, name: t.name, power: t.power, badges: [0x7be07b, 0x4aa3ff], x: 640, y: 300, action: inviteAction(t, myParty, members.length, false) };
+  } else if (socialCard) {
+    const t = infos.find((p) => p.id === socialCard!.id);
+    if (t) card = { id: t.id, name: t.name, power: t.power, badges: badgeColors(looks.get(t.id)?.found ?? []), x: socialCard.x, y: socialCard.y, action: inviteAction(t, myParty, members.length, inviteBook.sentLive(t.id, now)) };
+    else socialCard = null;
+  }
+  const hoverT = tagHintShown && !card ? infos.find((p) => p.id === tagHintShown!.id) : undefined;
+  const boards: Record<string, LeaderboardMessage> = panel === 'leaderboard' ? boardGate.all() : {};
+  const boardsLoading: string[] = [];
+  if (panel === 'leaderboard') for (const b of LEADERBOARD_IDS) for (const p of LEADERBOARD_PERIODS) if (boardGate.loading(b, p, now)) boardsLoading.push(boardKey(b, p));
+  const saved = (() => {
+    try {
+      return localStorage.getItem(MINIMAP_KEY);
+    } catch {
+      return null;
+    }
+  })();
+  return {
+    inParty,
+    members: rows,
+    elsewhere: elsewhereLines(members, mineRegion, selfId),
+    everyone,
+    invites,
+    leavesParty: inParty,
+    minimap: minimapWanted(saved, inParty),
+    card,
+    tagHint: hoverT && tagHintShown ? { text: tagHintText(hoverT.name, myParty !== '' && hoverT.party === myParty), x: tagHintShown.x, y: tagHintShown.y } : null,
+    boards,
+    boardsLoading,
+  };
+}
+function previewInvites() {
+  const now = performance.now();
+  return [
+    { from: 'p2', name: 'Dvalin', expiresAt: now + 52_000 },
+    { from: 'p1', name: 'Thorin', expiresAt: now + 31_000 },
+  ];
+}
+/** Push the social state into the HUD when it changed (about 4 times a second, or right away when forced). */
+function syncSocial(force = false): void {
+  const now = performance.now();
+  if (!hud || (!force && now - socialAt < 250)) return;
+  socialAt = now;
+  if (!previewSocial) {
+    if (inviteBook.prune(now)) force = true;
+    boardGate.tick(now);
+  }
+  const next = buildSocial(now);
+  const key = JSON.stringify(next);
+  if (key === socialKey) return;
+  socialKey = key;
+  setHud({ social: next });
+}
+function updateSocial(now: number): void {
+  if (net && meView) updateTagHover();
+  if (hud) syncSocial(false);
+  void now;
+}
+function minimapFrame(): MinimapFrame | null {
+  if (previewSocial) return previewSocial.frame;
+  if (!net || !meView) return null;
+  const selfId = net.sessionId ?? '';
+  const members: MinimapFrame['members'] = [];
+  for (const m of partyMembers(selfId, playerInfos())) {
+    if (m.id === selfId || m.region !== myRegion || m.ko) continue;
+    const rv = remoteViews.get(m.id);
+    if (rv && !Number.isNaN(rv.lastX)) members.push({ id: m.id, name: m.name, color: m.color, x: rv.lastX, z: rv.lastZ });
+  }
+  return { region: myRegion, eruptionOpen: eruptionClock.known && eruptionClock.phase === 'open', self: { x: myPos.x, z: myPos.z, rot: myRot }, myPlot, members };
+}
+const socialActions: SocialActions = {
+  onInvite: (id) => {
+    inviteBook.noteSent(id, performance.now());
+    net?.partyInvite(id);
+    syncSocial(true);
+  },
+  onRespond: (from, accept) => {
+    inviteBook.remove(from);
+    if (net) {
+      if (accept) for (const step of acceptSteps(myPartyId() !== '')) step === 'leave' ? net.partyLeave() : net.partyRespond(from, true);
+      else net.partyRespond(from, false);
+    }
+    syncSocial(true);
+  },
+  onLeaveParty: () => net?.partyLeave(),
+  onToggleMap: () => {
+    const now = !(hud?.social?.minimap ?? false);
+    try {
+      localStorage.setItem(MINIMAP_KEY, now ? 'on' : 'off');
+    } catch {
+      /* private mode */
+    }
+    syncSocial(true);
+  },
+  onCloseCard: closeCard,
+  onBoard: (board, period, force) => {
+    boardGate.request(board, period, performance.now(), force);
+    // Called from an effect while the panel renders: update the HUD on the next tick.
+    setTimeout(() => syncSocial(true), 0);
+  },
+  getMinimap: minimapFrame,
+};
+void LEADERBOARD_INFO;
+
 // ---------- Frame loop ----------
 const vel = { x: 0, z: 0 };
 const pose: Pose = { x: 0, y: 0, z: 0, rotY: 0 };
@@ -1826,6 +2127,7 @@ function frame(): void {
   updateCombatHud(dt);
   updateWildTags(hovered);
   syncWorldHud(now);
+  updateSocial(now);
   if (!showcase || devPreview) syncEndgameHud(now);
   // Eruption rumble: shake the final camera pose a little (the follow camera and previews rebuild it every frame).
   const rumble = rumbleFor(eruptionClock.known ? eruptionClock.phase : 'calm', myRegion);
@@ -1969,6 +2271,34 @@ if (import.meta.env.DEV) {
           return { id: m.id, kind: m.kind, species: m.species, region: m.region, alive: m.alive, x: p?.x ?? NaN, z: p?.z ?? NaN, hp: m.hp };
         });
       },
+      get party() {
+        const selfId = net?.sessionId ?? '';
+        const infos = playerInfos();
+        const me = infos.find((p) => p.id === selfId);
+        const members = partyMembers(selfId, infos).map((m) => ({ id: m.id, name: m.name, region: m.region, hp: m.hp, maxHp: m.maxHp, ko: m.ko }));
+        return { id: me?.party ?? '', members };
+      },
+      get invites() {
+        return inviteBook.snapshot(performance.now());
+      },
+      get leaderboards() {
+        return boardGate.all();
+      },
+      get minimap() {
+        return !!hud?.social?.minimap;
+      },
+      get players() {
+        return playerInfos().map((p) => ({ id: p.id, name: p.name, party: p.party, region: p.region }));
+      },
+      /** Screen x/y of a player's name tag (viewport pixels), or null when it is not on screen / out of range. */
+      nameTagScreen(id: string) {
+        const b = buildTagBoxes().find((t) => t.id === id);
+        const onScreen = b && b.sx >= 0 && b.sx <= window.innerWidth && b.sy >= 0 && b.sy <= window.innerHeight;
+        return b && onScreen ? { x: b.sx, y: b.sy } : null;
+      },
+      get card() {
+        return socialCard ? { ...socialCard } : null;
+      },
       get chat() {
         return chatLines.map((l) => (l.system ? l.text : `${l.name}: ${l.text}`));
       },
@@ -2009,7 +2339,7 @@ function createMinePreview(q: URLSearchParams): Showcase {
   meView = null;
   const ownedSquad = squadIds;
   const power = ownedSquad.reduce((p, id) => p + (DINO_BY_ID.get(id) ? 1500 * copies(id) : 0), 0);
-  combatOf.set('dev', { region: mineRegion, hp: Math.round(maxHpFor(power) * 0.7), maxHp: maxHpFor(power), ko: false, squad: ownedSquad, squadPower: power, weapon: 'pickaxe', mount: '' });
+  combatOf.set('dev', { region: mineRegion, hp: Math.round(maxHpFor(power) * 0.7), maxHp: maxHpFor(power), ko: false, squad: ownedSquad, squadPower: power, weapon: 'pickaxe', mount: '', party: '', power });
   squads.setSquad('dev', ownedSquad, copies);
   squads.setVisible('dev', true);
   Object.assign(combatHud, { hp: Math.round(maxHpFor(power) * 0.7), maxHp: maxHpFor(power), squadPower: power, strength: strengthFor(power), squad: ownedSquad, inMine: true });
@@ -2499,6 +2829,82 @@ function createEmberPanelPreview(): Showcase {
   };
 }
 
+/**
+ * Social previews with fake data (no server): ?preview=minimap&region=<id>, ?preview=invite,
+ * ?preview=playercard, ?panel=party, ?panel=leaderboard.
+ */
+function fakeBoard(board: LeaderboardId, period: LeaderboardPeriod): LeaderboardMessage {
+  const names = ['Thorin', 'Dvalin', 'Brokk', 'Sindri', 'Nori', 'Dori', 'Ori', 'Balin', 'Fili', 'Kili'];
+  const base = board === 'richest' ? 9_000_000_000 : board === 'power' ? 400_000 : 260;
+  const scale = period === 'week' ? 0.12 : 1;
+  const rows: { rank: number; name: string; value: number }[] = [];
+  for (let i = 0; i < 50; i++) {
+    // Every few rows two players tie (they share a rank).
+    const slot = i % 7 === 4 ? i - 1 : i;
+    const value = Math.max(1, Math.round((base * scale) / (1 + slot * 0.35)));
+    const prev = rows[i - 1];
+    rows.push({ rank: prev && prev.value === value ? prev.rank : i + 1, name: `${names[i % names.length]}${i >= names.length ? ` ${Math.floor(i / names.length) + 1}` : ''}`, value });
+  }
+  return { board, period, week: '2026-W50', entries: rows, me: { rank: 73, name: 'Tester', value: Math.max(1, Math.round(rows[49]!.value * 0.6)) } };
+}
+function createSocialPreview(q: URLSearchParams): Showcase {
+  devPreview = true;
+  const preview = q.get('preview') ?? '';
+  const regionParam = q.get('region') ?? 'volcano';
+  const region = (isRegionId(regionParam) ? regionParam : 'volcano') as RegionId;
+  applyRegion(region);
+  const r = REGIONS[region];
+  const cx = r.rect ? (r.rect.minX + r.rect.maxX) / 2 : r.circle ? r.circle.x : r.origin.x;
+  const cz = r.rect ? r.rect.minZ + 30 : r.circle ? r.circle.z : r.origin.z;
+  const spread = r.rect ? 12 : 22;
+  previewPos.set(cx + spread * 0.3, 0, cz + (r.rect ? 0 : 8));
+  previewRot = 0.8;
+  const mk = (id: string, name: string, color: number, party: string, reg: string, hp: number): PlayerInfo => ({ id, name, color, party, region: reg, hp, maxHp: 100, ko: false, power: 12_400 + hp * 31 });
+  const grouped = preview === 'minimap' || preview === 'playercard' ? 'p1' : '';
+  const infos = [
+    mk('me', 'Tester', 0xffd23f, preview === 'minimap' ? 'p1' : '', region, 100),
+    mk('b', 'Brokk', 0x44aaff, grouped && preview === 'minimap' ? 'p1' : '', region, 72),
+    mk('c', 'Dvalin', 0xff6b9e, preview === 'minimap' ? 'p1' : '', preview === 'minimap' ? 'jungle' : region, 35),
+    mk('d', 'Sindri', 0x7be07b, '', region, 100),
+  ];
+  const frame: MinimapFrame = {
+    region,
+    eruptionOpen: region === 'crater',
+    self: { x: previewPos.x, z: previewPos.z, rot: previewRot },
+    myPlot: 0,
+    members: [{ id: 'b', name: 'Brokk', color: 0x44aaff, x: cx - spread, z: cz + (r.rect ? 22 : -10) }],
+  };
+  previewSocial = { selfId: 'me', infos, frame, invites: preview === 'invite', card: preview === 'playercard' };
+  for (const i of infos) combatOf.set(i.id, { region: i.region, hp: i.hp, maxHp: i.maxHp, ko: i.ko, squad: [], squadPower: 0, weapon: 'pickaxe', mount: '', party: i.party, power: i.power });
+  const panelParam = q.get('panel');
+  const wantPanel: Panel = panelParam === 'party' ? 'party' : panelParam === 'leaderboard' ? 'leaderboard' : 'none';
+  hud = previewHud(region, { panel: wantPanel });
+  panel = wantPanel;
+  for (const b of LEADERBOARD_IDS) for (const p of LEADERBOARD_PERIODS) {
+    const msg = fakeBoard(b, p);
+    boardGate.reply(msg, performance.now() + 1e9);
+  }
+  // Fake dwarves standing around.
+  const dwarves: PlayerView[] = [];
+  const spots: [number, number, number][] = [[previewPos.x, previewPos.z, 0.8], [frame.members[0]!.x, frame.members[0]!.z, 2.2], [previewPos.x + 5, previewPos.z - 3, 4]];
+  for (let i = 0; i < spots.length; i++) {
+    const d = new PlayerView(i === 0 ? 'Tester' : i === 1 ? 'Brokk' : 'Sindri', [0xffd23f, 0x44aaff, 0x7be07b][i]!, i !== 0);
+    d.setParty(i === 1 && preview === 'minimap');
+    d.setPose(spots[i]![0], 0, spots[i]![1], spots[i]![2]);
+    scene.add(d.root);
+    dwarves.push(d);
+  }
+  return {
+    rigs: [],
+    names: [],
+    update: (dt, _t, cam) => {
+      for (const d of dwarves) d.update(dt, 0, false);
+      const above = r.rect ? 46 : region === 'volcano' ? 36 : 30;
+      cam.position.set(previewPos.x + 6, above, previewPos.z + (r.rect ? 26 : 30));
+      cam.lookAt(previewPos.x, 1, previewPos.z);
+    },
+  };
+}
 // Dev-only art review (no login or server needed). See dev/showcase.ts:
 //   ?dinos=all|every|<body>  models   ?dinos=herd  a roaming plot   ?dinos=dex|lab|hud  the UI with fake data
 let showcase: Showcase | null = null;
@@ -2506,6 +2912,7 @@ const phase6Mode = ((): string | null => {
   const sp = new URLSearchParams(location.search);
   const pv = sp.get('preview') ?? '';
   if (['crater', 'eruption', 'grandforge', 'hats'].includes(pv)) return pv;
+  if (['minimap', 'invite', 'playercard'].includes(pv) || (!pv && ['party', 'leaderboard'].includes(sp.get('panel') ?? ''))) return 'social';
   return sp.get('panel') === 'embers' && !pv ? 'embers' : null;
 })();
 const devMode = import.meta.env.DEV
@@ -2531,6 +2938,8 @@ if (devMode !== null) {
     showcase = createHatsPreview();
   } else if (devMode === 'embers') {
     showcase = createEmberPanelPreview();
+  } else if (devMode === 'social') {
+    showcase = createSocialPreview(q);
   } else if (devMode === 'weapons') {
     showcase = createWeaponsPreview(q);
   } else if (devMode === 'ride') {

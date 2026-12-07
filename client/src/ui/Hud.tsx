@@ -12,6 +12,8 @@ import { EmberPanel } from './EmberPanel';
 import { EndgameLayer, defaultEndgame, type EndgameHud } from './Endgame';
 import { showEmberButton } from '../logic/endgame';
 import endStyles from './Endgame.module.css';
+import { InvitePopups, LeaderboardPanel, PartyPanel, PlayerCard, SocialColumn, defaultSocial, type SocialActions, type SocialHud } from './Social';
+import socialStyles from './Social.module.css';
 import { WeaponBar, type RideInfo, type WeaponHud } from './WeaponBar';
 import type { GoalLine, TravelCard } from '../logic/world';
 import dinoStyles from './Dino.module.css';
@@ -44,7 +46,7 @@ export function defaultCombat(): CombatHud {
   return { hp: 100, maxHp: 100, squadPower: 0, strength: 1, squad: [], inMine: false, pvp: 'safe', vignette: 0, boss: null, ko: null };
 }
 
-export type PanelId = 'none' | 'lab' | 'dex' | 'squad' | 'travel' | 'embers';
+export type PanelId = 'none' | 'lab' | 'dex' | 'squad' | 'travel' | 'embers' | 'party' | 'leaderboard';
 
 export interface HudState {
   status: ConnectionStatus;
@@ -74,9 +76,12 @@ export interface HudState {
   ride: { saddles: boolean; onSurface: boolean; mount: string };
   /** Phase 6: eruption banner, Embers, income, popups. Optional so older HUD literals keep working. */
   eg?: EndgameHud;
+  /** Phase 6 wave 2: parties, minimap, leaderboards. */
+  social?: SocialHud;
 }
 
 export interface HudActions {
+  socialActions?: SocialActions;
   onBuyEmber(id: string): void;
   onSetHat(id: string): void;
   onReforgeConfirm(): void;
@@ -134,8 +139,9 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
   retrying: 'Disconnected – retrying',
 };
 
-export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, combat, banner, place, goal, travel, weapons, ride, eg: egIn, onBuyEmber, onSetHat, onReforgeConfirm, onReforgeCancel, onWelcomeClose, onLogout, onPanel, onSaveSquad, onRevive, onCraft, onSail, onEquip, onBomb, onRide }: HudState & HudActions) {
+export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, combat, banner, place, goal, travel, weapons, ride, eg: egIn, social: socialIn, socialActions, onBuyEmber, onSetHat, onReforgeConfirm, onReforgeCancel, onWelcomeClose, onLogout, onPanel, onSaveSquad, onRevive, onCraft, onSail, onEquip, onBomb, onRide }: HudState & HudActions) {
   const eg = egIn ?? defaultEndgame();
+  const social = socialIn ?? defaultSocial();
   const rideInfo: RideInfo = { ...ride, onRide };
   const bonus = Math.round((powerIncomeMultiplier(power) - 1) * 100);
   return (
@@ -252,6 +258,16 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
       {panel === 'travel' && <TravelPanel cards={travel} onSail={onSail} onClose={() => onPanel('none')} />}
       {panel === 'dex' && <DexBook dinos={dinos} fossils={fossils} found={eg.found} ride={rideInfo} onClose={() => onPanel('none')} />}
       {panel === 'embers' && <EmberPanel embers={eg.embers} embersEarned={eg.embersEarned} emberItems={eg.emberItems} found={eg.found} hat={eg.hat} onBuy={onBuyEmber} onHat={onSetHat} onClose={() => onPanel('none')} />}
+      {socialActions && <SocialColumn social={social} panel={panel} actions={socialActions} onPanel={onPanel} />}
+      {socialActions && <InvitePopups invites={social.invites} leavesParty={social.leavesParty} onRespond={socialActions.onRespond} />}
+      {socialActions && social.card && <PlayerCard card={social.card} onInvite={socialActions.onInvite} onClose={socialActions.onCloseCard} />}
+      {social.tagHint && !social.card && (
+        <div class={socialStyles.hover} style={{ left: `${social.tagHint.x}px`, top: `${social.tagHint.y}px` }}>
+          {social.tagHint.text}
+        </div>
+      )}
+      {socialActions && panel === 'party' && <PartyPanel social={social} onInvite={socialActions.onInvite} onLeave={socialActions.onLeaveParty} onClose={() => onPanel('none')} />}
+      {socialActions && panel === 'leaderboard' && <LeaderboardPanel social={social} onBoard={socialActions.onBoard} onClose={() => onPanel('none')} />}
       <EndgameLayer eg={eg} onReforgeConfirm={onReforgeConfirm} onReforgeCancel={onReforgeCancel} onWelcomeClose={onWelcomeClose} />
       <WeaponBar weapons={weapons} onEquip={onEquip} onBomb={onBomb} />
       {combat.pvp === 'pvp' && <div class={combatStyles.edge} />}

@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { SaveData } from '@qztycoon/shared';
 import { sanitizeSave, type SaveStore } from '../saves/saveStore.js';
+import { mapLeaderboardRow, type LeaderboardRow } from '../systems/leaderboards.js';
 
 export interface AccountRecord {
   id: string;
@@ -30,6 +31,8 @@ export interface AccountStore extends SaveStore {
   updateSessionExpiry(tokenHash: string, expiresAt: number): Promise<void>;
   deleteSession(tokenHash: string): Promise<void>;
   deleteSessionsForAccount(accountId: string): Promise<void>;
+  /** Every account's leaderboard inputs (accounts with a save only). */
+  leaderboardRows(): Promise<LeaderboardRow[]>;
   close(): Promise<void>;
 }
 
@@ -92,6 +95,32 @@ export class MemoryStore implements AccountStore {
 
   async save(accountId: string, data: SaveData): Promise<void> {
     this.saves.set(accountId, JSON.stringify(data));
+  }
+
+  async leaderboardRows(): Promise<LeaderboardRow[]> {
+    const rows: LeaderboardRow[] = [];
+    for (const [accountId, raw] of this.saves) {
+      const acc = this.accounts.get(accountId);
+      if (!acc) continue;
+      // Same fields the Postgres query reads, straight from the stored JSON.
+      const d = JSON.parse(raw) as Record<string, any>;
+      const week = d.week && typeof d.week === 'object' ? d.week : {};
+      rows.push(
+        mapLeaderboardRow({
+          account_id: accountId,
+          name: acc.name,
+          power: d.power,
+          best_net_worth: d.bestNetWorth,
+          earned: d.earned,
+          species: Array.isArray(d.found) ? d.found.length : 0,
+          week_id: week.id,
+          week_power: week.power,
+          week_species: week.species,
+          week_earned: week.earned,
+        }),
+      );
+    }
+    return rows;
   }
 
   async close(): Promise<void> {}

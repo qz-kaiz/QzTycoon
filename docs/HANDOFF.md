@@ -142,7 +142,26 @@ Client: `world/crater.ts`, `world/crack.ts`, `world/eruptionFx.ts`, `world/machi
 `?preview=eruption&phase=warning|open`, `?preview=grandforge[&reforge=1]`, `?preview=hats`,
 `?panel=embers`. Playtest server: `POST 127.0.0.1:2599/eruption {"phase": "open"}` jumps the volcano,
 `/grant` also takes `embers`, `emberItems`, `found` ('all' or island ids), `hat`, `vault`.
-Part 2 (parties, leaderboards, minimap) follows.
+
+## Phase 6 status: parties, minimap, leaderboards (part 2)
+Parties (`shared/src/social.ts`, server `systems/parties.ts` `PartyBook`): up to `PARTY_MAX` 4, invites
+last 60 s (`C2S.PARTY_INVITE`/`PARTY_RESPOND`/`PARTY_LEAVE`, `S2C.PARTY_INVITE`), state `player.party`
+(shared id, '' = none, not saved; leaving the room leaves the party, a party of one disbands).
+`canHitPlayer` refuses same-party hits (`attack_party`) for melee, bombs and squad dinos. Monster cash
+is split with `splitCash` among members in the region within `PARTY_SHARE_RANGE` (separate fossil
+rolls); a beaten wild dino is tamed by every member of the pool that did the most damage. A party
+member's boat trip takes along members at the same dock who already have the ticket (`party_sailed`).
+Leaderboards (`systems/leaderboards.ts`, `AccountStore.leaderboardRows`): Total Power, Richest (best
+net worth; weekly = cash earned) and Species Found, all-time and weekly (gains since the ISO week
+began), top 50 plus your own row, cached 30 s per process, `C2S.LEADERBOARD` at most 1/s. Client:
+`logic/social.ts`, `ui/Social.tsx` (player card from clicking a name tag, party panel P, invite
+popups, party list), `ui/Minimap.tsx` (M; party members only), leaderboards panel L. Previews:
+`?panel=party`, `?panel=leaderboard`, `?preview=minimap&region=<id>`, `?preview=invite`,
+`?preview=playercard`. Dev hook: `party`, `invites`, `leaderboards`, `minimap`, `players`,
+`nameTagScreen(id)`, `card`. A three-player headless playtest passed: name-tag invite, panel invite,
+eruption rush through the crack, Magma Core, no friendly fire, crater seal, shared slime cash, boat
+together, leaderboards, leave, disconnect. The Postgres leaderboard query has not been run
+against the real database.
 
 ## Headless playtest recipe
 `npm run dev`; register with `POST /auth/register` (Origin http://localhost:5173), put the token in
