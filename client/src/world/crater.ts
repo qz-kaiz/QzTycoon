@@ -5,8 +5,8 @@ import { glowTexture, lavaTexture, rng, type Mine } from './mine';
 
 const WALL_H = 20;
 const HOT = 0xffb347;
-const BASALT = 0x2a1e24;
-const BASALT_LIGHT = 0x4a2f33;
+const BASALT = 0x2f2630;
+const BASALT_LIGHT = 0x50384a;
 const FLOW: readonly [string, string, string] = ['#ff3d00', '#ffc04d', '#8a1204'];
 
 /**
@@ -34,15 +34,15 @@ export function createCrater(): Mine {
   const col = new THREE.Color();
 
   // ---- Lights: warm red from the middle and a lantern that follows the player
-  const hemi = new THREE.HemisphereLight(0xffb090, 0x40100c, 1.7);
-  const centerGlow = new THREE.PointLight(0xff4a14, 260, 60, 1.3);
+  const hemi = new THREE.HemisphereLight(0xffe0cc, 0x2a1418, 1.25);
+  const centerGlow = new THREE.PointLight(0xff5a1c, 150, 60, 1.3);
   centerGlow.position.set(0, 8, 0);
-  const lantern = new THREE.PointLight(0xffa060, 90, 30, 1.4);
+  const lantern = new THREE.PointLight(0xffb888, 60, 30, 1.4);
   lantern.position.set(0, 3, -15);
   group.add(hemi, centerGlow, lantern);
 
   // ---- Floor: a thick disc, varied tiles and glowing radial cracks
-  const floor = new THREE.Mesh(track(new THREE.CylinderGeometry(CRATER_RADIUS + 3, CRATER_RADIUS + 3, 1, 28)), track(new THREE.MeshStandardMaterial({ color: 0x2a1c22, flatShading: true, roughness: 1 })));
+  const floor = new THREE.Mesh(track(new THREE.CylinderGeometry(CRATER_RADIUS + 3, CRATER_RADIUS + 3, 1, 28)), track(new THREE.MeshStandardMaterial({ color: 0x262230, flatShading: true, roughness: 1 })));
   floor.position.y = -0.5;
   floor.receiveShadow = true;
   group.add(floor);
@@ -55,12 +55,12 @@ export function createCrater(): Mine {
     p.set(Math.cos(a) * r, 0.04 + rand() * 0.04, Math.sin(a) * r);
     q.setFromEuler(e.set(0, rand() * 3, 0));
     tiles.setMatrixAt(i, m.compose(p, q, s.set(k, 1, k)));
-    tiles.setColorAt(i, col.setHex(0x4a3640).lerp(new THREE.Color(0x2c1f27), rand()));
+    tiles.setColorAt(i, col.setHex(0x4c4256).lerp(new THREE.Color(0x2c2634), rand()));
   }
   group.add(tiles);
   const crackMat = track(new THREE.MeshBasicMaterial({ color: HOT }));
-  const CRACKS = 70;
-  const cracks = new THREE.InstancedMesh(track(new THREE.BoxGeometry(1, 0.05, 0.14)), crackMat, CRACKS);
+  const CRACKS = 55;
+  const cracks = new THREE.InstancedMesh(track(new THREE.BoxGeometry(1, 0.05, 0.09)), crackMat, CRACKS);
   for (let i = 0; i < CRACKS; i++) {
     const a = rand() * Math.PI * 2;
     const r = 5 + rand() * (CRATER_RADIUS - 8);
@@ -101,7 +101,7 @@ export function createCrater(): Mine {
 
   // ---- Magma pillar in the middle (radius 4) with lava running down it
   const PILLAR_H = 14;
-  const pillarRock = new THREE.Mesh(track(new THREE.CylinderGeometry(3.0, 4.3, PILLAR_H, 9)), track(new THREE.MeshStandardMaterial({ color: 0x3a2630, flatShading: true, roughness: 1 })));
+  const pillarRock = new THREE.Mesh(track(new THREE.CylinderGeometry(3.8, 3.8, PILLAR_H, 10)), track(new THREE.MeshStandardMaterial({ color: 0x5a4458, flatShading: true, roughness: 1 })));
   pillarRock.position.y = PILLAR_H / 2;
   pillarRock.castShadow = true;
   group.add(pillarRock);
@@ -110,14 +110,12 @@ export function createCrater(): Mine {
     const a = (i / FLOWS) * Math.PI * 2 + 0.3;
     const w = 0.7 + rand() * 0.5;
     const strip = new THREE.Mesh(track(new THREE.BoxGeometry(w, PILLAR_H * 0.95, 0.35)), flowMat);
-    const rr = 3.65;
+    const rr = 3.82;
     strip.position.set(Math.cos(a) * rr, PILLAR_H / 2, Math.sin(a) * rr);
     strip.rotation.y = -a + Math.PI / 2;
-    strip.rotation.z = Math.cos(a) * 0.14;
-    strip.rotation.x = Math.sin(a) * 0.14;
     group.add(strip);
   }
-  const topGlow = new THREE.Mesh(track(new THREE.CylinderGeometry(3.1, 3.1, 0.5, 9)), poolMat);
+  const topGlow = new THREE.Mesh(track(new THREE.CylinderGeometry(3.85, 3.85, 0.5, 10)), poolMat);
   topGlow.position.y = PILLAR_H + 0.1;
   group.add(topGlow);
   // Splash ring of lava where the flow meets the floor.
@@ -138,7 +136,7 @@ export function createCrater(): Mine {
     rim.rotation.x = Math.PI / 2;
     rim.position.set(o.x, 0.14, o.z);
     group.add(rim);
-    const l = new THREE.PointLight(0xff5a1a, 30, 12, 1.6);
+    const l = new THREE.PointLight(0xff5a1a, 18, 12, 1.6);
     l.position.set(o.x, 1.6, o.z);
     group.add(l);
   }
@@ -163,7 +161,7 @@ export function createCrater(): Mine {
     fall.position.set(Math.cos(a) * rr, (WALL_H - 1) / 2 + 0.2, Math.sin(a) * rr);
     fall.lookAt(0, fall.position.y, 0);
     group.add(fall);
-    const gl = new THREE.PointLight(0xff4a14, 40, 18, 1.6);
+    const gl = new THREE.PointLight(0xff4a14, 22, 18, 1.6);
     gl.position.set(Math.cos(a) * (rr - 3), 4, Math.sin(a) * (rr - 3));
     group.add(gl);
   }
@@ -231,7 +229,7 @@ export function createCrater(): Mine {
       const pulse = Math.sin(time * 1.9);
       flowMat.emissiveIntensity = 1.15 + pulse * 0.2;
       poolMat.emissiveIntensity = 1.2 + Math.sin(time * 1.5) * 0.2;
-      centerGlow.intensity = 240 + Math.sin(time * 2.3) * 40;
+      centerGlow.intensity = 140 + Math.sin(time * 2.3) * 25;
       crackMat.color.setHex(HOT).multiplyScalar(0.75 + Math.sin(time * 3) * 0.25);
       shaftMat.opacity = 0.28 + Math.sin(time * 2) * 0.08;
       chevrons.forEach((c, i) => {

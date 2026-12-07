@@ -2302,11 +2302,195 @@ function createRidePreview(q: URLSearchParams): Showcase {
   };
 }
 
+
+// ---------- Phase 6 dev previews (no server): crater, eruption, grandforge, hats, ember panel ----------
+/** A HUD with fake numbers for the Phase 6 previews. */
+function previewHud(region: RegionId, extra: Partial<HudState> = {}): HudState {
+  return { status: 'connected', playerCount: 3, name: 'Tester', plot: 0, toasts: [], cash: 4_250_000_000, carried: { magma_core: 3, gold: 6 }, mined: {}, capacity: 20, power: 8800, boneDust: 175, dinos: {}, fossils: {}, panel: 'none', combat: { ...combatHud, inMine: isMineRegion(region) }, banner: null, place: placeChip(region), goal: null, travel: [], weapons: defaultWeaponHud(), ride: { saddles: false, onSurface: true, mount: '' }, ...extra };
+}
+/** Fake eruption state: `endsInMs` left of `phase`, anchored to the local clock. */
+function fakeEruption(phase: EruptionPhase, endsInMs: number, cycle = 7): void {
+  eruptionClock.update(phase, 1_000_000 + endsInMs, 1_000_000, cycle, performance.now());
+}
+
+/** ?preview=crater[&view=pillar|exit|pool]: the Crater Depths with a dwarf circling the magma pillar, Magma Core rocks pulsing. */
+function createCraterPreview(q: URLSearchParams): Showcase {
+  devPreview = true;
+  applyRegion('crater');
+  fakeEruption('open', 151_000);
+  const dwarf = new PlayerView('Tester', 0x44aaff, false);
+  dwarf.setPickaxe(5);
+  scene.add(dwarf.root);
+  hud = previewHud('crater', { eg: { ...defaultEndgame(), banner: eruptionBanner('open', 151_000, true), income: incomeBreakdown(8800, [], 0, []) } });
+  const view = q.get('view') ?? 'pillar';
+  let a = Number(q.get('a') ?? 0);
+  followCam.distance = 14;
+  followCam.pitch = Number(q.get('pitch') ?? 0.5);
+  followCam.snapTo(previewPos.set(CRATER_ORIGIN.x, 0, CRATER_ORIGIN.z - 8.5));
+  return {
+    rigs: [],
+    names: [],
+    update: (dt, _t, cam) => {
+      a += dt * 0.3;
+      const r = 8.5;
+      previewPos.set(CRATER_ORIGIN.x + Math.cos(a) * r, 0, CRATER_ORIGIN.z + Math.sin(a) * r);
+      previewRot = Math.atan2(-Math.sin(a), Math.cos(a));
+      dwarf.setPose(previewPos.x, 0, previewPos.z, previewRot);
+      dwarf.update(dt, 6, false);
+      if (view === 'exit') {
+        cam.position.set(CRATER_ORIGIN.x + 4, 4.5, CRATER_ORIGIN.z - 11);
+        cam.lookAt(CRATER_ORIGIN.x, 3.2, CRATER_ORIGIN.z - 23.5);
+      } else if (view === 'overview') {
+        cam.position.set(CRATER_ORIGIN.x + 6, 24, CRATER_ORIGIN.z - 30);
+        cam.lookAt(CRATER_ORIGIN.x, 2, CRATER_ORIGIN.z);
+      } else {
+        followCam.yaw = Math.PI / 2 - a;
+        followCam.update(dt, previewPos);
+      }
+    },
+  };
+}
+
+/** ?preview=eruption&phase=warning|open[&view=ground]: Volcano Island with the banner, smoke, fountain and lava rain. */
+function createEruptionPreview(q: URLSearchParams): Showcase {
+  devPreview = true;
+  applyRegion('volcano');
+  const phase: EruptionPhase = q.get('phase') === 'warning' ? 'warning' : q.get('phase') === 'calm' ? 'calm' : 'open';
+  fakeEruption(phase, phase === 'warning' ? 47_000 : phase === 'calm' ? 14 * 60_000 : 151_000, Number(q.get('cycle') ?? 7));
+  const dwarf = new PlayerView('Tester', 0x44aaff, false);
+  dwarf.setPickaxe(4);
+  scene.add(dwarf.root);
+  previewPos.set(24, 0, 20);
+  previewRot = 2.4;
+  dwarf.setPose(previewPos.x, 0, previewPos.z, previewRot);
+  hud = previewHud('volcano', { plot: -1 });
+  followCam.colliders = [];
+  const view = q.get('view') ?? 'orbit';
+  return {
+    rigs: [],
+    names: [],
+    update: (dt, t, cam) => {
+      dwarf.update(dt, 0, false);
+      // Keep the clock fed like state patches would.
+      if (view === 'ground') {
+        cam.position.set(30, 3.5, 30);
+        cam.lookAt(0, 12, 0);
+      } else {
+        const a = 0.7 + t * 0.05;
+        cam.position.set(Math.sin(a) * 62, 26, Math.cos(a) * 62);
+        cam.lookAt(0, 15, 0);
+      }
+    },
+  };
+}
+
+/** ?preview=grandforge[&reforge=1]: a late-game plot with the Grand Forge; `reforge=1` shows the Reforge card and dialog. */
+function createGrandForgePreview(q: URLSearchParams): Showcase {
+  devPreview = true;
+  applyRegion('volcano');
+  const owned = UPGRADES.map((u) => u.id);
+  const view = plotViews[0]!;
+  plotOwner[0] = 'dev';
+  plotOwned[0] = new Set(owned);
+  myPlot = 0;
+  myOwned = new Set(owned);
+  myCash = 2_500_000_000;
+  plotVault[0] = 1_200_000_000;
+  myIslands = ['jungle', 'swamp'];
+  view.setState({ index: 0, ownerId: 'dev', ownerName: 'Tester', ownerColor: 0x44aaff, reserved: false, owned, vault: 1_200_000_000, furnace: new Map() });
+  view.stations.setIslands(myIslands);
+  view.stations.setEmberItems(q.get('items') === '0' ? [] : ['ember_anvil', 'ember_bellows']);
+  view.refresh();
+  hud = previewHud('volcano', { plot: 0, cash: myCash, eg: { ...defaultEndgame(), hasForge: true, embers: 22, embersEarned: 31, emberItems: ['ember_anvil', 'ember_bellows'], income: incomeBreakdown(8800, [], 31, ['ember_anvil']) } });
+  const wantReforge = q.get('reforge') === '1';
+  if (wantReforge) {
+    previewHover = view.stations.reforgeButton;
+    const n = reforgeEstimate(myCash, plotVault[0]!, myOwned);
+    hud.eg = { ...hud.eg!, confirm: n };
+    eg = hud.eg;
+  }
+  const pos = new THREE.Vector3();
+  const look = new THREE.Vector3();
+  followCam.colliders = [];
+  return {
+    rigs: [],
+    names: [],
+    update: (_dt, t, cam) => {
+      view.group.localToWorld(pos.set(7 + Math.sin(t * 0.2) * 2, 6.5, -17));
+      cam.position.copy(pos);
+      view.group.localToWorld(look.set(0, 4.2, -2.6));
+      cam.lookAt(look);
+    },
+  };
+}
+
+/** ?preview=hats: a row of dwarfs wearing every hat (plain cap first), with name-tag badges on some. */
+function createHatsPreview(): Showcase {
+  devPreview = true;
+  const g = previewGround();
+  const side = { x: -g.out.z, z: g.out.x };
+  const at = (u: number, v: number) => ({ x: g.x + side.x * u + g.out.x * v, z: g.z + side.z * u + g.out.z * v });
+  const hats = ['', 'lava_helm', 'leaf_crown', 'mushroom_cap', 'golden_helm', 'ember_crown'];
+  const badgeSets: Record<number, number[]> = { 2: [0x3ec46d], 4: [0xff6a1a, 0x3ec46d, 0xb86bff] };
+  const face = Math.atan2(g.out.x, g.out.z);
+  const dwarfs = hats.map((h, i) => {
+    const d = new PlayerView(h ? h.replace('_', ' ') : 'plain cap', [0x44aaff, 0xee6644, 0x55cc77, 0xc977ff, 0xffc83d, 0xff7a3a][i]!, true);
+    d.setPickaxe(2);
+    d.setHat(h);
+    d.setBadges(badgeSets[i] ?? []);
+    scene.add(d.root);
+    const p = at((i - 2.5) * 2.6, 0);
+    d.setPose(p.x, 0, p.z, face + Math.sin(i) * 0.25);
+    return d;
+  });
+  hud = previewHud('volcano');
+  followCam.colliders = [];
+  const closeUp = new URLSearchParams(location.search).get('view') === 'close';
+  return {
+    rigs: [],
+    names: [],
+    update: (dt, _t, cam) => {
+      for (const d of dwarfs) d.update(dt, 0, false);
+      const c = closeUp ? at(1.5, 5) : at(0, 9);
+      cam.position.set(c.x, closeUp ? 2.6 : 2.4, c.z);
+      const t = closeUp ? at(1.5, 0) : at(0, 0);
+      cam.lookAt(t.x, closeUp ? 2.0 : 1.7, t.z);
+    },
+  };
+}
+
+/** ?panel=embers: the Ember shop open over a slow island orbit, with fake Embers and a few hats unlocked. */
+function createEmberPanelPreview(): Showcase {
+  devPreview = true;
+  applyRegion('volcano');
+  const found = [...speciesOfIsland('jungle')];
+  hud = previewHud('volcano', { panel: 'embers', eg: { ...defaultEndgame(), hasForge: true, embers: 22, embersEarned: 31, emberItems: ['ember_bellows', 'golden_helm'], found, hat: 'leaf_crown', income: incomeBreakdown(8800, found, 31, ['ember_bellows']) } });
+  eg = hud.eg!;
+  panel = 'embers';
+  let a = 0;
+  return {
+    rigs: [],
+    names: [],
+    update: (dt, _t, cam) => {
+      a += dt * 0.1;
+      cam.position.set(Math.sin(a) * 75, 38, Math.cos(a) * 75);
+      cam.lookAt(0, 4, 0);
+    },
+  };
+}
+
 // Dev-only art review (no login or server needed). See dev/showcase.ts:
 //   ?dinos=all|every|<body>  models   ?dinos=herd  a roaming plot   ?dinos=dex|lab|hud  the UI with fake data
 let showcase: Showcase | null = null;
+const phase6Mode = ((): string | null => {
+  const sp = new URLSearchParams(location.search);
+  const pv = sp.get('preview') ?? '';
+  if (['crater', 'eruption', 'grandforge', 'hats'].includes(pv)) return pv;
+  return sp.get('panel') === 'embers' && !pv ? 'embers' : null;
+})();
 const devMode = import.meta.env.DEV
   ? (new URLSearchParams(location.search).get('dinos') ??
+      phase6Mode ??
       (['jungle', 'swamp', 'volcano'].includes(new URLSearchParams(location.search).get('preview') ?? '') || new URLSearchParams(location.search).get('panel') === 'travel'
         ? 'surface'
         : new URLSearchParams(location.search).get('preview') === 'mine'
@@ -2317,7 +2501,17 @@ const devMode = import.meta.env.DEV
   : null;
 if (devMode !== null) {
   const q = new URLSearchParams(location.search);
-  if (devMode === 'weapons') {
+  if (devMode === 'crater') {
+    showcase = createCraterPreview(q);
+  } else if (devMode === 'eruption') {
+    showcase = createEruptionPreview(q);
+  } else if (devMode === 'grandforge') {
+    showcase = createGrandForgePreview(q);
+  } else if (devMode === 'hats') {
+    showcase = createHatsPreview();
+  } else if (devMode === 'embers') {
+    showcase = createEmberPanelPreview();
+  } else if (devMode === 'weapons') {
     showcase = createWeaponsPreview(q);
   } else if (devMode === 'ride') {
     showcase = createRidePreview(q);

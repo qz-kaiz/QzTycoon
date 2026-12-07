@@ -183,6 +183,8 @@ export class RockField {
     if (ore === 'amber' && k === 2) return this.col.setHex(FOSSIL);
     this.col.setHex(ORES[ore].color);
     // Glowing crystals read brighter and a touch paler than the ore swatch.
+    // Magma Core stays a deep red-orange (the pulsing emissive does the glowing).
+    if (ore === 'magma_core') return this.col.setHex(0xe03d00);
     if (lookOf(ore).crystal === 'glow') this.col.lerp(WHITEISH, ore === 'sunstone' ? 0.1 : 0.22);
     return this.col;
   }
