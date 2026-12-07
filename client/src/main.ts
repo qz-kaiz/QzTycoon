@@ -1994,7 +1994,8 @@ const socialActions: SocialActions = {
   onCloseCard: closeCard,
   onBoard: (board, period, force) => {
     boardGate.request(board, period, performance.now(), force);
-    syncSocial(true);
+    // Called from an effect while the panel renders: update the HUD on the next tick.
+    setTimeout(() => syncSocial(true), 0);
   },
   getMinimap: minimapFrame,
 };
