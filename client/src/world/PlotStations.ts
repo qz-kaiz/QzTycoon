@@ -13,7 +13,9 @@ import {
   PLOT_BUTTON_HEIGHT,
   VAULT_THEFT_SHARE,
   BOMB_PRICE,
+  hasGrandForge,
 } from '@qztycoon/shared';
+import { reforgeCardBody, reforgeEstimate } from '../logic/endgame';
 import { bombButtonView } from '../logic/weapons';
 import { MAX_INGOTS, describeCarried, carriedTotal, ingotPileCount, pileOre, pileSlot, upgradeButtonView, type OreCounts } from '../logic/econ';
 import { boxGeo, C, mat, toGhost } from './blocks';
@@ -31,6 +33,8 @@ export interface StationsContext {
   collect(): void;
   buy(id: string): void;
   openLab(): void;
+  /** Phase 6: the Reforge button was pressed (opens the confirm dialog). */
+  askReforge(): void;
   /** Steal from this plot's vault (other players' plots without borders). */
   steal(plot: number): void;
   /** The local player may attempt a theft right now (alive, on the surface). */
@@ -74,6 +78,7 @@ const BUTTON_HEIGHTS: Record<string, number> = {
   dropper_obsidian: 6.3,
   dropper_ruby: 6.7,
   borders: 3.4,
+  grand_forge: 12.6,
 };
 const BUTTON_SIZE = 0.8;
 const MAX_BLOCKS = 48;
@@ -115,6 +120,10 @@ export class PlotStations {
   private readonly labBtn: HoverButton;
   private readonly stealBtn: HoverButton;
   private readonly bombBtn: HoverButton;
+  private readonly reforgeBtn: HoverButton;
+  private reforgeAdded = false;
+  private readonly reforgeSpot = new THREE.Group();
+  private emberItems: ReadonlySet<string> = new Set();
   private bombAdded = false;
   private readonly bombSpot = new THREE.Group();
   private stealAdded = false;
@@ -196,6 +205,19 @@ export class PlotStations {
       size: BUTTON_SIZE,
       keepIconWhenLocked: true,
     });
+    this.reforgeBtn = new HoverButton({
+      icon: '🔥',
+      label: 'REFORGE',
+      info: () => this.reforgeInfo(),
+      onActivate: () => this.ctx.askReforge(),
+      size: 1.15,
+      keepIconWhenLocked: true,
+    });
+    const gf = PLOT_SLOTS.grand_forge!;
+    this.reforgeSpot.position.set(gf.x, 0, gf.z);
+    this.reforgeSpot.add(this.reforgeBtn.root);
+    this.reforgeBtn.root.visible = false;
+    group.add(this.reforgeSpot);
     const rack = PLOT_SLOTS.weapon_rack!;
     this.bombSpot.position.set(rack.x - 2.4, 0, rack.z);
     this.bombSpot.add(this.bombBtn.root);
@@ -213,6 +235,30 @@ export class PlotStations {
     this.collectSpot.add(this.collectBtn.root);
     group.add(this.depositSpot, this.collectSpot, this.labSpot);
     this.depositBtn.root.visible = this.collectBtn.root.visible = this.labBtn.root.visible = false;
+  }
+
+  private reforgeInfo(): ButtonInfo {
+    const st = this.ctx.stats();
+    const n = reforgeEstimate(st.cash, this.vaultValue, this.owned);
+    return { title: 'Reforge', body: reforgeCardBody(n), action: 'Click or press E to Reforge', state: 'ready' };
+  }
+
+  /** The owner's Ember shop items changed: show or hide the Ember Anvil and Bellows. */
+  setEmberItems(items: readonly string[]): void {
+    const next = new Set(items.filter((i) => i === 'ember_anvil' || i === 'ember_bellows'));
+    if (next.size === this.emberItems.size && [...next].every((i) => this.emberItems.has(i))) return;
+    this.emberItems = next;
+    if (this.claimed) this.syncSlots(this.initialised);
+  }
+
+  /** The Reforge button (for previews). */
+  get reforgeButton(): HoverButton {
+    return this.reforgeBtn;
+  }
+
+  /** World position of the Grand Forge (for the Reforge burst). */
+  forgeWorld(out: THREE.Vector3): THREE.Vector3 {
+    return this.slotWorld('grand_forge', 2.5, out);
   }
 
   private depositInfo(): ButtonInfo {
@@ -327,11 +373,19 @@ export class PlotStations {
   }
 
   private syncSlots(animate: boolean): void {
+    const have = this.emberItems.size ? new Set([...this.owned, ...this.emberItems]) : this.owned;
     for (const slot of Object.keys(PLOT_SLOTS)) {
       if (slot === 'vault') continue;
-      const id = slotModelId(slot, this.owned);
+      const id = slotModelId(slot, have);
       const cur = this.slots.get(slot);
-      if (!id) continue;
+      if (!id) {
+        // The owned list can shrink (Reforge): take the machine away.
+        if (cur) {
+          this.removeEntry(cur);
+          this.slots.delete(slot);
+        }
+        continue;
+      }
       if (cur?.id === id) continue;
       const model = buildModelFor(id);
       if (!model) continue;
@@ -391,6 +445,16 @@ export class PlotStations {
     } else if (!steal && this.stealAdded) {
       this.ctx.removeButton(this.stealBtn);
       this.stealAdded = false;
+    }
+    const showReforge = mine && hasGrandForge(this.owned);
+    this.reforgeBtn.root.visible = showReforge;
+    this.reforgeBtn.enabled = showReforge;
+    if (showReforge && !this.reforgeAdded) {
+      this.ctx.addButton(this.reforgeBtn);
+      this.reforgeAdded = true;
+    } else if (!showReforge && this.reforgeAdded) {
+      this.ctx.removeButton(this.reforgeBtn);
+      this.reforgeAdded = false;
     }
     const showBomb = mine && this.owned.has('war_hammer');
     this.bombBtn.root.visible = showBomb;
@@ -505,6 +569,7 @@ export class PlotStations {
     this.depositBtn.update(dt, time, camera, 2.5);
     this.collectBtn.update(dt, time, camera, 2.5);
     this.labBtn.update(dt, time, camera, BUTTON_HEIGHTS.fossil_lab!);
+    if (this.reforgeBtn.root.visible) this.reforgeBtn.update(dt, time, camera, BUTTON_HEIGHTS.grand_forge!);
     if (this.bombBtn.root.visible) {
       const v = this.bombView();
       this.bombBtn.setState(v.state, v.label);
@@ -522,6 +587,10 @@ export class PlotStations {
   }
 
   private updateBlocks(dt: number): void {
+    if (!this.owned.has('conveyor') && this.blockCount > 0) {
+      this.blockCount = 0;
+      this.dropTimers.clear();
+    }
     if (this.owned.has('conveyor')) {
       for (const id of this.owned) {
         const def = UPGRADE_BY_ID.get(id);
@@ -582,6 +651,8 @@ export class PlotStations {
     this.upgradeBtns.clear();
     if (this.stealAdded) this.ctx.removeButton(this.stealBtn);
     if (this.bombAdded) this.ctx.removeButton(this.bombBtn);
+    if (this.reforgeAdded) this.ctx.removeButton(this.reforgeBtn);
+    this.reforgeBtn.dispose();
     this.bombBtn.dispose();
     this.stealBtn.dispose();
     this.depositBtn.dispose();

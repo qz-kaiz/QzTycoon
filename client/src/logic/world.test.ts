@@ -17,16 +17,17 @@ describe('groupVisibility', () => {
   it('shows exactly one place per region', () => {
     for (const r of REGION_IDS) {
       const v = groupVisibility(r);
-      expect((v.surface ? 1 : 0) + (v.mine ? 1 : 0)).toBe(1);
-      expect(v.mine !== null).toBe(REGIONS[r].kind === 'mine');
+      expect((v.surface ? 1 : 0) + (v.mine ? 1 : 0) + (v.crater ? 1 : 0)).toBe(1);
+      expect(v.mine !== null || v.crater).toBe(REGIONS[r].kind === 'mine');
     }
   });
   it('only Volcano Island has plots and the dino shop', () => {
-    expect(groupVisibility('volcano')).toEqual({ surface: 'volcano', mine: null, plots: true, shop: true });
-    expect(groupVisibility('jungle')).toEqual({ surface: 'jungle', mine: null, plots: false, shop: false });
-    expect(groupVisibility('swamp_mine')).toEqual({ surface: null, mine: 'swamp', plots: false, shop: false });
+    expect(groupVisibility('volcano')).toEqual({ surface: 'volcano', mine: null, crater: false, plots: true, shop: true });
+    expect(groupVisibility('jungle')).toEqual({ surface: 'jungle', mine: null, crater: false, plots: false, shop: false });
+    expect(groupVisibility('swamp_mine')).toEqual({ surface: null, mine: 'swamp', crater: false, plots: false, shop: false });
     expect(groupVisibility('jungle_mine').mine).toBe('jungle');
     expect(groupVisibility('volcano_mine').plots).toBe(false);
+    expect(groupVisibility('crater')).toEqual({ surface: null, mine: null, crater: true, plots: false, shop: false });
   });
 });
 

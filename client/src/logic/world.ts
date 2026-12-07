@@ -22,6 +22,8 @@ export interface GroupVisibility {
   surface: IslandId | null;
   /** The mine group to show, or null. */
   mine: IslandId | null;
+  /** The Crater Depths (Phase 6) are their own place: not a surface and not one of the island mines. */
+  crater: boolean;
   /** Plots and the dino shop only exist on Volcano Island. */
   plots: boolean;
   shop: boolean;
@@ -29,10 +31,11 @@ export interface GroupVisibility {
 
 /** Exactly one island surface or one mine is drawn; everything else is hidden. */
 export function groupVisibility(region: RegionId | string): GroupVisibility {
-  if (!isRegionId(region)) return { surface: 'volcano', mine: null, plots: true, shop: true };
+  if (!isRegionId(region)) return { surface: 'volcano', mine: null, crater: false, plots: true, shop: true };
+  if (region === 'crater') return { surface: null, mine: null, crater: true, plots: false, shop: false };
   const def = REGIONS[region];
-  if (def.kind === 'mine') return { surface: null, mine: def.island, plots: false, shop: false };
-  return { surface: def.island, mine: null, plots: def.island === 'volcano', shop: def.island === 'volcano' };
+  if (def.kind === 'mine') return { surface: null, mine: def.island, crater: false, plots: false, shop: false };
+  return { surface: def.island, mine: null, crater: false, plots: def.island === 'volcano', shop: def.island === 'volcano' };
 }
 
 /** Is something that lives in `entityRegion` drawn and pickable for a viewer in `viewerRegion`? */
@@ -44,7 +47,7 @@ export function inViewerRegion(entityRegion: string, viewerRegion: string): bool
 export function regionCenter(region: RegionId | string): { x: number; z: number } {
   if (!isRegionId(region)) return { x: 0, z: 0 };
   const def = REGIONS[region];
-  return def.kind === 'mine' ? { x: def.origin.x, z: def.origin.z + 60 } : { x: def.origin.x, z: def.origin.z };
+  return def.kind === 'mine' && region !== 'crater' ? { x: def.origin.x, z: def.origin.z + 60 } : { x: def.origin.x, z: def.origin.z };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -40,6 +40,10 @@ import {
   type PlayerStateShape,
   type PlotStateShape,
   type RockStateShape,
+  type WelcomeBackMessage,
+  type ReforgedMessage,
+  type EmberItemMessage,
+  type SetHatMessage,
 } from '@qztycoon/shared';
 import { backoffMs } from './backoff';
 import { SnapshotBuffer, type Pose } from './interpolation';
@@ -104,6 +108,31 @@ export interface SelfInventory {
   mount: string;
 }
 
+/** The local player's endgame state (Phase 6); fields a server without Phase 6 lacks come as empty/0. */
+export interface SelfEndgame {
+  found: string[];
+  embers: number;
+  embersEarned: number;
+  emberItems: string[];
+  reforges: number;
+  hat: string;
+}
+
+/** What everyone's dwarf shows (Phase 6): the hat, the species ever owned (for badges) and Ember items (plot machines). */
+export interface PlayerLook {
+  hat: string;
+  found: string[];
+  emberItems: string[];
+}
+
+/** Eruption fields of the island state (undefined from a server without Phase 6). */
+export interface EruptionState {
+  phase: unknown;
+  endsAt: unknown;
+  serverTime: unknown;
+  cycle: unknown;
+}
+
 export interface NetEvents {
   status(status: ConnectionStatus): void;
   playerCount(count: number): void;
@@ -151,6 +180,14 @@ export interface NetEvents {
   knockout(msg: KnockoutMessage): void;
   mobLoot(msg: MobLootMessage): void;
   vaultStolen(msg: VaultStolenMessage): void;
+  /** Phase 6: eruption fields, every state patch. */
+  eruption(e: EruptionState): void;
+  /** Phase 6: own embers, found species, Ember items, hat. */
+  selfEndgame(e: SelfEndgame): void;
+  /** Phase 6: any player's hat, found species and Ember items changed (also once per player on join). */
+  playerLook(id: string, look: PlayerLook, self: boolean): void;
+  welcomeBack(msg: WelcomeBackMessage): void;
+  reforged(msg: ReforgedMessage): void;
 }
 
 const WAKING_AFTER_MS = 3000;
@@ -174,6 +211,8 @@ export class NetClient {
   private readonly dinoKeys = new Map<string, string>();
   private readonly combatKeys = new Map<string, string>();
   private readonly mobKeys = new Map<string, string>();
+  private readonly lookKeys = new Map<string, string>();
+  private endgameKey = '';
 
   constructor(
     private readonly token: string,
@@ -271,6 +310,8 @@ export class NetClient {
     this.dinoKeys.clear();
     this.combatKeys.clear();
     this.mobKeys.clear();
+    this.lookKeys.clear();
+    this.endgameKey = '';
     for (const id of [...this.mobs.keys()]) this.removeMob(id);
     room.onStateChange((state) => this.syncState(state as unknown as SyncState, room.sessionId));
 
@@ -289,6 +330,8 @@ export class NetClient {
     room.onMessage(S2C.MOB_LOOT, (m: MobLootMessage) => this.events.mobLoot(m));
     room.onMessage(S2C.BOMB, (m: BombMessage) => this.events.bomb(m));
     room.onMessage(S2C.VAULT_STOLEN, (m: VaultStolenMessage) => this.events.vaultStolen(m));
+    room.onMessage(S2C.WELCOME_BACK, (m: WelcomeBackMessage) => this.events.welcomeBack(m));
+    room.onMessage(S2C.REFORGED, (m: ReforgedMessage) => this.events.reforged(m));
     room.onMessage(S2C.CHAT, (m: ChatMessage) => this.events.chat(m));
     room.onMessage(S2C.CHAT_HISTORY, (m: ChatMessage[]) => this.events.chatHistory(m));
 
@@ -415,6 +458,23 @@ export class NetClient {
     this.room?.send(C2S.MOUNT, msg);
   }
 
+  /** Phase 6: Reforge at the Grand Forge. */
+  reforge(): void {
+    this.room?.send(C2S.REFORGE);
+  }
+
+  /** Phase 6: buy an Ember shop item. */
+  buyEmber(id: string): void {
+    const msg: EmberItemMessage = { id };
+    this.room?.send(C2S.BUY_EMBER, msg);
+  }
+
+  /** Phase 6: wear a hat ('' = the plain cap). */
+  setHat(id: string): void {
+    const msg: SetHatMessage = { id };
+    this.room?.send(C2S.SET_HAT, msg);
+  }
+
   stealVault(plot: number): void {
     const msg: StealVaultMessage = { plot };
     this.room?.send(C2S.STEAL_VAULT, msg);
@@ -457,6 +517,7 @@ export class NetClient {
       this.shopDayKey = state.shopDay;
       this.events.shopDay(state.shopDay);
     }
+    this.events.eruption({ phase: state.eruptionPhase, endsAt: state.eruptionEndsAt, serverTime: state.serverTime, cycle: state.eruptionCycle });
     const seen = new Set<string>();
     (state.players as unknown as { forEach?(cb: (p: SyncPlayer, key: string) => void): void } | undefined)?.forEach?.((p, key) => {
       seen.add(key);
@@ -465,6 +526,13 @@ export class NetClient {
       if (this.dinoKeys.get(key) !== key2) {
         this.dinoKeys.set(key, key2);
         this.events.playerDinos(key, Object.entries(dinos));
+      }
+      const found = toArray(p.found);
+      const emberItems = toArray(p.emberItems);
+      const lk = `${p.hat ?? ''}|${found.length}|${emberItems.join(',')}`;
+      if (this.lookKeys.get(key) !== lk) {
+        this.lookKeys.set(key, lk);
+        this.events.playerLook(key, { hat: p.hat ?? '', found, emberItems }, key === selfId);
       }
       const squad = toArray(p.squad);
       const ck = `${p.region}|${p.hp}|${p.maxHp}|${p.ko}|${p.squadPower}|${squad.join(',')}|${p.weapon}|${p.mount}`;
@@ -479,6 +547,7 @@ export class NetClient {
     });
     for (const k of [...this.dinoKeys.keys()]) if (!seen.has(k)) this.dinoKeys.delete(k);
     for (const k of [...this.combatKeys.keys()]) if (!seen.has(k)) this.combatKeys.delete(k);
+    for (const k of [...this.lookKeys.keys()]) if (!seen.has(k)) this.lookKeys.delete(k);
     this.syncMobs(state);
     const me = state.players?.get(selfId);
     if (me) {
@@ -490,6 +559,11 @@ export class NetClient {
       if (invKey !== this.invKey) {
         this.invKey = invKey;
         this.events.selfInventory({ dinos, fossils, boneDust: me.boneDust ?? 0, power: me.power ?? 0, shopBought, islands, weapon: me.weapon || 'pickaxe', bombs: me.bombs ?? 0, mount: me.mount ?? '' });
+      }
+      const egKey = `${me.embers}|${me.embersEarned}|${me.reforges}|${me.hat}|${toArray(me.emberItems).join(',')}|${toArray(me.found).length}`;
+      if (egKey !== this.endgameKey) {
+        this.endgameKey = egKey;
+        this.events.selfEndgame({ found: toArray(me.found), embers: me.embers ?? 0, embersEarned: me.embersEarned ?? 0, emberItems: toArray(me.emberItems), reforges: me.reforges ?? 0, hat: me.hat ?? '' });
       }
       const carried = toRecord(me.carried);
       const mined = toRecord(me.mined);
@@ -556,6 +630,10 @@ interface SyncState {
   players?: { get(id: string): SyncPlayer | undefined };
   plots?: ArrayLike<PlotStateShape>;
   rocks?: ArrayLike<RockStateShape>;
+  serverTime?: number;
+  eruptionPhase?: string;
+  eruptionEndsAt?: number;
+  eruptionCycle?: number;
 }
 
 function toArray(a: ArrayLike<string> | undefined): string[] {

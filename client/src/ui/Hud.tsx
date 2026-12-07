@@ -8,6 +8,10 @@ import { hpColor, type PvpStatus } from '../logic/combat';
 import combatStyles from './Combat.module.css';
 import { LabPanel } from './LabPanel';
 import { TravelPanel } from './TravelPanel';
+import { EmberPanel } from './EmberPanel';
+import { EndgameLayer, defaultEndgame, type EndgameHud } from './Endgame';
+import { showEmberButton } from '../logic/endgame';
+import endStyles from './Endgame.module.css';
 import { WeaponBar, type RideInfo, type WeaponHud } from './WeaponBar';
 import type { GoalLine, TravelCard } from '../logic/world';
 import dinoStyles from './Dino.module.css';
@@ -40,7 +44,7 @@ export function defaultCombat(): CombatHud {
   return { hp: 100, maxHp: 100, squadPower: 0, strength: 1, squad: [], inMine: false, pvp: 'safe', vignette: 0, boss: null, ko: null };
 }
 
-export type PanelId = 'none' | 'lab' | 'dex' | 'squad' | 'travel';
+export type PanelId = 'none' | 'lab' | 'dex' | 'squad' | 'travel' | 'embers';
 
 export interface HudState {
   status: ConnectionStatus;
@@ -68,9 +72,16 @@ export interface HudState {
   /** Phase 5 wave 2: the weapon bar and riding. */
   weapons: WeaponHud;
   ride: { saddles: boolean; onSurface: boolean; mount: string };
+  /** Phase 6: eruption banner, Embers, income, popups. Optional so older HUD literals keep working. */
+  eg?: EndgameHud;
 }
 
 export interface HudActions {
+  onBuyEmber(id: string): void;
+  onSetHat(id: string): void;
+  onReforgeConfirm(): void;
+  onReforgeCancel(): void;
+  onWelcomeClose(): void;
   onLogout(): void;
   onPanel(panel: PanelId): void;
   onSaveSquad(ids: string[]): void;
@@ -123,7 +134,8 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
   retrying: 'Disconnected – retrying',
 };
 
-export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, combat, banner, place, goal, travel, weapons, ride, onLogout, onPanel, onSaveSquad, onRevive, onCraft, onSail, onEquip, onBomb, onRide }: HudState & HudActions) {
+export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, combat, banner, place, goal, travel, weapons, ride, eg: egIn, onBuyEmber, onSetHat, onReforgeConfirm, onReforgeCancel, onWelcomeClose, onLogout, onPanel, onSaveSquad, onRevive, onCraft, onSail, onEquip, onBomb, onRide }: HudState & HudActions) {
+  const eg = egIn ?? defaultEndgame();
   const rideInfo: RideInfo = { ...ride, onRide };
   const bonus = Math.round((powerIncomeMultiplier(power) - 1) * 100);
   return (
@@ -148,6 +160,7 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
         <b>{place.title}</b>
         {place.sub && <span class={styles.placeSub}>· {place.sub}</span>}
       </div>
+      {eg.chip && !eg.banner && <div class={endStyles.chip} title="The volcano erupts every 20 minutes. The Crater Depths open for 3 minutes.">🌋 {eg.chip}</div>}
       {goal && (
         <div class={styles.goal} title="Reach this much dino power, then buy a boat ticket at the dock.">
           <span>⛵ {goal.text}</span>
@@ -162,6 +175,11 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
       <button class={combatStyles.squadBtn} onClick={() => onPanel(panel === 'squad' ? 'none' : 'squad')} title="Squad (K)">
         🦖 Squad <kbd>K</kbd>
       </button>
+      {showEmberButton(eg.embersEarned, eg.hasForge) && (
+        <button class={endStyles.emberBtn} onClick={() => onPanel(panel === 'embers' ? 'none' : 'embers')} title="Ember shop (H)">
+          🔥 Embers <b>{eg.embers}</b> <kbd>H</kbd>
+        </button>
+      )}
       <div class={styles.hint}>WASD move, Space jump, drag to look, scroll to zoom. Click and hold a rock to mine it, or a monster to fight it. 1-3 weapons, G bomb, R ride, K squad.</div>
       <div class={styles.econ}>
         <div class={styles.cash} id="cash-counter">
@@ -173,6 +191,19 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
             <span>⚡</span> <b>{shortNumber(power)}</b>
             <small>+{bonus}% income</small>
           </div>
+          {eg.income.lines.length > 0 && (
+            <div class={endStyles.income}>
+              {eg.income.text}
+              <div class={endStyles.tip}>
+                {eg.income.lines.map((l) => (
+                  <div key={l.label}>
+                    <span>{l.label}</span>
+                    <b>{l.text}</b>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <div class={styles.dust} title="Bone dust: craft missing fossil pieces at your Fossil Lab.">
             🦴 <b>{shortNumber(boneDust)}</b>
           </div>
@@ -219,7 +250,9 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
       {panel === 'lab' && <LabPanel dinos={dinos} fossils={fossils} boneDust={boneDust} onRevive={onRevive} onCraft={onCraft} onClose={() => onPanel('none')} />}
       {panel === 'squad' && <SquadPanel dinos={dinos} squad={combat.squad} inMine={combat.inMine} ride={rideInfo} onSave={onSaveSquad} onClose={() => onPanel('none')} />}
       {panel === 'travel' && <TravelPanel cards={travel} onSail={onSail} onClose={() => onPanel('none')} />}
-      {panel === 'dex' && <DexBook dinos={dinos} fossils={fossils} ride={rideInfo} onClose={() => onPanel('none')} />}
+      {panel === 'dex' && <DexBook dinos={dinos} fossils={fossils} found={eg.found} ride={rideInfo} onClose={() => onPanel('none')} />}
+      {panel === 'embers' && <EmberPanel embers={eg.embers} embersEarned={eg.embersEarned} emberItems={eg.emberItems} found={eg.found} hat={eg.hat} onBuy={onBuyEmber} onHat={onSetHat} onClose={() => onPanel('none')} />}
+      <EndgameLayer eg={eg} onReforgeConfirm={onReforgeConfirm} onReforgeCancel={onReforgeCancel} onWelcomeClose={onWelcomeClose} />
       <WeaponBar weapons={weapons} onEquip={onEquip} onBomb={onBomb} />
       {combat.pvp === 'pvp' && <div class={combatStyles.edge} />}
       {combat.vignette > 0.01 && <div class={combatStyles.vignette} style={{ opacity: combat.vignette }} />}
