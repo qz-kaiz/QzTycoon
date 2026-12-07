@@ -7,7 +7,7 @@
  * database owner, which bypasses RLS.
  */
 import pg from 'pg';
-import type { SaveDataV1 } from '@qztycoon/shared';
+import type { SaveDataV2 } from '@qztycoon/shared';
 import { sanitizeSave } from '../saves/saveStore.js';
 import type { AccountRecord, AccountStore, SessionRecord } from './store.js';
 
@@ -146,13 +146,13 @@ export class PgStore implements AccountStore {
     await this.pool.query('delete from dwarfland.sessions where account_id = $1', [accountId]);
   }
 
-  async load(accountId: string): Promise<SaveDataV1 | null> {
+  async load(accountId: string): Promise<SaveDataV2 | null> {
     const res = await this.pool.query<{ data: unknown }>('select data from dwarfland.saves where account_id = $1', [accountId]);
     const row = res.rows[0];
     return row ? sanitizeSave(row.data) : null;
   }
 
-  async save(accountId: string, data: SaveDataV1): Promise<void> {
+  async save(accountId: string, data: SaveDataV2): Promise<void> {
     await this.pool.query(
       `insert into dwarfland.saves (account_id, data, updated_at) values ($1, $2::jsonb, now())
        on conflict (account_id) do update set data = excluded.data, updated_at = now()`,

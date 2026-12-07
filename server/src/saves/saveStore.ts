@@ -10,13 +10,16 @@ import {
   backpackCapacity,
   isUpgradeId,
   type OreId,
-  type SaveDataV1,
+  type SaveDataV2,
+  DINO_BY_ID,
+  DINO_MAX_LEVEL,
+  shopDay,
 } from '@qztycoon/shared';
 
 export interface SaveStore {
   /** Returns null when the account has no save yet. Rejects when the database is unreachable. */
-  load(accountId: string): Promise<SaveDataV1 | null>;
-  save(accountId: string, data: SaveDataV1): Promise<void>;
+  load(accountId: string): Promise<SaveDataV2 | null>;
+  save(accountId: string, data: SaveDataV2): Promise<void>;
 }
 
 const MAX_CASH = 1e15;
@@ -51,8 +54,23 @@ function minedCounts(v: unknown): Partial<Record<OreId, number>> {
   return out;
 }
 
-/** Turns untrusted JSON into a valid SaveDataV1, or null if it is not an object at all. */
-export function sanitizeSave(raw: unknown): SaveDataV1 | null {
+/** id -> whole count, unknown ids dropped, clamped to [0, max]. */
+function dinoCounts(v: unknown, max: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return out;
+  for (const [id, n] of Object.entries(v as Record<string, unknown>)) {
+    if (!DINO_BY_ID.has(id)) continue;
+    const c = Math.min(Math.floor(num(n, 1e9)), max);
+    if (c > 0) out[id] = c;
+  }
+  return out;
+}
+
+/**
+ * Turns untrusted JSON (v1 or v2) into a valid SaveDataV2, or null if it is not an object at all.
+ * `today` is the current UTC day key; shop purchases are only kept when they were made today.
+ */
+export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())): SaveDataV2 | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   const owned: string[] = [];
@@ -60,8 +78,13 @@ export function sanitizeSave(raw: unknown): SaveDataV1 | null {
     for (const id of r.owned) if (isUpgradeId(id) && !owned.includes(id)) owned.push(id);
   }
   const plot = typeof r.plot === 'number' && Number.isInteger(r.plot) && r.plot >= 0 && r.plot < PLOT_COUNT ? r.plot : -1;
+  const sameDay = r.shopDay === today;
+  const shopBought: string[] = [];
+  if (sameDay && Array.isArray(r.shopBought)) {
+    for (const id of r.shopBought) if (typeof id === 'string' && DINO_BY_ID.has(id) && !shopBought.includes(id)) shopBought.push(id);
+  }
   return {
-    v: 1,
+    v: 2,
     cash: num(r.cash, MAX_CASH),
     owned,
     mined: minedCounts(r.mined),
@@ -69,11 +92,17 @@ export function sanitizeSave(raw: unknown): SaveDataV1 | null {
     vault: num(r.vault, MAX_CASH),
     furnace: oreCounts(r.furnace, FURNACE_QUEUE_MAX),
     plot,
+    dinos: dinoCounts(r.dinos, DINO_MAX_LEVEL),
+    fossils: dinoCounts(r.fossils, 1e6),
+    boneDust: Math.floor(num(r.boneDust, 1e9)),
+    sinceFossil: Math.floor(num(r.sinceFossil, 1e6)),
+    shopDay: sameDay ? today : '',
+    shopBought,
   };
 }
 
 /** True when the save holds plot contents (so the player should get a plot back). */
-export function hasPlotData(s: SaveDataV1): boolean {
+export function hasPlotData(s: SaveDataV2): boolean {
   return s.plot >= 0 || s.owned.length > 0 || s.vault > 0 || Object.keys(s.furnace).length > 0;
 }
 
@@ -85,14 +114,14 @@ export type Logger = Pick<Console, 'error' | 'warn'>;
  */
 export class SaveQueue {
   private inflight = new Map<string, Promise<void>>();
-  private next = new Map<string, SaveDataV1>();
+  private next = new Map<string, SaveDataV2>();
 
   constructor(
     private readonly store: SaveStore,
     private readonly log: Logger = console,
   ) {}
 
-  enqueue(accountId: string, data: SaveDataV1): void {
+  enqueue(accountId: string, data: SaveDataV2): void {
     if (this.inflight.has(accountId)) {
       this.next.set(accountId, data);
       return;
@@ -100,7 +129,7 @@ export class SaveQueue {
     this.run(accountId, data);
   }
 
-  private run(accountId: string, data: SaveDataV1): void {
+  private run(accountId: string, data: SaveDataV2): void {
     const p = Promise.resolve()
       .then(() => this.store.save(accountId, data))
       .catch((err: unknown) => {

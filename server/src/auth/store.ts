@@ -1,6 +1,6 @@
 /** Storage interface for accounts and sessions, with an in-memory implementation for dev/tests. */
 import { randomUUID } from 'node:crypto';
-import type { SaveDataV1 } from '@qztycoon/shared';
+import type { SaveDataV2 } from '@qztycoon/shared';
 import { sanitizeSave, type SaveStore } from '../saves/saveStore.js';
 
 export interface AccountRecord {
@@ -85,12 +85,12 @@ export class MemoryStore implements AccountStore {
     for (const [k, s] of this.sessions) if (s.accountId === accountId) this.sessions.delete(k);
   }
 
-  async load(accountId: string): Promise<SaveDataV1 | null> {
+  async load(accountId: string): Promise<SaveDataV2 | null> {
     const raw = this.saves.get(accountId);
     return raw === undefined ? null : sanitizeSave(JSON.parse(raw));
   }
 
-  async save(accountId: string, data: SaveDataV1): Promise<void> {
+  async save(accountId: string, data: SaveDataV2): Promise<void> {
     this.saves.set(accountId, JSON.stringify(data));
   }
 

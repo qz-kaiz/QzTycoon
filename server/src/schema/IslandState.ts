@@ -19,6 +19,11 @@ export class PlayerState extends Schema implements PlayerStateShape {
   @type('float64') cash = 0;
   @type({ map: 'number' }) carried = new MapSchema<number>();
   @type({ map: 'number' }) mined = new MapSchema<number>();
+  @type({ map: 'number' }) dinos = new MapSchema<number>();
+  @type({ map: 'number' }) fossils = new MapSchema<number>();
+  @type('uint32') boneDust = 0;
+  @type('uint32') power = 0;
+  @type(['string']) shopBought = new ArraySchema<string>();
 }
 
 /** Field names/types mirror RockStateShape in @qztycoon/shared exactly. */
@@ -46,4 +51,5 @@ export class IslandState extends Schema implements IslandStateShape {
   @type([PlotState]) plots = new ArraySchema<PlotState>();
   @type([RockState]) rocks = new ArraySchema<RockState>();
   @type('float64') serverTime = 0;
+  @type('string') shopDay = '';
 }

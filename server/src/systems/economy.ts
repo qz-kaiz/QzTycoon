@@ -19,6 +19,7 @@ import {
   isUpgradeId,
   pickaxeDamage,
   pickaxeTier,
+  powerIncomeMultiplier,
   rockLayout,
   smeltRate,
   type MinedMessage,
@@ -214,10 +215,12 @@ export interface PlotRuntime {
   /** Cash auto-collected since the last COLLECTED message. */
   autoPending: number;
   autoNotifiedAt: number;
+  /** Owner's dino power, last known (kept while the owner is offline and the plot is held). */
+  power: number;
 }
 
 export function createPlotRuntime(): PlotRuntime {
-  return { dropAcc: {}, smeltAcc: 0, autoAcc: 0, autoPending: 0, autoNotifiedAt: 0 };
+  return { dropAcc: {}, smeltAcc: 0, autoAcc: 0, autoPending: 0, autoNotifiedAt: 0, power: 0 };
 }
 
 /** Ores from most to least valuable per ore (stable for equal values). */
@@ -233,6 +236,7 @@ export const AUTO_COLLECT_MS = 1000;
 export function tickPlot(plot: PlotEcon, rt: PlotRuntime, dtSec: number): { autoCollectDue: boolean } {
   if (!(dtSec > 0)) return { autoCollectDue: false };
   const owned = [...plot.owned];
+  const incomeMultiplier = powerIncomeMultiplier(rt.power);
 
   // Droppers
   const rates = dropperRates(owned);
@@ -258,7 +262,7 @@ export function tickPlot(plot: PlotEcon, rt: PlotRuntime, dtSec: number): { auto
       if (have <= 0) continue;
       const n = Math.min(have, budget);
       addTo(plot.furnace, ore, -n);
-      plot.vault += n * ingotValue(ore, owned);
+      plot.vault += n * ingotValue(ore, owned, incomeMultiplier);
       budget -= n;
       smelted += n;
     }
