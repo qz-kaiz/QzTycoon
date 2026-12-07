@@ -223,6 +223,7 @@ export class PlayerView {
   /** Draws `id` in the hand (models are built once per player and swapped in and out). */
   private showWeapon(id: WeaponId): void {
     if (this.toolMesh) this.tool.remove(this.toolMesh);
+    if (this.bombMesh) this.tool.remove(this.bombMesh);
     let m = this.weaponMeshes.get(id);
     if (!m) {
       if (id === 'hammer') {
@@ -243,6 +244,23 @@ export class PlayerView {
     // A crossbow points forward; the others hang down from the hand.
     this.tool.rotation.order = 'XYZ';
   }
+
+  /** Lob a lava bomb: a glowing ball in the hand and an overhand throw. */
+  toss(): void {
+    if (!this.bombMesh) {
+      this.bombMesh = new THREE.Group();
+      const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 1), new THREE.MeshStandardMaterial({ color: 0xff5a14, emissive: 0xff7a1a, emissiveIntensity: 1.5, flatShading: true }));
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), new THREE.MeshBasicMaterial({ color: 0xffe08a }));
+      this.bombMesh.add(ball, core);
+      this.bombMesh.position.set(0, 0.6, 0.2);
+    }
+    this.swing('pickaxe');
+    this.swingDur = 0.42;
+    if (this.toolMesh) this.tool.remove(this.toolMesh);
+    this.tool.add(this.bombMesh);
+    this.shown = '';
+  }
+  private bombMesh: THREE.Group | null = null;
 
   /** Equip `id` (for remote players too). Unknown ids fall back to the pickaxe. */
   setWeapon(id: string): void {
@@ -404,6 +422,13 @@ export class PlayerView {
     this.disposed = true;
     this.mountRig?.dispose();
     this.mountRig = null;
+    this.bombMesh?.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+      }
+    });
     this.clearBubble();
     this.root.removeFromParent();
     this.mixer?.stopAllAction();

@@ -8,6 +8,7 @@ import { hpColor, type PvpStatus } from '../logic/combat';
 import combatStyles from './Combat.module.css';
 import { LabPanel } from './LabPanel';
 import { TravelPanel } from './TravelPanel';
+import { WeaponBar, type RideInfo, type WeaponHud } from './WeaponBar';
 import type { GoalLine, TravelCard } from '../logic/world';
 import dinoStyles from './Dino.module.css';
 import styles from './Hud.module.css';
@@ -64,6 +65,9 @@ export interface HudState {
   place: { title: string; sub: string | null; mine: boolean };
   goal: GoalLine | null;
   travel: TravelCard[];
+  /** Phase 5 wave 2: the weapon bar and riding. */
+  weapons: WeaponHud;
+  ride: { saddles: boolean; onSurface: boolean; mount: string };
 }
 
 export interface HudActions {
@@ -73,6 +77,9 @@ export interface HudActions {
   onRevive(id: string): void;
   onCraft(id: string): void;
   onSail(island: string): void;
+  onEquip(id: string): void;
+  onBomb(): void;
+  onRide(id: string): void;
 }
 
 /** Short number without the dollar sign (power, dust). */
@@ -116,7 +123,8 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
   retrying: 'Disconnected – retrying',
 };
 
-export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, combat, banner, place, goal, travel, onLogout, onPanel, onSaveSquad, onRevive, onCraft, onSail }: HudState & HudActions) {
+export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mined, capacity, power, boneDust, dinos, fossils, panel, combat, banner, place, goal, travel, weapons, ride, onLogout, onPanel, onSaveSquad, onRevive, onCraft, onSail, onEquip, onBomb, onRide }: HudState & HudActions) {
+  const rideInfo: RideInfo = { ...ride, onRide };
   const bonus = Math.round((powerIncomeMultiplier(power) - 1) * 100);
   return (
     <div class={styles.hud}>
@@ -154,7 +162,7 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
       <button class={combatStyles.squadBtn} onClick={() => onPanel(panel === 'squad' ? 'none' : 'squad')} title="Squad (K)">
         🦖 Squad <kbd>K</kbd>
       </button>
-      <div class={styles.hint}>WASD move, Space jump, drag to look, scroll to zoom. Click and hold a rock to mine it, or a monster to fight it. K = squad.</div>
+      <div class={styles.hint}>WASD move, Space jump, drag to look, scroll to zoom. Click and hold a rock to mine it, or a monster to fight it. 1-3 weapons, G bomb, R ride, K squad.</div>
       <div class={styles.econ}>
         <div class={styles.cash} id="cash-counter">
           <span class={styles.coin}>$</span>
@@ -209,9 +217,10 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
         </div>
       )}
       {panel === 'lab' && <LabPanel dinos={dinos} fossils={fossils} boneDust={boneDust} onRevive={onRevive} onCraft={onCraft} onClose={() => onPanel('none')} />}
-      {panel === 'squad' && <SquadPanel dinos={dinos} squad={combat.squad} inMine={combat.inMine} onSave={onSaveSquad} onClose={() => onPanel('none')} />}
+      {panel === 'squad' && <SquadPanel dinos={dinos} squad={combat.squad} inMine={combat.inMine} ride={rideInfo} onSave={onSaveSquad} onClose={() => onPanel('none')} />}
       {panel === 'travel' && <TravelPanel cards={travel} onSail={onSail} onClose={() => onPanel('none')} />}
-      {panel === 'dex' && <DexBook dinos={dinos} fossils={fossils} onClose={() => onPanel('none')} />}
+      {panel === 'dex' && <DexBook dinos={dinos} fossils={fossils} ride={rideInfo} onClose={() => onPanel('none')} />}
+      <WeaponBar weapons={weapons} onEquip={onEquip} onBomb={onBomb} />
       {combat.pvp === 'pvp' && <div class={combatStyles.edge} />}
       {combat.vignette > 0.01 && <div class={combatStyles.vignette} style={{ opacity: combat.vignette }} />}
       {combat.boss && (
