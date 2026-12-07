@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DINO_BY_ID, DINO_BIG_LEVEL, PLOT_SIZE, PLOT_SLOTS, RARITY_INFO, dinoLevel } from '@qztycoon/shared';
 import { DinoRig, type Pose } from '../entities/dino/DinoModel';
 import { PLOT_AVOID, ROAM_MARGIN, angleDiff, pickRoamTarget, type RoamEntry } from '../logic/dinos';
+import { BARN, barnDoor, pickSwap, splitHerd } from '../logic/barn';
 import type { Fx } from './Fx';
 import { lod, lodD2 } from '../logic/lod';
 import { rarityGlow } from '../logic/momentFx';
@@ -53,6 +54,8 @@ class Actor {
   acc = 0;
   camD2 = 0;
   look = NaN;
+  /** Walking into the barn (a cosmetic swap with a resting dino). */
+  toBarn = false;
   constructor(
     readonly id: string,
     readonly rig: DinoRig,
@@ -72,6 +75,13 @@ export class PlotDinos {
   private readonly v = new THREE.Vector3();
   private readonly sphere = new THREE.Sphere();
   private frame = 0;
+  private herdKey = '';
+  private roamList: RoamEntry[] = [];
+  private resting: RoamEntry[] = [];
+  private swapTimer = 4;
+  private swapActive = false;
+  /** The resting dinos changed (new collection, or a barn swap): strongest first. */
+  onResting: ((list: readonly RoamEntry[]) => void) | null = null;
   /** Soft glow under rare-or-better dinos (off on Low quality). */
   static glowOn = true;
   /** A dino leveled up (a duplicate): world position of its feet and its rarity colour. */
@@ -103,6 +113,82 @@ export class PlotDinos {
   /** World position of the Fossil Lab's table top (for effects). */
   labWorld(out: THREE.Vector3): THREE.Vector3 {
     return this.group.localToWorld(out.set(LAB.x, 1.6, LAB.z));
+  }
+
+  /**
+   * Sync to the owner's whole collection (strongest first): the strongest PLOT_ROAM_MAX roam, the rest rest in the barn.
+   * Sending the same collection again changes nothing.
+   */
+  setHerd(ranked: readonly RoamEntry[], animate: boolean): void {
+    const key = ranked.map((e) => `${e.id}:${e.copies}`).join(',');
+    if (key === this.herdKey) return;
+    this.herdKey = key;
+    const { roam, resting } = splitHerd(ranked);
+    this.roamList = roam;
+    this.resting = resting;
+    this.swapActive = false;
+    this.swapTimer = 3 + Math.random() * 3;
+    this.setDinos(roam, animate);
+    this.onResting?.(this.resting);
+  }
+
+  private swapEvery = 1;
+
+  /** Dev preview: swap about every 2 seconds. */
+  speedUpSwaps(): void {
+    this.swapEvery = 0.3;
+    this.swapTimer = 1;
+  }
+
+  /** Every few seconds one roaming dino walks into the barn and a resting one walks out (cosmetic only). */
+  private updateSwap(dt: number): void {
+    if (this.resting.length === 0) return;
+    this.swapTimer -= dt;
+    if (this.swapTimer > 0 || this.swapActive) return;
+    const swap = pickSwap(this.roamList, this.resting, Math.random);
+    this.swapTimer = (6 + Math.random() * 5) * this.swapEvery;
+    if (!swap) return;
+    const a = this.actors.get(this.roamList[swap.inIndex]!.id);
+    if (!a || a.spawnDelay > 0 || !a.rig.root.visible) return;
+    barnDoor(this.target);
+    a.toBarn = true;
+    a.tx = this.target.x;
+    a.tz = this.target.z;
+    a.state = 'walk';
+    this.swapActive = true;
+  }
+
+  /** The dino reached the barn: it goes in, and the chosen resting dino comes out. */
+  private finishSwap(a: Actor): void {
+    this.swapActive = false;
+    const inIdx = this.roamList.findIndex((e) => e.id === a.id);
+    if (inIdx < 0 || this.resting.length === 0) {
+      a.toBarn = false;
+      return;
+    }
+    const swap = pickSwap(this.roamList, this.resting, Math.random);
+    const outIdx = swap ? swap.outIndex : 0;
+    const going = this.roamList[inIdx]!;
+    const coming = this.resting[outIdx]!;
+    this.roamList[inIdx] = coming;
+    this.resting[outIdx] = going;
+    this.resting.sort((x, y) => y.power - x.power || (x.id < y.id ? -1 : 1));
+    this.roamList.sort((x, y) => y.power - x.power || (x.id < y.id ? -1 : 1));
+    a.rig.dispose();
+    this.actors.delete(a.id);
+    barnDoor(this.target);
+    this.setDinos(this.roamList, false);
+    const n = this.actors.get(coming.id);
+    if (n) {
+      n.x = this.target.x;
+      n.z = this.target.z;
+      n.heading = BARN.rotY;
+      n.rig.root.position.set(n.x, 0, n.z);
+      n.rig.startPop();
+      n.hopT = HOP_TIME;
+      n.timer = 0;
+    }
+    this.onResting?.(this.resting);
   }
 
   /** Sync to the owner's collection. `animate` is false for the first list after joining (plain appearance, no pop). */
@@ -173,6 +259,7 @@ export class PlotDinos {
    */
   update(dt: number, time: number, camera: THREE.Vector3, owner: { x: number; z: number } | null): void {
     this.frame++;
+    this.updateSwap(dt);
     this.group.getWorldPosition(this.v);
     const gx = this.v.x;
     const gz = this.v.z;
@@ -235,6 +322,13 @@ export class PlotDinos {
           a.hopT = HOP_TIME;
           a.hopCooldown = 8 + Math.random() * 8;
         }
+      }
+    }
+    if (a.toBarn) {
+      const bd = Math.hypot(BARN.x - a.x, BARN.z - a.z);
+      if (bd < BARN.r + 0.9 + a.rig.radius * 0.4) {
+        this.finishSwap(a);
+        return;
       }
     }
     if (a.state === 'idle') {
@@ -307,6 +401,12 @@ export class PlotDinos {
 
   /** Pick the roomiest of a few random spots, so the herd spreads out instead of piling up. */
   private chooseTarget(a: Actor): void {
+    if (a.toBarn) {
+      barnDoor(this.target);
+      a.tx = this.target.x;
+      a.tz = this.target.z;
+      return;
+    }
     let bestScore = Infinity;
     for (let k = 0; k < 4; k++) {
       pickRoamTarget(Math.random, PLOT_SIZE / 2, ROAM_MARGIN, PLOT_AVOID, this.target);
@@ -352,6 +452,10 @@ export class PlotDinos {
   }
 
   clear(): void {
+    this.herdKey = '';
+    this.roamList = [];
+    this.resting = [];
+    this.swapActive = false;
     for (const a of this.actors.values()) a.rig.dispose();
     this.actors.clear();
     this.spawnDelays.clear();

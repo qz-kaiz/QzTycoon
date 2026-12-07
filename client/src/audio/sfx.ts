@@ -17,6 +17,7 @@ export const SFX_IDS = [
   'dino_gain',
   'tame',
   'hit_land',
+  'hit_heavy',
   'hit_taken',
   'ko',
   'respawn',
@@ -201,6 +202,17 @@ export const SFX: Record<SfxId, SfxDef> = {
     play: (c, d, t) => {
       tone(c, d, { t, freq: 180, slideTo: 60, dur: 0.16, gain: 0.45, attack: 0.002 });
       noise(c, d, { t, dur: 0.07, gain: 0.3, filter: 'bandpass', freq: 1500, q: 0.8 });
+    },
+  },
+  hit_heavy: {
+    label: 'Big dino stomp',
+    dur: 0.4,
+    gap: 120,
+    prio: 4,
+    play: (c, d, t) => {
+      tone(c, d, { t, freq: 110, slideTo: 38, dur: 0.32, gain: 0.55, type: 'triangle', attack: 0.002 });
+      tone(c, d, { t, freq: 60, slideTo: 30, dur: 0.35, gain: 0.3 });
+      noise(c, d, { t, dur: 0.16, gain: 0.3, filter: 'lowpass', freq: 700, freqTo: 150 });
     },
   },
   hit_taken: {
