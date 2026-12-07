@@ -1,4 +1,5 @@
 import type { OreId } from './economy';
+import type { RegionId } from './world';
 /** Client → server and server → client message names and payloads. */
 
 export const C2S = {
@@ -22,6 +23,14 @@ export const C2S = {
   CRAFT_PIECE: 'craftPiece',
   /** Buy a dino from today's shop. Payload: DinoIdMessage. Within BUTTON_RANGE of DINO_SHOP_POS. */
   BUY_DINO: 'buyDino',
+  /** Hit a mob or player. Payload: AttackMessage. Within MELEE_RANGE, at most one per ATTACK_COOLDOWN_MS. */
+  ATTACK: 'attack',
+  /** Choose your mine squad. Payload: SetSquadMessage. Not allowed inside a mine. */
+  SET_SQUAD: 'setSquad',
+  /** Use a cave entrance or exit. Payload: PortalMessage. Within PORTAL_RANGE. */
+  ENTER_PORTAL: 'enterPortal',
+  /** Take VAULT_THEFT_SHARE of another player's vault on a plot without borders. Payload: StealVaultMessage. */
+  STEAL_VAULT: 'stealVault',
 } as const;
 
 export const S2C = {
@@ -43,7 +52,77 @@ export const S2C = {
   FOSSIL_FOUND: 'fossilFound',
   /** Someone revived or bought a dino (celebration + chat line). Payload: DinoGainedMessage. Broadcast. */
   DINO_GAINED: 'dinoGained',
+  /** Snap to a new place (portal, respawn). Payload: TeleportMessage. Sent to that player. */
+  TELEPORT: 'teleport',
+  /** A hit landed (effects, damage numbers). Payload: HitMessage. Broadcast. */
+  HIT: 'hit',
+  /** A player was knocked out. Payload: KnockoutMessage. Broadcast. */
+  KNOCKOUT: 'knockout',
+  /** You got loot from a mob (cash; fossils come as FOSSIL_FOUND). Payload: MobLootMessage. Sent to the looter. */
+  MOB_LOOT: 'mobLoot',
+  /** Someone stole from a vault. Payload: VaultStolenMessage. Broadcast. */
+  VAULT_STOLEN: 'vaultStolen',
 } as const;
+
+export interface AttackMessage {
+  /** A mob id (MobStateShape.id) or a player's session id. */
+  target: string;
+}
+
+export interface SetSquadMessage {
+  ids: string[];
+}
+
+export interface PortalMessage {
+  id: string;
+}
+
+export interface StealVaultMessage {
+  plot: number;
+}
+
+export interface TeleportMessage {
+  region: RegionId;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface HitMessage {
+  /** Session id or mob id of the attacker. */
+  attacker: string;
+  /** Session id or mob id of the target. */
+  target: string;
+  damage: number;
+  /** 'player' = a pickaxe hit, 'squad' = the attacker's squad dinos, 'mob' = a mob's attack. */
+  kind: 'player' | 'squad' | 'mob';
+  /** For squad hits: the dino that lunged (for the animation). */
+  dino?: string;
+  /** Target's HP after the hit. */
+  hp: number;
+  killed: boolean;
+}
+
+export interface KnockoutMessage {
+  victim: string;
+  /** Session id or mob id of who did it. */
+  by: string;
+  /** Dino id moved from the victim to the killer, if any. */
+  stolenDino?: string;
+  /** Ore the victim lost (moved to the killer's backpack when it was a player). */
+  lostOre: number;
+}
+
+export interface MobLootMessage {
+  mob: string;
+  cash: number;
+}
+
+export interface VaultStolenMessage {
+  plot: number;
+  thief: string;
+  amount: number;
+}
 
 export interface DinoIdMessage {
   id: string;
@@ -147,7 +226,21 @@ export type NoticeCode =
   | 'dino_too_little_dust'
   | 'shop_not_in_shop'
   | 'shop_already_bought'
-  | 'shop_too_poor';
+  | 'shop_too_poor'
+  | 'attack_too_far'
+  | 'attack_no_pvp'
+  | 'squad_in_mine'
+  | 'squad_saved'
+  | 'portal_too_far'
+  | 'knocked_out'
+  | 'dino_stolen'
+  | 'dino_won'
+  | 'vault_stolen_from_you'
+  | 'vault_steal_too_far'
+  | 'vault_steal_protected'
+  | 'vault_steal_cooldown'
+  | 'intruder'
+  | 'plot_has_borders';
 
 export interface NoticeMessage {
   code: NoticeCode;
