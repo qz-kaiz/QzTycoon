@@ -42,3 +42,12 @@ attack on its own timer in its body type's style, with the same damage per secon
 
 ## Report
 Append "Report (server-dev)" to this file. Commit often in your worktree, don't push.
+
+## Report (server-dev)
+- Done: each squad dino now attacks on its own timer in `IslandRoom.squadAttack` (`rt.squadNext`, a per-dino next-attack map replacing `lastSquadAt`). Interval is `squadAttackMs(id)` and damage is `squadHitDamage(id, copies)`, sent as one `HIT` (`kind: 'squad'`, `dino: id`) per dino per attack. A dino with no timer gets its first hit 250 ms after a target appears, plus 150 ms per squad slot. Timers keep running between targets, and a late timer never bursts (`next` snaps to `now` if more than one interval behind). Timers are cleared on region change and knockout. When the squad changes, dinos that stay keep their timers (moving slots can't speed them up) and dropped dinos forget theirs, so a swapped-in dino starts with the fresh delay. After a kill the remaining dinos stop. Target choice, defend-on-hit, party refusal, theft and loot all still go through `strike`.
+- Tests: `server/src/rooms/IslandRoom.squad.test.ts` (4 room tests, frozen clock, squad logic driven by hand, `until` polling for hits). They cover: raptor and flyer attack more often than the hunter; hits carry their own dino id and `squadHitDamage`; hit counts match the intervals; total damage per second matches the old rate; staggered first hits; a squad swap mid-fight doesn't make a dino attack early; the squad defends against a player who hits the owner; a party member is never hit. Full suite and typecheck pass.
+- Not done / untested: not run against a real client. The squad can't be changed in the mine, so the swap test edits the squad directly and calls `refreshSquad`.
+- How to try it: `npm test -w server`. In game, take a mixed squad into the mine and watch the `HIT` stream.
+- Proposed shared changes: none.
+- New dependencies (and why): none.
+- New env vars: none.
