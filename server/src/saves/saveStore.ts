@@ -14,6 +14,9 @@ import {
   DINO_BY_ID,
   DINO_MAX_LEVEL,
   SQUAD_SIZE,
+  BOMB_MAX,
+  isIslandId,
+  isWeaponId,
   shopDay,
 } from '@qztycoon/shared';
 
@@ -79,8 +82,16 @@ function cleanSavedSquad(v: unknown, dinos: Record<string, number>): string[] {
   return out;
 }
 
+/** Distinct valid island ids except the always-open Volcano. */
+function cleanIslands(v: unknown): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(v)) return out;
+  for (const id of v) if (isIslandId(id) && id !== 'volcano' && !out.includes(id)) out.push(id);
+  return out;
+}
+
 /**
- * Turns untrusted JSON (v1, v2 or v3) into a valid SaveData, or null if it is not an object at all.
+ * Turns untrusted JSON (v1 to v4) into a valid SaveData, or null if it is not an object at all.
  * `today` is the current UTC day key; shop purchases are only kept when they were made today.
  */
 export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())): SaveData | null {
@@ -98,7 +109,7 @@ export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())):
   }
   const dinos = dinoCounts(r.dinos, DINO_MAX_LEVEL);
   return {
-    v: 3,
+    v: 4,
     cash: num(r.cash, MAX_CASH),
     owned,
     mined: minedCounts(r.mined),
@@ -113,6 +124,9 @@ export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())):
     shopDay: sameDay ? today : '',
     shopBought,
     squad: cleanSavedSquad(r.squad, dinos),
+    islands: cleanIslands(r.islands),
+    weapon: isWeaponId(r.weapon) ? r.weapon : 'pickaxe',
+    bombs: Math.min(BOMB_MAX, Math.floor(num(r.bombs, 1e6))),
   };
 }
 

@@ -183,6 +183,7 @@ export function depositOre(carried: NumMap, furnace: NumMap): DepositResult {
 const REFUSAL_NOTICE = {
   owned: 'buy_owned',
   locked: 'buy_locked',
+  island_locked: 'buy_island_locked',
   not_discovered: 'buy_not_discovered',
   too_poor: 'buy_too_poor',
 } as const;
@@ -193,9 +194,10 @@ export function checkBuy(
   owned: ReadonlySet<string>,
   mined: Partial<Record<OreId, number>>,
   cash: number,
+  islands: readonly string[] = [],
 ): { ok: true; id: string } | { ok: false; code: NoticeCode | 'ignore' } {
   if (typeof id !== 'string' || !isUpgradeId(id)) return { ok: false, code: 'ignore' };
-  const why = buyRefusal(id, owned, mined, cash);
+  const why = buyRefusal(id, owned, mined, cash, islands);
   if (why === null) return { ok: true, id };
   if (why === 'unknown') return { ok: false, code: 'ignore' };
   return { ok: false, code: REFUSAL_NOTICE[why] };
