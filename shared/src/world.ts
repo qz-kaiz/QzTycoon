@@ -9,8 +9,8 @@
 import { VOLCANO_RADIUS, WORLD_RADIUS } from './constants';
 import { clampToIsland, pushOutOfVolcano, isInsideVolcano, plotLayout } from './logic';
 
-export type RegionId = 'volcano' | 'volcano_mine' | 'jungle' | 'jungle_mine' | 'swamp' | 'swamp_mine';
-export const REGION_IDS: readonly RegionId[] = ['volcano', 'volcano_mine', 'jungle', 'jungle_mine', 'swamp', 'swamp_mine'];
+export type RegionId = 'volcano' | 'volcano_mine' | 'jungle' | 'jungle_mine' | 'swamp' | 'swamp_mine' | 'crater';
+export const REGION_IDS: readonly RegionId[] = ['volcano', 'volcano_mine', 'jungle', 'jungle_mine', 'swamp', 'swamp_mine', 'crater'];
 
 export type IslandId = 'volcano' | 'jungle' | 'swamp';
 export const ISLAND_IDS: readonly IslandId[] = ['volcano', 'jungle', 'swamp'];
@@ -132,6 +132,26 @@ const SWAMP_SNAGS: Circle[] = [
   { x: S.x - 10, z: S.z + 36, r: 1.8 },
 ];
 
+/**
+ * Phase 6: the Crater Depths, a round lava cavern under the volcano. It only opens while the volcano
+ * erupts (see eruption.ts): Magma Core rocks ring a central magma pillar and four lava pools.
+ * It counts as a mine (PvP on, squads fight) and belongs to Volcano Island.
+ */
+export const CRATER_ORIGIN = { x: 1200, z: 0 } as const;
+export const CRATER_RADIUS = 26;
+const CR = CRATER_ORIGIN;
+/** Solid lava pools (diagonals, radius 13) and the magma pillar in the middle. */
+const CRATER_OBSTACLES: Circle[] = [
+  { x: CR.x, z: CR.z, r: 4 },
+  ...[45, 135, 225, 315].map((deg) => ({
+    x: CR.x + Math.cos((deg * Math.PI) / 180) * 13,
+    z: CR.z + Math.sin((deg * Math.PI) / 180) * 13,
+    r: 2.5,
+  })),
+];
+/** Where players land in the Volcano Mine when they leave the crater or it seals with them inside. */
+export const CRATER_EXIT = { x: MINE_ORIGIN.x + 4, z: MINE_ORIGIN.z + 7 } as const;
+
 /** Where boats land on the outer islands (west shore), and where players arrive. */
 function dockOf(c: { x: number; z: number }) {
   return { dock: { x: c.x - ISLAND_RADIUS + 3, z: c.z }, arrive: { x: c.x - ISLAND_RADIUS + 7, z: c.z } };
@@ -177,6 +197,18 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     obstacles: SWAMP_SNAGS,
   },
   swamp_mine: mineRegion('swamp_mine', 'Sunken Mine', 'swamp'),
+  crater: {
+    id: 'crater',
+    name: 'Crater Depths',
+    kind: 'mine',
+    island: 'volcano',
+    pvp: true,
+    origin: { x: CR.x, z: CR.z },
+    spawn: { x: CR.x, z: CR.z - 20 },
+    rect: null,
+    circle: { x: CR.x, z: CR.z, r: CRATER_RADIUS },
+    obstacles: CRATER_OBSTACLES,
+  },
 };
 
 /** The surface and mine region of each island. */
@@ -186,10 +218,11 @@ export const ISLAND_REGIONS: Record<IslandId, { surface: RegionId; mine: RegionI
   swamp: { surface: 'swamp', mine: 'swamp_mine' },
 };
 
-/** Mine depth layer (1, 2 or 3 = boss chamber) of a world position in a mine region. */
+/** Mine depth layer (1, 2 or 3 = boss chamber; 4 = the Crater Depths) of a world position in a mine region. */
 export function mineLayer(region: RegionId, z: number): number {
   const r = REGIONS[region];
   if (r.kind !== 'mine') return 0;
+  if (region === 'crater') return 4;
   const lz = z - r.origin.z;
   return lz < MINE_LAYER_Z[0] ? 1 : lz < MINE_LAYER_Z[1] ? 2 : 3;
 }
@@ -287,6 +320,8 @@ export interface PortalDef {
   to: RegionId;
   toX: number;
   toZ: number;
+  /** Phase 6: only usable while the crater is open (eruption phase 'open'). */
+  eruptionOnly?: boolean;
 }
 
 export const PORTAL_RANGE = 3.5;
@@ -329,6 +364,28 @@ export const PORTALS: readonly PortalDef[] = [
     to: 'volcano',
     toX: Math.cos(CAVE_ANGLE) * (CAVE_R + 3),
     toZ: Math.sin(CAVE_ANGLE) * (CAVE_R + 3),
+  },
+  // Phase 6: a crack in the Volcano Mine floor, a few steps past the entrance, opens during eruptions.
+  {
+    id: 'crater_in',
+    name: 'Crater Depths',
+    region: 'volcano_mine',
+    x: MO.x,
+    z: MO.z + 10,
+    to: 'crater',
+    toX: CR.x,
+    toZ: CR.z - 20,
+    eruptionOnly: true,
+  },
+  {
+    id: 'crater_out',
+    name: 'Back to the Volcano Mine',
+    region: 'crater',
+    x: CR.x,
+    z: CR.z - 23.5,
+    to: 'volcano_mine',
+    toX: CRATER_EXIT.x,
+    toZ: CRATER_EXIT.z,
   },
 ];
 

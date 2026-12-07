@@ -135,7 +135,7 @@ export interface Mine {
   dispose(): void;
 }
 
-function rng(seed: number): () => number {
+export function rng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;
@@ -146,7 +146,7 @@ function rng(seed: number): () => number {
   };
 }
 
-function lavaTexture(colors: readonly [string, string, string]): THREE.CanvasTexture {
+export function lavaTexture(colors: readonly [string, string, string]): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
@@ -171,7 +171,7 @@ function lavaTexture(colors: readonly [string, string, string]): THREE.CanvasTex
   return t;
 }
 
-function glowTexture(): THREE.CanvasTexture {
+export function glowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;

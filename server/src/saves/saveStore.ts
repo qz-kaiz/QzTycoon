@@ -18,6 +18,9 @@ import {
   isIslandId,
   isWeaponId,
   shopDay,
+  hatRefusal,
+  isEmberItemId,
+  totalPower,
 } from '@qztycoon/shared';
 
 export interface SaveStore {
@@ -90,11 +93,42 @@ function cleanIslands(v: unknown): string[] {
   return out;
 }
 
+/** Distinct valid species ids. */
+function cleanSpecies(v: unknown): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(v)) return out;
+  for (const id of v) if (typeof id === 'string' && DINO_BY_ID.has(id) && !out.includes(id)) out.push(id);
+  return out;
+}
+
+function cleanEmberItems(v: unknown): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(v)) return out;
+  for (const id of v) if (isEmberItemId(id) && !out.includes(id)) out.push(id);
+  return out;
+}
+
+/** A whole number >= 0 (capped so it stays a safe integer). */
+function whole(v: unknown, max = 1e9): number {
+  return Math.floor(num(v, max));
+}
+
+function cleanWeek(v: unknown): SaveData['week'] {
+  const empty = { id: '', power: 0, species: 0, earned: 0 };
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return empty;
+  const w = v as Record<string, unknown>;
+  if (typeof w.id !== 'string' || w.id.length === 0 || w.id.length > 16) return empty;
+  return { id: w.id, power: whole(w.power), species: whole(w.species), earned: num(w.earned, MAX_STAT) };
+}
+
+const MAX_STAT = 1e18;
+
 /**
- * Turns untrusted JSON (v1 to v4) into a valid SaveData, or null if it is not an object at all.
- * `today` is the current UTC day key; shop purchases are only kept when they were made today.
+ * Turns untrusted JSON (v1 to v5) into a valid SaveData (always v5), or null if it is not an object
+ * at all. `today` is the current UTC day key; shop purchases are only kept when they were made
+ * today. `now` (epoch ms) is where a `savedAt` in the future is clamped to.
  */
-export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())): SaveData | null {
+export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now()), now: number = Date.now()): SaveData | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   const owned: string[] = [];
@@ -108,8 +142,13 @@ export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())):
     for (const id of r.shopBought) if (typeof id === 'string' && DINO_BY_ID.has(id) && !shopBought.includes(id)) shopBought.push(id);
   }
   const dinos = dinoCounts(r.dinos, DINO_MAX_LEVEL);
+  const found = cleanSpecies(r.found);
+  for (const id of Object.keys(dinos)) if (!found.includes(id)) found.push(id);
+  const emberItems = cleanEmberItems(r.emberItems);
+  const hat = typeof r.hat === 'string' && hatRefusal(r.hat, found, emberItems) === null ? r.hat : '';
+  const savedAt = Math.min(num(r.savedAt, 1e16), now);
   return {
-    v: 4,
+    v: 5,
     cash: num(r.cash, MAX_CASH),
     owned,
     mined: minedCounts(r.mined),
@@ -127,6 +166,17 @@ export function sanitizeSave(raw: unknown, today: string = shopDay(Date.now())):
     islands: cleanIslands(r.islands),
     weapon: isWeaponId(r.weapon) ? r.weapon : 'pickaxe',
     bombs: Math.min(BOMB_MAX, Math.floor(num(r.bombs, 1e6))),
+    savedAt,
+    found,
+    embers: whole(r.embers),
+    embersEarned: whole(r.embersEarned),
+    emberItems,
+    reforges: whole(r.reforges),
+    hat,
+    power: totalPower(Object.entries(dinos)),
+    earned: num(r.earned, MAX_STAT),
+    bestNetWorth: num(r.bestNetWorth, MAX_STAT),
+    week: cleanWeek(r.week),
   };
 }
 

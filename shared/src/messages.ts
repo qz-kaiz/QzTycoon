@@ -1,4 +1,5 @@
 import type { OreId, WeaponId } from './economy';
+import type { LeaderboardEntry, LeaderboardId, LeaderboardPeriod } from './social';
 import type { IslandId, RegionId } from './world';
 /** Client → server and server → client message names and payloads. */
 
@@ -41,6 +42,20 @@ export const C2S = {
   BUY_BOMBS: 'buyBombs',
   /** Phase 5: ride one of your dinos, or get off. Payload: MountMessage. See mountRefusal. */
   MOUNT: 'mount',
+  /** Phase 6: Reforge (reset the run for Embers). Payload: none. Within BUTTON_RANGE of your Grand Forge; see reforgeRefusal. */
+  REFORGE: 'reforge',
+  /** Phase 6: buy an Ember shop item. Payload: EmberItemMessage. Anywhere; see emberRefusal. */
+  BUY_EMBER: 'buyEmber',
+  /** Phase 6: wear a hat ('' = the plain cap). Payload: SetHatMessage. See hatRefusal. */
+  SET_HAT: 'setHat',
+  /** Phase 6 wave 2: invite a player to your party. Payload: PartyInviteMessage. */
+  PARTY_INVITE: 'partyInvite',
+  /** Phase 6 wave 2: accept or decline an invite. Payload: PartyRespondMessage. */
+  PARTY_RESPOND: 'partyRespond',
+  /** Phase 6 wave 2: leave your party. Payload: none. */
+  PARTY_LEAVE: 'partyLeave',
+  /** Phase 6 wave 2: ask for a leaderboard. Payload: LeaderboardRequestMessage. Answered with S2C.LEADERBOARD. */
+  LEADERBOARD: 'leaderboard',
 } as const;
 
 export const S2C = {
@@ -74,7 +89,80 @@ export const S2C = {
   VAULT_STOLEN: 'vaultStolen',
   /** Phase 5: a lava bomb went off (explosion effect; damage comes as HIT messages). Payload: BombMessage. Broadcast. */
   BOMB: 'bomb',
+  /** Phase 6: what your machines made while you were away (popup). Payload: WelcomeBackMessage. Sent to that player. */
+  WELCOME_BACK: 'welcomeBack',
+  /** Phase 6: someone Reforged (celebration + chat line). Payload: ReforgedMessage. Broadcast. */
+  REFORGED: 'reforged',
+  /** Phase 6 wave 2: someone invited you to their party (popup with Accept / Decline). Payload: PartyInvitedMessage. */
+  PARTY_INVITE: 'partyInvite',
+  /** Phase 6 wave 2: a leaderboard you asked for. Payload: LeaderboardMessage. */
+  LEADERBOARD: 'leaderboard',
 } as const;
+
+export interface EmberItemMessage {
+  /** EmberItemId. */
+  id: string;
+}
+
+export interface SetHatMessage {
+  /** HatId, or '' for the plain cap. */
+  id: string;
+}
+
+export interface WelcomeBackMessage {
+  /** How long you were away. */
+  awayMs: number;
+  /** How much of it counted (at most OFFLINE_MAX_MS). */
+  countedMs: number;
+  /** Cash added straight to your pocket. */
+  cash: number;
+}
+
+export interface ReforgedMessage {
+  /** Session id of the player who Reforged. */
+  player: string;
+  /** Embers this Reforge paid. */
+  embers: number;
+  /** Embers they have earned in total (sets their income bonus). */
+  embersEarned: number;
+  /** Reforges they have done, this one included. */
+  reforges: number;
+}
+
+export interface PartyInviteMessage {
+  /** Session id of the player to invite. */
+  target: string;
+}
+
+export interface PartyRespondMessage {
+  /** Session id of the player who invited you. */
+  from: string;
+  accept: boolean;
+}
+
+export interface PartyInvitedMessage {
+  /** Session id and name of the player inviting you. */
+  from: string;
+  name: string;
+  /** The invite lapses after this long (PARTY_INVITE_MS). */
+  expiresInMs: number;
+}
+
+export interface LeaderboardRequestMessage {
+  board: LeaderboardId;
+  period: LeaderboardPeriod;
+}
+
+export interface LeaderboardMessage {
+  board: LeaderboardId;
+  period: LeaderboardPeriod;
+  /** weekKey of the weekly boards. */
+  week: string;
+  /** Top LEADERBOARD_SIZE, best first. */
+  entries: LeaderboardEntry[];
+  /** Your own row (also when you are outside the top), or null if you have no score yet. */
+  me: LeaderboardEntry | null;
+}
 
 export interface TravelMessage {
   island: IslandId;
@@ -315,7 +403,28 @@ export type NoticeCode =
   | 'mount_no_saddles'
   | 'mount_not_here'
   | 'mounted'
-  | 'dismounted';
+  | 'dismounted'
+  // Phase 6
+  | 'crater_closed'
+  | 'crater_sealed'
+  | 'reforge_locked'
+  | 'reforged'
+  | 'ember_owned'
+  | 'ember_too_poor'
+  | 'ember_bought'
+  | 'hat_locked'
+  | 'hat_set'
+  | 'dex_island_complete'
+  // Phase 6 wave 2
+  | 'party_invite_sent'
+  | 'party_invite_failed'
+  | 'party_full'
+  | 'party_joined'
+  | 'party_left'
+  | 'party_declined'
+  | 'party_expired'
+  | 'attack_party'
+  | 'party_sailed';
 
 export interface NoticeMessage {
   code: NoticeCode;

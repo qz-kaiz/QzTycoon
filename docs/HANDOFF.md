@@ -119,6 +119,31 @@ bar, bomb aiming, riding. Previews: `?preview=jungle|swamp|volcano&view=orbit|tr
 `?preview=mine&island=jungle|swamp&at=<z>`, `?panel=travel`, `?preview=weapons&view=hammer|bomb|bolt|rack`,
 `?preview=ride&dino=<id>`. Dev hook: the ridden dino is `__dwarfland.mounted` (`mount(id)` sends).
 
+## Phase 6 status: eruptions, endgame, Dino-dex rewards (part 1)
+Eruptions run on a fixed wall-clock schedule (`shared/src/eruption.ts`, `eruptionAt`): every 20 min a
+60 s warning, then the Crater Depths (region `crater`, circle at (1200, 0)) open for 3 min through the
+`crater_in` crack in the Volcano Mine (`eruptionOnly` portal); the seal moves everyone left inside to
+`CRATER_EXIT` with their ore. Every room sees the same phase. State:
+`eruptionPhase`, `eruptionEndsAt` (serverTime ms), `eruptionCycle` (seeds the client-only lava rain,
+`lavaDropsBetween`). Magma Core (`magma_core`, $1M ingot, eruption-only, no dropper) sits on the last
+10 rock indices; every Magma Core rock gives a Legendary/Mythic piece (`FOSSIL_CHANCE_BY_ORE`).
+Endgame (`shared/src/endgame.ts`): the Grand Forge ($10B, needs every ore automated and the Swamp)
+enables Reforge (`C2S.REFORGE` at the forge): resets cash, machines (except borders) and discoveries,
+pays `embersForReforge(netWorth)` Embers (+2% income each, forever, `embersEarned`); the Ember shop
+(`EMBER_ITEMS`, `C2S.BUY_EMBER`, key H) sells forever-machines (Ember Anvil x1.5, Ember Bellows
+droppers +50%), perks (Memory Stone, Head Start, Lucky Pick) and hats. Hats (`HATS`, `C2S.SET_HAT`)
+also come from completing an island's Dino-dex (`found` = species ever owned; `completedIslands`):
++5% income, a hat and a name-tag badge per island. Income = `incomeMultiplier({power, found,
+embersEarned, emberItems})`. Offline earnings: 25% speed for up to 4 h (`offlineEarnings`), paid to
+cash on join with a `WELCOME_BACK` popup. Saves v5 also keep leaderboard stats (`power`, `earned`,
+`bestNetWorth`, weekly baseline `week`). Server: `systems/eruption.ts`, `systems/endgame.ts`.
+Client: `world/crater.ts`, `world/crack.ts`, `world/eruptionFx.ts`, `world/machines/grandForge.ts`,
+`entities/hats.ts`, `ui/Endgame.tsx`, `ui/EmberPanel.tsx`. Previews: `?preview=crater`,
+`?preview=eruption&phase=warning|open`, `?preview=grandforge[&reforge=1]`, `?preview=hats`,
+`?panel=embers`. Playtest server: `POST 127.0.0.1:2599/eruption {"phase": "open"}` jumps the volcano,
+`/grant` also takes `embers`, `emberItems`, `found` ('all' or island ids), `hat`, `vault`.
+Part 2 (parties, leaderboards, minimap) follows.
+
 ## Headless playtest recipe
 `npm run dev`; register with `POST /auth/register` (Origin http://localhost:5173), put the token in
 localStorage `dwarfland.session`, click Play, wait ~2 s, probe S and D (W can be blocked by the gold rock at (17.5, 0)) to learn directions, then drive the game with

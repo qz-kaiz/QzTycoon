@@ -63,6 +63,7 @@ export function pileSlot(i: number): { x: number; z: number; layer: number } {
 
 /** Which ore the pile ingots look like, from how rich the vault is. */
 export function pileOre(vault: number, index: number): OreId {
+  if (vault >= 100_000_000) return index % 3 === 0 ? 'magma_core' : 'gold';
   if (vault >= 2000) return index % 3 === 0 ? 'iron' : 'gold';
   if (vault >= 60) return index % 3 === 0 ? 'copper' : 'iron';
   return index % 2 === 0 ? 'stone' : 'copper';

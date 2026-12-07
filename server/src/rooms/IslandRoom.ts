@@ -70,6 +70,21 @@ import {
   type IslandAuthData,
   type NoticeCode,
   type NoticeMessage,
+  CRATER_EXIT,
+  eruptionOffsetFor,
+  type EruptionPhase,
+  type EmberItemMessage,
+  type SetHatMessage,
+  type ReforgedMessage,
+  type WelcomeBackMessage,
+  type IncomeSources,
+  dropperSpeedMultiplier,
+  fossilLuck,
+  incomeMultiplier,
+  isCraterRock,
+  netWorth,
+  rollWeek,
+  type PlayerStats,
 } from '@qztycoon/shared';
 import type { AuthService } from '../auth/service.js';
 import { IslandState, MobState, PlayerState, PlotState, RockState } from '../schema/IslandState.js';
@@ -112,6 +127,17 @@ import { createMob, createWildMob, damageMob, isWild, knockBackMob, tickMob, typ
 import { checkBuyBombs, checkEquip, checkMount, checkThrow, inBlast, validWeapon, PLAYER_BLAST_RADIUS } from '../systems/weapons.js';
 import { applyTame, tamerOfMob } from '../systems/wild.js';
 import { planTravel } from '../systems/travel.js';
+import { ERUPTION_CHAT, eruptionActions, eruptionNow } from '../systems/eruption.js';
+import {
+  addFound,
+  checkEmberBuy,
+  checkReforge,
+  checkSetHat,
+  islandCompleteChat,
+  islandCompleteText,
+  offlinePay,
+  planReforge,
+} from '../systems/endgame.js';
 import {
   RateLimiter,
   applyMove,
@@ -154,6 +180,10 @@ interface PlayerRuntime {
   lastBordersNoticeAt: number;
   /** Last intruder alert per plot index. */
   intruderAt: Map<number, number>;
+  /** Leaderboard stats (kept server-side, saved in v5). */
+  earned: number;
+  bestNetWorth: number;
+  week: SaveData['week'];
 }
 
 interface PlotData {
@@ -178,6 +208,15 @@ interface Detached {
   islands: string[];
   weapon: SaveData['weapon'];
   bombs: number;
+  found: string[];
+  embers: number;
+  embersEarned: number;
+  emberItems: string[];
+  reforges: number;
+  hat: string;
+  earned: number;
+  bestNetWorth: number;
+  week: SaveData['week'];
 }
 
 const FULL_NOTICE_MS = 3000;
@@ -261,6 +300,25 @@ const NOTICE_TEXT: Record<NoticeCode, string> = {
   mount_not_here: "You can't ride here.",
   mounted: 'You hopped on!',
   dismounted: 'You hopped off.',
+  crater_closed: 'The crack is sealed. It opens when the volcano erupts.',
+  crater_sealed: 'The Crater Depths sealed! You were pulled back to the Volcano Mine.',
+  reforge_locked: 'Build the Grand Forge first.',
+  reforged: 'Reforged! Your forge starts over, faster than before.',
+  ember_owned: 'You already have that.',
+  ember_too_poor: 'Not enough Embers yet.',
+  ember_bought: 'Yours, forever.',
+  hat_locked: "You haven't unlocked that hat yet.",
+  hat_set: 'Hat changed.',
+  dex_island_complete: 'You found every dino of an island! +5% income forever.',
+  party_invite_sent: 'Party invite sent.',
+  party_invite_failed: "Couldn't invite that player.",
+  party_full: 'That party is full.',
+  party_joined: 'You joined the party.',
+  party_left: 'You left the party.',
+  party_declined: 'The invite was declined.',
+  party_expired: 'The party invite expired.',
+  attack_party: "You can't hurt a party member.",
+  party_sailed: 'Your party sailed together.',
 };
 
 /**
@@ -311,6 +369,8 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private lastSaveSweepAt = 0;
   /** Random source for fossil finds (tests replace it). */
   rand: () => number = Math.random;
+  /** Added to the clock to find the eruption phase (forceEruption sets it; tests and playtests only). */
+  eruptionOffsetMs = 0;
 
   override onCreate(): void {
     this.state = new IslandState();
@@ -361,6 +421,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       this.state.mobs.set(mob.id, ms);
       this.syncMob(mob);
     }
+    this.updateEruption(true);
     this.setSimulationInterval(() => this.tick(this.now()), 1000 / SERVER_TICK_HZ);
 
     this.onMessage(C2S.MOVE, (client, message: unknown) => this.handleMove(client, message));
@@ -382,6 +443,9 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.onMessage(C2S.BUY_BOMBS, (client, message: unknown) => this.handleBuyBombs(client, message));
     this.onMessage(C2S.THROW_BOMB, (client, message: unknown) => this.handleThrowBomb(client, message));
     this.onMessage(C2S.MOUNT, (client, message: unknown) => this.handleMount(client, message));
+    this.onMessage(C2S.REFORGE, (client) => this.handleReforge(client));
+    this.onMessage(C2S.BUY_EMBER, (client, message: unknown) => this.handleBuyEmber(client, message));
+    this.onMessage(C2S.SET_HAT, (client, message: unknown) => this.handleSetHat(client, message));
   }
 
   override async onDispose(): Promise<void> {
@@ -399,6 +463,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const dt = Math.min(Math.max((now - this.lastTickAt) / 1000, 0), 2);
     this.lastTickAt = now;
 
+    this.updateEruption(false);
     respawnRocks(this.state.rocks, this.rockRespawnAt, now);
     this.tickCombat(now, dt);
 
@@ -412,7 +477,12 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       if (!plot.ownerId && !plot.reserved) continue;
       let rt = this.plotRuntime.get(plot.index);
       if (!rt) this.plotRuntime.set(plot.index, (rt = createPlotRuntime()));
-      rt.power = this.ownerPower(plot);
+      const src = this.ownerSources(plot);
+      if (src) {
+        rt.power = src.power;
+        rt.incomeMult = incomeMultiplier(src);
+        rt.dropperSpeed = dropperSpeedMultiplier(src.emberItems);
+      }
       const { autoCollectDue } = tickPlot(plot, rt, dt);
       if (autoCollectDue && plot.vault > 0) this.autoCollect(plot, rt, now);
       if (rt.autoPending > 0 && now - rt.autoNotifiedAt >= 5000) {
@@ -438,25 +508,37 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     }
   }
 
-  /** Owner's power: live while online, last known while the plot is held for them. */
-  private ownerPower(plot: PlotState): number {
+  /**
+   * What sets the plot owner's income: live while online, from the held copy while the plot is held
+   * for them, or null (the plot keeps its last known multiplier).
+   */
+  private ownerSources(plot: PlotState): (IncomeSources & { emberItems: string[] }) | null {
     const player = plot.ownerId ? this.state.players.get(plot.ownerId) : undefined;
-    if (player) return player.power;
+    if (player) return { power: player.power, found: player.found, embersEarned: player.embersEarned, emberItems: [...player.emberItems] };
     const accountId = this.plots.reservedFor(plot.index);
     const d = accountId ? this.detached.get(accountId) : undefined;
-    return d ? powerOf(new Map(Object.entries(d.dinos))) : (this.plotRuntime.get(plot.index)?.power ?? 0);
+    if (!d) return null;
+    return { power: powerOf(new Map(Object.entries(d.dinos))), found: d.found, embersEarned: d.embersEarned, emberItems: d.emberItems };
+  }
+
+  /** Cash earned by income (collects, loot, theft, offline pay): pocket plus the lifetime stat. */
+  private earn(player: PlayerState, amount: number): void {
+    player.cash += amount;
+    const rt = this.runtime.get(player.id);
+    if (rt) rt.earned += amount;
   }
 
   private autoCollect(plot: PlotState, rt: PlotRuntime, now: number): void {
     const amount = plot.vault;
     const player = plot.ownerId ? this.state.players.get(plot.ownerId) : undefined;
     if (player) {
-      player.cash += amount;
+      this.earn(player, amount);
     } else {
       const accountId = this.plots.reservedFor(plot.index);
       const d = accountId ? this.detached.get(accountId) : undefined;
       if (!d) return;
       d.cash += amount;
+      d.earned += amount;
     }
     plot.vault = 0;
     rt.autoPending += amount;
@@ -486,8 +568,23 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   }
 
   private buildSave(p: Detached, plotIndex: number, plot: PlotData | null): SaveData {
+    const now = this.now();
+    const power = powerOf(new Map(Object.entries(p.dinos)));
+    const bestNetWorth = Math.max(p.bestNetWorth, netWorth(p.cash, plot?.vault ?? 0, plot?.owned ?? []));
+    const stats: PlayerStats = { power, species: p.found.length, bestNetWorth, earned: p.earned };
     return {
-      v: 4,
+      v: 5,
+      savedAt: now,
+      found: [...p.found],
+      embers: p.embers,
+      embersEarned: p.embersEarned,
+      emberItems: [...p.emberItems],
+      reforges: p.reforges,
+      hat: p.hat,
+      power,
+      earned: p.earned,
+      bestNetWorth,
+      week: rollWeek(p.week, now, stats),
       squad: [...p.squad],
       islands: [...p.islands],
       weapon: p.weapon,
@@ -515,7 +612,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     if (!rt || !player || rt.readOnly) return;
     const plot = player.plot >= 0 ? this.state.plots[player.plot] : undefined;
     const snap = this.snapshotPlayer(player, rt);
-    this.saveQueue.enqueue(rt.accountId, this.buildSave(snap, plot ? plot.index : -1, plot ? this.plotData(plot) : rt.pending));
+    const save = this.buildSave(snap, plot ? plot.index : -1, plot ? this.plotData(plot) : rt.pending);
+    rt.bestNetWorth = save.bestNetWorth;
+    rt.week = save.week;
+    this.saveQueue.enqueue(rt.accountId, save);
   }
 
   private snapshotPlayer(player: PlayerState, rt: PlayerRuntime): Detached {
@@ -534,6 +634,15 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       islands: [...player.islands],
       weapon: player.weapon as SaveData['weapon'],
       bombs: player.bombs,
+      found: [...player.found],
+      embers: player.embers,
+      embersEarned: player.embersEarned,
+      emberItems: [...player.emberItems],
+      reforges: player.reforges,
+      hat: player.hat,
+      earned: rt.earned,
+      bestNetWorth: rt.bestNetWorth,
+      week: rt.week,
     };
   }
 
@@ -628,8 +737,27 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       const ownedNow = restored >= 0 ? [...this.state.plots[restored]!.owned] : (pending?.owned ?? []);
       player.weapon = validWeapon(base.weapon, ownedNow);
       player.bombs = base.bombs;
+      for (const id of base.found) player.found.push(id);
+      player.embers = base.embers;
+      player.embersEarned = base.embersEarned;
+      for (const id of base.emberItems) player.emberItems.push(id);
+      player.reforges = base.reforges;
+      player.hat = base.hat;
     }
     player.power = powerOf(player.dinos);
+    // Machines kept working while the player was away (only for a save loaded from the database:
+    // a held plot was already running in memory).
+    let offline: WelcomeBackMessage | null = null;
+    if (!held && save && hasPlotData(save)) {
+      const pay = offlinePay({
+        owned: save.owned, power: player.power, found: save.found, embersEarned: save.embersEarned,
+        emberItems: save.emberItems, savedAt: save.savedAt, now: this.now(),
+      });
+      if (pay.cash > 0) {
+        player.cash += pay.cash;
+        offline = { awayMs: pay.awayMs, countedMs: pay.countedMs, cash: pay.cash };
+      }
+    }
     player.region = 'volcano';
     player.maxHp = maxHp(0);
     player.hp = player.maxHp;
@@ -662,11 +790,19 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       spawn: { x: spawn.x, z: spawn.z },
       lastBordersNoticeAt: 0,
       intruderAt: new Map(),
+      earned: (base?.earned ?? 0) + (offline?.cash ?? 0),
+      bestNetWorth: base?.bestNetWorth ?? 0,
+      week: base?.week ?? { id: '', power: 0, species: 0, earned: 0 },
     });
+    {
+      const rt = this.runtime.get(client.sessionId)!;
+      rt.week = rollWeek(rt.week, this.now(), { power: player.power, species: player.found.length, bestNetWorth: rt.bestNetWorth, earned: rt.earned });
+    }
     if (held && restored >= 0) this.notify(client, 'plot_restored', false);
     else if (save && (loadedPlotData || pending || save.cash > 0 || Object.keys(save.mined).length > 0)) {
       this.notify(client, 'progress_loaded', false);
     }
+    if (offline) client.send(S2C.WELCOME_BACK, offline);
     client.send(S2C.CHAT_HISTORY, this.chat.recent());
     this.systemChat(`${name} arrived on the island.`);
   }
@@ -752,7 +888,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     if (out.broke) this.rockRespawnAt[out.msg.rock] = now + rockRespawnMs(out.msg.rock);
     client.send(S2C.MINED, out.msg);
     if (out.broke) {
-      const found = findFossil(player, rt, out.msg.ore, this.rand);
+      const found = findFossil(player, rt, out.msg.ore, this.rand, fossilLuck([...player.emberItems]));
       if (found) client.send(S2C.FOSSIL_FOUND, found);
     }
     if (out.backpackFull && now - rt.lastFullNoticeAt >= FULL_NOTICE_MS) {
@@ -801,7 +937,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     }
     const amount = ctx.plot.vault;
     ctx.plot.vault = 0;
-    ctx.player.cash += amount;
+    this.earn(ctx.player, amount);
     const msg: CollectedMessage = { amount, auto: false };
     client.send(S2C.COLLECTED, msg);
   }
@@ -840,8 +976,18 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const msg: DinoGainedMessage = { player: client.sessionId, id, level, how };
     this.broadcast(S2C.DINO_GAINED, msg);
     const name = DINO_BY_ID.get(id)?.name ?? id;
+    this.noteFound(player, id);
     const verb = how === 'revived' ? 'revived' : 'bought';
     this.systemChat(`${player.name} ${verb} a ${name}!${level > 1 ? ` (level ${level})` : ''}`);
+  }
+
+  /** Adds a species to the Dino-dex; completing an island tells the player and the room. */
+  private noteFound(player: PlayerState, species: string): void {
+    const client = this.clients.getById(player.id);
+    for (const island of addFound(player.found, species)) {
+      if (client) this.notify(client, 'dex_island_complete', false, islandCompleteText(island));
+      this.systemChat(islandCompleteChat(player.name, island));
+    }
   }
 
   private handleRevive(client: Client, message: unknown): void {
@@ -1036,6 +1182,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       if (res.code !== 'ignore') this.notify(client, res.code, true);
       return;
     }
+    if (res.portal.eruptionOnly && this.state.eruptionPhase !== 'open') {
+      this.notify(client, 'crater_closed', true);
+      return;
+    }
     rt.target = '';
     this.placePlayer(client.sessionId, res.portal.to, res.portal.toX, res.portal.toZ, 'portal');
   }
@@ -1183,7 +1333,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       this.wildTamed(mob, killer);
       return;
     }
-    killer.cash += def.cash;
+    this.earn(killer, def.cash);
     const loot: MobLootMessage = { mob: mob.id, cash: def.cash };
     client?.send(S2C.MOB_LOOT, loot);
     const rt = this.runtime.get(killer.id);
@@ -1204,6 +1354,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const res = applyTame(tamer, mob.species);
     const name = DINO_BY_ID.get(mob.species)?.name ?? 'dino';
     const client = this.clients.getById(tamerId);
+    this.noteFound(tamer, mob.species);
     tamer.power = powerOf(tamer.dinos);
     this.refreshSquad(tamer);
     const msg: DinoGainedMessage = { player: tamerId, id: mob.species, level: res.kind === 'tamed' ? res.level : DINO_MAX_LEVEL, how: 'tamed', wild: mob.id };
@@ -1252,6 +1403,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
         killer.power = powerOf(killer.dinos);
         this.refreshSquad(victim);
         this.refreshSquad(killer);
+        this.noteFound(killer, theft.id);
         if (victim.mount === theft.id) this.dismount(victim, true);
         msg.stolenDino = theft.id;
         const name = DINO_BY_ID.get(theft.id)?.name ?? theft.id;
@@ -1464,6 +1616,121 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     if (client) this.notify(client, 'dismounted', false);
   }
 
+  // -------------------------------------------------------------------------------------------
+  // Eruptions, Reforge, Embers, hats
+  // -------------------------------------------------------------------------------------------
+
+  /** Follows the eruption clock: sets the synced fields and, on a phase change, runs its effects. */
+  private updateEruption(silent: boolean): void {
+    const st = eruptionNow(this.now(), this.eruptionOffsetMs);
+    const serverTime = this.now() - this.startedAt;
+    this.state.eruptionCycle = st.cycle;
+    const endsAt = serverTime + st.endsInMs;
+    if (Math.abs(endsAt - this.state.eruptionEndsAt) >= 1) this.state.eruptionEndsAt = endsAt;
+    const prev = this.state.eruptionPhase as EruptionPhase;
+    if (st.phase === prev) return;
+    this.state.eruptionPhase = st.phase;
+    if (silent) return;
+    for (const action of eruptionActions(prev, st.phase)) {
+      if (action === 'seal') {
+        this.sealCrater();
+        this.systemChat(ERUPTION_CHAT.seal);
+      } else if (action === 'warn') {
+        this.systemChat(ERUPTION_CHAT.warn);
+      } else {
+        this.state.rocks.forEach((rock, i) => {
+          if (!isCraterRock(i)) return;
+          rock.hp = ORES[rock.ore as OreId].rockHp;
+          rock.alive = true;
+          this.rockRespawnAt[i] = 0;
+        });
+        this.systemChat(ERUPTION_CHAT.open);
+      }
+    }
+  }
+
+  /** The crater closes: everyone inside (knocked out too) lands in the Volcano Mine, keeping their ore. */
+  private sealCrater(): void {
+    for (const p of [...this.state.players.values()]) {
+      if (p.region !== 'crater') continue;
+      this.placePlayer(p.id, 'volcano_mine', CRATER_EXIT.x, CRATER_EXIT.z, 'portal');
+      const client = this.clients.getById(p.id);
+      if (client) this.notify(client, 'crater_sealed', false);
+    }
+  }
+
+  /** Jumps the eruption clock so `phase` begins now and applies it at once (tests, playtest servers). */
+  forceEruption(phase: EruptionPhase): void {
+    this.eruptionOffsetMs = eruptionOffsetFor(phase, this.now());
+    this.updateEruption(false);
+  }
+
+  private handleReforge(client: Client): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player || !rt.actionLimiter.allow(this.now())) return;
+    const plot = player.plot >= 0 ? this.state.plots[player.plot] : undefined;
+    const owned = plot ? [...plot.owned] : [];
+    const check = checkReforge({ region: player.region as RegionId, ko: player.ko, plot: player.plot, owned, x: rt.motion.x, z: rt.motion.z });
+    if (!check.ok) {
+      this.notify(client, check.code, true);
+      return;
+    }
+    if (!plot) return;
+    const plan = planReforge({
+      cash: player.cash, vault: plot.vault, owned, mined: toRecord(player.mined),
+      emberItems: [...player.emberItems], bestNetWorth: rt.bestNetWorth,
+    });
+    rt.bestNetWorth = plan.bestNetWorth;
+    player.embers += plan.gained;
+    player.embersEarned += plan.gained;
+    player.reforges += 1;
+    plot.owned.clear();
+    for (const id of plan.owned) plot.owned.push(id);
+    plot.vault = 0;
+    plot.furnace.clear();
+    this.plotRuntime.delete(plot.index);
+    player.carried.clear();
+    player.cash = plan.cash;
+    fillMap(player.mined, plan.mined);
+    player.weapon = validWeapon(player.weapon, plan.owned);
+    this.dismount(player, false);
+    const msg: ReforgedMessage = { player: player.id, embers: plan.gained, embersEarned: player.embersEarned, reforges: player.reforges };
+    this.broadcast(S2C.REFORGED, msg);
+    this.notify(client, 'reforged', false, `Reforged! +${plan.gained} Embers. Your forge starts over, faster than before.`);
+    this.systemChat(`${player.name} reforged the Grand Forge and earned ${plan.gained} Embers!`);
+    this.savePlayer(client.sessionId);
+  }
+
+  private handleBuyEmber(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player || !rt.actionLimiter.allow(this.now())) return;
+    const res = checkEmberBuy((message as Partial<EmberItemMessage> | null)?.id, [...player.emberItems], player.embers);
+    if (!res.ok) {
+      if (res.code !== 'ignore') this.notify(client, res.code, true);
+      return;
+    }
+    player.embers -= res.price;
+    player.emberItems.push(res.id);
+    this.notify(client, 'ember_bought', false, `${res.name} is yours, forever.`);
+    this.savePlayer(client.sessionId);
+  }
+
+  private handleSetHat(client: Client, message: unknown): void {
+    const rt = this.runtime.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    if (!rt || !player || !rt.actionLimiter.allow(this.now())) return;
+    const res = checkSetHat((message as Partial<SetHatMessage> | null)?.id, player.found, [...player.emberItems]);
+    if (!res.ok) {
+      if (res.code !== 'ignore') this.notify(client, res.code, true, res.text);
+      return;
+    }
+    player.hat = res.id;
+    this.notify(client, 'hat_set', false, res.id ? `Now wearing the ${res.name}.` : 'Back to the plain cap.');
+    this.savePlayer(client.sessionId);
+  }
+
   private handleStealVault(client: Client, message: unknown): void {
     const rt = this.runtime.get(client.sessionId);
     const player = this.state.players.get(client.sessionId);
@@ -1489,7 +1756,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     }
     const plot = this.state.plots[res.plot]!;
     plot.vault -= res.amount;
-    player.cash += res.amount;
+    this.earn(player, res.amount);
     this.vaultStolenAt.set(res.plot, now);
     const stolen: VaultStolenMessage = { plot: res.plot, thief: client.sessionId, amount: res.amount };
     this.broadcast(S2C.VAULT_STOLEN, stolen);

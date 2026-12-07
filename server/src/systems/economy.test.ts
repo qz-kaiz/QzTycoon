@@ -299,3 +299,34 @@ describe('island-gated purchases and mining (Phase 5)', () => {
     expect(sun.furnace.get('emerald')).toBe(71); // +1 dropped, Sunforge smelts 30/s
   });
 });
+
+describe('Phase 6 income multipliers in the plot tick', () => {
+  it('uses the full income multiplier (Ember Anvil, dex islands, Embers) instead of power alone', () => {
+    const base = plot([], { stone: 10 });
+    run(base, createPlotRuntime(), 2);
+    const rt = createPlotRuntime();
+    rt.incomeMult = 1.5 * 1.05 * 1.2;
+    const boosted = plot([], { stone: 10 });
+    run(boosted, rt, 2);
+    expect(boosted.vault / base.vault).toBeCloseTo(1.5 * 1.05 * 1.2, 5);
+  });
+  it('falls back to the power bonus while no multiplier is set', () => {
+    const rt = createPlotRuntime();
+    rt.power = 5000;
+    const p = plot([], { stone: 10 });
+    run(p, rt, 2);
+    expect(p.vault).toBeCloseTo(2 * 1.5);
+  });
+  it('Ember Bellows makes droppers 50% faster', () => {
+    const slow = plot(['conveyor', 'dropper_stone'], {});
+    const fast = plot(['conveyor', 'dropper_stone'], {});
+    const rt = createPlotRuntime();
+    rt.dropperSpeed = 1.5;
+    tickPlot(slow, createPlotRuntime(), 1);
+    tickPlot(fast, rt, 1);
+    tickPlot(slow, createPlotRuntime(), 1);
+    tickPlot(fast, rt, 1);
+    const total = (p: ReturnType<typeof plot>) => totalOf(p.furnace) + Math.round(p.vault);
+    expect(total(fast)).toBeGreaterThan(total(slow));
+  });
+});

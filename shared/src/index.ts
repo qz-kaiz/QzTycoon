@@ -8,3 +8,6 @@ export * from './economy';
 export * from './dinos';
 export * from './world';
 export * from './combat';
+export * from './eruption';
+export * from './endgame';
+export * from './social';

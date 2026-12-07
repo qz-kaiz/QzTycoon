@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'preact/hooks';
 import { RARITIES, RARITY_INFO, dinoPower, type DinoDef, type Rarity } from '@qztycoon/shared';
+import { ISLAND_IDS } from '@qztycoon/shared';
+import { dexReward } from '../logic/endgame';
+import endStyles from './Endgame.module.css';
 import { groupDex, type DexEntry } from '../logic/dinos';
 import { DinoThumb } from './DinoThumb';
 import { RideButton, type RideInfo } from './WeaponBar';
@@ -10,17 +13,19 @@ const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 export interface DexBookProps {
   dinos: Record<string, number>;
   fossils: Record<string, number>;
+  /** Phase 6: species ever owned (reward progress; survives theft). */
+  found?: string[];
   ride: RideInfo;
   onClose(): void;
 }
 
 /** The Dino-dex: every species by home island; unfound ones are silhouettes. */
-export function DexBook({ dinos, fossils, ride, onClose }: DexBookProps) {
+export function DexBook({ dinos, fossils, found: everOwned = [], ride, onClose }: DexBookProps) {
   const [rarity, setRarity] = useState<Rarity | 'all'>('all');
   const [selected, setSelected] = useState<string | null>(null);
-  const groups = useMemo(() => groupDex(dinos, fossils, rarity), [dinos, fossils, rarity]);
+  const groups = useMemo(() => groupDex(dinos, fossils, rarity, everOwned), [dinos, fossils, rarity, everOwned]);
   const total = groups.reduce((s, g) => s + g.entries.length, 0);
-  const all = useMemo(() => groupDex(dinos, fossils), [dinos, fossils]);
+  const all = useMemo(() => groupDex(dinos, fossils, 'all', everOwned), [dinos, fossils, everOwned]);
   const found = all.reduce((s, g) => s + g.found, 0);
   const count = all.reduce((s, g) => s + g.entries.length, 0);
   const sel = useMemo(() => all.flatMap((g) => g.entries).find((e) => e.def.id === selected) ?? null, [all, selected]);
@@ -66,6 +71,7 @@ export function DexBook({ dinos, fossils, ride, onClose }: DexBookProps) {
                   <h3 class={styles.island}>
                     {g.name} <span>{g.found} found</span>
                   </h3>
+                  <RewardLine island={g.island} found={everOwned} />
                   <div class={styles.grid}>
                     {g.entries.map((e) => (
                       <DexCell key={e.def.id} e={e} on={selected === e.def.id} onSelect={() => setSelected(e.def.id)} />
@@ -77,6 +83,20 @@ export function DexBook({ dinos, fossils, ride, onClose }: DexBookProps) {
         </div>
         <Detail entry={sel} ride={ride} />
       </div>
+    </div>
+  );
+}
+
+function RewardLine({ island, found }: { island: (typeof ISLAND_IDS)[number]; found: string[] }) {
+  const r = dexReward(island, found);
+  return (
+    <div class={`${endStyles.dexReward} ${r.complete ? endStyles.dexRewardDone : ''}`}>
+      <span>{r.text}</span>
+      {r.complete ? <span class={endStyles.ribbon}>Complete!</span> : (
+        <div class={endStyles.rewardBar}>
+          <div style={{ width: `${Math.round(r.frac * 100)}%` }} />
+        </div>
+      )}
     </div>
   );
 }

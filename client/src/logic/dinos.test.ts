@@ -99,4 +99,14 @@ describe('texts', () => {
     expect(fossilToast('Stegosaurus', 3, 8, 16)).toBe('Fossil: Stegosaurus piece 3/8 (+16 dust)');
     expect(fossilToast('Stegosaurus', 0, 8, 16)).toContain('turned to dust');
   });
+
+  it('keeps a species found once it was ever owned, even with no copies or pieces', () => {
+    const plain = groupDex({}, {}).flatMap((g) => g.entries);
+    expect(plain.every((e) => !e.found)).toBe(true);
+    const id = plain[0]!.def.id;
+    const kept = groupDex({}, {}, 'all', [id]).flatMap((g) => g.entries);
+    expect(kept.find((e) => e.def.id === id)?.found).toBe(true);
+    expect(kept.filter((e) => e.found)).toHaveLength(1);
+    expect(dexProgress({}, {}, [id]).found).toBe(1);
+  });
 });

@@ -118,8 +118,9 @@ export interface DexGroup {
   found: number;
 }
 
-export function isFound(copies: number, pieces: number): boolean {
-  return copies > 0 || pieces > 0;
+/** Found = owned now, or has dug-up pieces, or was ever owned (a stolen dino stays found). */
+export function isFound(copies: number, pieces: number, everOwned = false): boolean {
+  return copies > 0 || pieces > 0 || everOwned;
 }
 
 /** All species grouped by home island (volcano, jungle, swamp), rarest last within a group, optionally filtered. */
@@ -127,7 +128,9 @@ export function groupDex(
   dinos: ReadonlyMap<string, number> | Record<string, number>,
   fossils: ReadonlyMap<string, number> | Record<string, number>,
   rarity: Rarity | 'all' = 'all',
+  everOwned: readonly string[] = [],
 ): DexGroup[] {
+  const ever = new Set(everOwned);
   const get = (m: ReadonlyMap<string, number> | Record<string, number>, id: string): number => (m instanceof Map ? (m.get(id) ?? 0) : ((m as Record<string, number>)[id] ?? 0));
   const rank = (r: Rarity) => RARITIES.indexOf(r);
   const groups: DexGroup[] = ISLAND_ORDER.map((island) => ({ island, name: ISLAND_NAMES[island], entries: [], found: 0 }));
@@ -136,7 +139,7 @@ export function groupDex(
     if (!g) continue;
     const copies = get(dinos, def.id);
     const pieces = get(fossils, def.id);
-    const found = isFound(copies, pieces);
+    const found = isFound(copies, pieces, ever.has(def.id));
     if (found) g.found++;
     if (rarity !== 'all' && def.rarity !== rarity) continue;
     g.entries.push({ def, copies: dinoLevel(copies), pieces, found });
@@ -145,9 +148,9 @@ export function groupDex(
   return groups;
 }
 
-export function dexProgress(dinos: ReadonlyMap<string, number> | Record<string, number>, fossils: ReadonlyMap<string, number> | Record<string, number>): { found: number; total: number } {
+export function dexProgress(dinos: ReadonlyMap<string, number> | Record<string, number>, fossils: ReadonlyMap<string, number> | Record<string, number>, everOwned: readonly string[] = []): { found: number; total: number } {
   let found = 0;
-  for (const g of groupDex(dinos, fossils)) found += g.found;
+  for (const g of groupDex(dinos, fossils, 'all', everOwned)) found += g.found;
   return { found, total: DINOS.length };
 }
 

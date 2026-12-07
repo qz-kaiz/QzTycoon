@@ -5,6 +5,8 @@ import { crossbowMesh, hammerMesh } from '../world/machines/weaponRack';
 import { saddle } from '../world/machines/saddleWorkshop';
 import { hpColor } from '../logic/combat';
 import { seatOffset, swingSeconds } from '../logic/weapons';
+import { isHatId } from '@qztycoon/shared';
+import { buildHat, type Hat } from './hats';
 import { DinoRig } from './dino/DinoModel';
 import { instantiateDwarf, loadDwarf } from './dwarfModel';
 
@@ -26,7 +28,7 @@ export class PlayerView {
   readonly root = new THREE.Group();
   private readonly label: THREE.Sprite;
   private readonly labelMat: THREE.SpriteMaterial;
-  private readonly labelTex: THREE.CanvasTexture;
+  private labelTex: THREE.CanvasTexture;
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<Anim, THREE.AnimationAction>();
   private current: Anim | null = null;
@@ -63,10 +65,17 @@ export class PlayerView {
   private legR: THREE.Object3D | null = null;
   private hpBg: THREE.Sprite | null = null;
   private hpFg: THREE.Sprite | null = null;
+  private readonly name: string;
+  private badges: number[] = [];
+  private hatId = '';
+  private hat: Hat | null = null;
+  private head: THREE.Object3D | null = null;
+  private capMeshes: THREE.Object3D[] = [];
 
   /** `showLabel` is off for the local player: you know your own name. */
   constructor(name: string, color: number, showLabel = true) {
-    this.labelTex = makeLabelTexture(name);
+    this.name = name;
+    this.labelTex = makeLabelTexture(name, []);
     this.labelMat = new THREE.SpriteMaterial({ map: this.labelTex, depthTest: false, transparent: true });
     this.label = new THREE.Sprite(this.labelMat);
     const aspect = this.labelTex.image.width / this.labelTex.image.height;
@@ -98,8 +107,46 @@ export class PlayerView {
         }
         this.actions.set(clip.name as Anim, action);
       }
+      this.head = root.getObjectByName('head') ?? null;
+      this.capMeshes = ['Cap', 'CapBrim'].map((n) => root.getObjectByName(n)).filter((o): o is THREE.Object3D => !!o);
+      this.applyHat();
       this.play('Idle');
     });
+  }
+
+  /** Wear a hat (HatId) or '' for the plain cap: the cap hides while a hat is on and the hat rides the head bone. */
+  setHat(id: string): void {
+    const next = isHatId(id) ? id : '';
+    if (next === this.hatId && (this.hat !== null || next === '')) return;
+    this.hatId = next;
+    this.applyHat();
+  }
+
+  private applyHat(): void {
+    if (!this.head) return; // applied once the model has loaded
+    if (this.hat) {
+      this.hat.group.removeFromParent();
+      this.hat.dispose();
+      this.hat = null;
+    }
+    if (isHatId(this.hatId)) {
+      this.hat = buildHat(this.hatId);
+      this.head.add(this.hat.group);
+    }
+    for (const c of this.capMeshes) c.visible = this.hat === null;
+  }
+
+  /** Small name-tag badges (hex colours), one per completed Dino-dex island. */
+  setBadges(colors: readonly number[]): void {
+    if (colors.length === this.badges.length && colors.every((c, i) => c === this.badges[i])) return;
+    this.badges = [...colors];
+    const old = this.labelTex;
+    this.labelTex = makeLabelTexture(this.name, this.badges);
+    this.labelMat.map = this.labelTex;
+    this.labelMat.needsUpdate = true;
+    const aspect = this.labelTex.image.width / this.labelTex.image.height;
+    this.label.scale.set(0.42 * aspect, 0.42, 1);
+    old.dispose();
   }
 
   setPose(x: number, y: number, z: number, rotY: number): void {
@@ -121,6 +168,7 @@ export class PlayerView {
     this.yaw += d * (1 - Math.exp(-TURN_RATE * dt));
     this.root.rotation.y = this.yaw;
 
+    this.hat?.update?.(performance.now() / 1000);
     this.animateTool(dt);
     this.animateMount(dt, speed, airborne);
     if (this.bubble) {
@@ -448,6 +496,8 @@ export class PlayerView {
       }
     });
     this.clearBubble();
+    this.hat?.dispose();
+    this.hat = null;
     this.root.removeFromParent();
     this.mixer?.stopAllAction();
     this.tunic?.dispose();
@@ -458,12 +508,14 @@ export class PlayerView {
   }
 }
 
-function makeLabelTexture(text: string): THREE.CanvasTexture {
+function makeLabelTexture(text: string, badges: readonly number[]): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
   const font = 'bold 40px system-ui, sans-serif';
   ctx.font = font;
-  const w = Math.ceil(ctx.measureText(text).width) + 32;
+  const BADGE = 34;
+  const badgeW = badges.length ? badges.length * (BADGE + 6) + 4 : 0;
+  const w = Math.ceil(ctx.measureText(text).width) + 32 + badgeW;
   canvas.width = w;
   canvas.height = 64;
   ctx.font = font;
@@ -474,7 +526,24 @@ function makeLabelTexture(text: string): THREE.CanvasTexture {
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, w / 2, 33);
+  ctx.fillText(text, (w - badgeW) / 2 + 2, 33);
+  // Badges: little shields in the island colours.
+  badges.forEach((c, i) => {
+    const x = w - badgeW + 2 + i * (BADGE + 6) + 4;
+    const css = `#${c.toString(16).padStart(6, '0')}`;
+    ctx.beginPath();
+    ctx.moveTo(x, 14);
+    ctx.lineTo(x + BADGE, 14);
+    ctx.lineTo(x + BADGE, 34);
+    ctx.quadraticCurveTo(x + BADGE / 2, 58, x + BADGE / 2, 52);
+    ctx.quadraticCurveTo(x + BADGE / 2, 58, x, 34);
+    ctx.closePath();
+    ctx.fillStyle = css;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#fff';
+    ctx.stroke();
+  });
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
