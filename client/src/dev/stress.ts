@@ -13,8 +13,10 @@ import type { Showcase } from './showcase';
  * ?preview=stress: a full 8-player server drawn client-side with no network. Every plot owns every machine and shows
  * PLOT_ROAM_MAX roaming dinos of mixed body types (big Mythics included), 8 dwarfs walk about, 4 of them with a squad of
  * 5 behind, and a crowd of mine mobs mills about the plaza. Used to measure draw calls, triangles and CPU time per frame.
+ * `view=orbit` (default) is the worst case: a slow orbit over the island with every plot in view. `view=plot` stands at plot 1
+ * the way a player does, with the neighbouring plots in the distance.
  */
-export function createStress(scene: THREE.Scene, plotViews: readonly PlotView[], fx: Fx): Showcase {
+export function createStress(scene: THREE.Scene, plotViews: readonly PlotView[], fx: Fx, view: 'orbit' | 'plot' = 'orbit'): Showcase {
   const owned = UPGRADES.map((u) => u.id);
   // Dinos: walk the species list with a stride so each plot gets a different, body-mixed set; the strongest Mythics lead plot 0.
   const mythic = DINOS.filter((d) => d.rarity === 'mythic');
@@ -87,6 +89,13 @@ export function createStress(scene: THREE.Scene, plotViews: readonly PlotView[],
       });
       mobs.update(dt, performance.now(), t, false);
       squads.update(dt, t, poseOf);
+      if (view === 'plot') {
+        const l0 = plotLayout(0);
+        const len = Math.hypot(l0.x, l0.z) || 1;
+        camera.position.set(l0.x + (l0.x / len) * 16, 11, l0.z + (l0.z / len) * 16);
+        camera.lookAt(l0.x - (l0.x / len) * 2, 1.5, l0.z - (l0.z / len) * 2);
+        return;
+      }
       cam += dt * 0.05;
       camera.position.set(Math.sin(cam) * 85, 38, Math.cos(cam) * 85);
       camera.lookAt(0, 2, 0);

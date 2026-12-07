@@ -14,6 +14,7 @@ import {
 import { DINO_WORLD_SCALE, DinoRig, speciesSize, type Pose } from '../entities/dino/DinoModel';
 import { ball, block, C, cyl, mat } from './blocks';
 import { HoverButton, type ButtonInfo } from './HoverButton';
+import { bakeStatic, isFlaggedStatic } from './bake';
 
 export interface DinoShopContext {
   cash(): number;
@@ -54,6 +55,9 @@ export class DinoShop {
     this.signTex.colorSpace = THREE.SRGBColorSpace;
     this.owned.push(this.signTex);
     this.buildStall();
+    // The stall never moves: merge it into a few meshes (the dinos and buttons are added later and stay live).
+    const baked = bakeStatic(this.group, isFlaggedStatic);
+    if (baked) this.group.add(baked.group);
   }
 
   private buildStall(): void {

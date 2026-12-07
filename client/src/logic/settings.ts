@@ -91,16 +91,24 @@ export interface QualityParams {
   shadowMapSize: number;
   /** Multiplier on particle bursts and lava rain (0..1). */
   density: number;
+  /** Distance (blocks) beyond which a plot's animated machine parts are not drawn or updated. */
+  plotLiveDist: number;
+  /** Beyond this distance dinos are drawn as one frozen mesh instead of a posed rig. */
+  dinoDetailDist: number;
+  /** Same for dwarfs. */
+  dwarfDetailDist: number;
+  /** Half-width (blocks) of the area around you that casts and receives shadows. */
+  shadowRange: number;
 }
 
 export function qualityParams(q: Quality): QualityParams {
   switch (q) {
     case 'low':
-      return { pixelRatioCap: 1, shadows: 'off', shadowMapSize: 1024, density: 0.35 };
+      return { pixelRatioCap: 1, shadows: 'off', shadowMapSize: 1024, density: 0.35, plotLiveDist: 28, dinoDetailDist: 12, dwarfDetailDist: 20, shadowRange: 24 };
     case 'medium':
-      return { pixelRatioCap: 1.5, shadows: 'on', shadowMapSize: 2048, density: 0.7 };
+      return { pixelRatioCap: 1.5, shadows: 'on', shadowMapSize: 2048, density: 0.7, plotLiveDist: 40, dinoDetailDist: 20, dwarfDetailDist: 30, shadowRange: 34 };
     default:
-      return { pixelRatioCap: 2, shadows: 'big', shadowMapSize: 4096, density: 1 };
+      return { pixelRatioCap: 2, shadows: 'big', shadowMapSize: 4096, density: 1, plotLiveDist: 75, dinoDetailDist: 45, dwarfDetailDist: 55, shadowRange: 54 };
   }
 }
 

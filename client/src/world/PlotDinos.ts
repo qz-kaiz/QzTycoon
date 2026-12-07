@@ -3,6 +3,7 @@ import { DINO_BY_ID, DINO_BIG_LEVEL, PLOT_SIZE, PLOT_SLOTS, RARITY_INFO, dinoLev
 import { DinoRig, type Pose } from '../entities/dino/DinoModel';
 import { PLOT_AVOID, ROAM_MARGIN, angleDiff, pickRoamTarget, type RoamEntry } from '../logic/dinos';
 import type { Fx } from './Fx';
+import { lod, lodD2 } from '../logic/lod';
 
 /** Beyond this distance from the camera a dino animates at a quarter of the frame rate. */
 const NEAR = 45;
@@ -165,9 +166,17 @@ export class PlotDinos {
         rig.root.visible = false;
         continue;
       }
+      const e = rig.root.matrixWorld.elements;
+      a.camD2 = lodD2(e[12]!, e[14]!);
+      // Quality sets how far dinos are drawn at all (2.5 times the distance they are posed at); the fog hides them anyway.
+      if (lod.enabled && a.camD2 > (lod.dinoDist * 2.5) ** 2) {
+        rig.root.visible = false;
+        continue;
+      }
       rig.root.visible = true;
+      rig.lod(a.camD2, lod.dinoDist);
       a.acc += dt;
-      const far = plotD2 > NEAR * NEAR;
+      const far = a.camD2 > NEAR * NEAR;
       if (far && (this.frame + i) % 4 !== 0) continue;
       const step = Math.min(a.acc, 0.25);
       a.acc = 0;

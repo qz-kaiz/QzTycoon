@@ -87,7 +87,7 @@ import {
 } from '@qztycoon/shared';
 import { FollowCamera } from './engine/camera';
 import { Input } from './engine/input';
-import { addLights } from './engine/lights';
+import { addLights, followSun } from './engine/lights';
 import { createRenderer, handleResize, renderLimits } from './engine/renderer';
 import { loadDwarf } from './entities/dwarfModel';
 import { PlayerView } from './entities/PlayerView';
@@ -119,10 +119,11 @@ import { Fx } from './world/Fx';
 import { Interactor } from './world/Interactor';
 import { RockField } from './world/RockField';
 import { createIsland } from './world/island';
-import { PlotView } from './world/PlotView';
+import { PlotView, plotLod } from './world/PlotView';
 import { createShowcase, type Showcase } from './dev/showcase';
 import { createStress } from './dev/stress';
 import { PerfMeter } from './logic/perf';
+import { lod, setLodCamera } from './logic/lod';
 import { createMine, type Mine } from './world/mine';
 import { createOuterIsland, type OuterIsland } from './world/outerIsland';
 import { createDock } from './world/docks';
@@ -269,6 +270,8 @@ let gameMenu: MenuView | null = null;
 const fpsEl = document.createElement('div');
 fpsEl.style.cssText = 'position:fixed;right:8px;bottom:6px;z-index:6;pointer-events:none;font:800 12px system-ui,sans-serif;color:#fff;background:#000a;border-radius:8px;padding:2px 8px;display:none;font-variant-numeric:tabular-nums;';
 document.body.appendChild(fpsEl);
+let shadowRange = 54;
+if (import.meta.env.DEV && new URLSearchParams(location.search).get('lod') === 'off') lod.enabled = false;
 /** Push the saved settings into the engine, renderer and effects. Called at start and on every change. */
 function applySettings(): void {
   audio.setVolumes({ master: settings.master, music: settings.music, sfx: settings.sfx, muted: settings.muted });
@@ -285,6 +288,11 @@ function applySettings(): void {
   }
   fx.density = q.density;
   eruptionFx.density = q.density;
+  shadowRange = q.shadowRange;
+  lod.dinoDist = q.dinoDetailDist;
+  lod.dwarfDist = q.dwarfDetailDist;
+  lod.plotDist = q.plotLiveDist;
+  plotLod.liveDist = q.plotLiveDist;
   fpsEl.style.display = settings.showFps ? 'block' : 'none';
 }
 function changeSettings(patch: Partial<Settings>): void {
@@ -2408,6 +2416,19 @@ function frame(): void {
   }
 
   const time = now / 1000;
+  setLodCamera(camera.position.x, camera.position.z);
+  if (lights.sun.castShadow && lights.sun.visible) {
+    // The shadow box follows you (or, in previews, the spot the camera looks at).
+    if (!lod.enabled) {
+      const c = regionCenter(myRegion);
+      followSun(lights.sun, c.x, c.z, 54);
+    } else if (net && meView) followSun(lights.sun, myPos.x, myPos.z, shadowRange);
+    else {
+      camera.getWorldDirection(_sunDir);
+      const t = _sunDir.y < -0.05 ? Math.min(60, camera.position.y / -_sunDir.y) : 25;
+      followSun(lights.sun, camera.position.x + _sunDir.x * t, camera.position.z + _sunDir.z * t, shadowRange);
+    }
+  }
   if (!showcase) syncCombatViews(now);
   const vis = groupVisibility(myRegion);
   if (vis.surface === 'volcano' || !(net && meView) && !devPreview) island.update(time, camera);
@@ -2453,8 +2474,10 @@ function frame(): void {
   }
 
   updateAudio(now);
+  const renderStart = performance.now();
   renderer.render(scene, camera);
-  perfMeter.add(now, performance.now() - now, renderer.info.render.calls, renderer.info.render.triangles);
+  const doneAt = performance.now();
+  perfMeter.add(now, doneAt - now, renderer.info.render.calls, renderer.info.render.triangles, doneAt - renderStart);
   fpsFrames++;
   if (now - fpsAt >= 500) {
     if (settings.showFps) fpsEl.textContent = `${Math.round((fpsFrames * 1000) / (now - fpsAt))} FPS`;
@@ -2464,6 +2487,7 @@ function frame(): void {
   checkLoaded(now);
   requestAnimationFrame(frame);
 }
+const _sunDir = new THREE.Vector3();
 let fpsFrames = 0;
 let fpsAt = performance.now();
 /** Per frame: where the listener is, which track plays, and the eruption rumble. */
@@ -2545,6 +2569,12 @@ if (import.meta.env.DEV) {
       },
       get scene() {
         return scene;
+      },
+      get lodState() {
+        return { ...lod, shadow: lights.sun.castShadow, range: lights.sun.shadow.camera.right };
+      },
+      get cam() {
+        return camera;
       },
       /** Averages over the last second: draw calls, triangles, CPU ms per frame (update + render submit), quality. */
       get perf() {
@@ -3271,6 +3301,8 @@ function createSocialPreview(q: URLSearchParams): Showcase {
     },
   };
 }
+// Saved settings (quality, volumes, camera speed) take effect from the first frame.
+applySettings();
 // Dev-only art review (no login or server needed). See dev/showcase.ts:
 //   ?dinos=all|every|<body>  models   ?dinos=herd  a roaming plot   ?dinos=dex|lab|hud  the UI with fake data
 let showcase: Showcase | null = null;
@@ -3324,7 +3356,7 @@ if (devMode === null && musicPreview) {
     devPreview = true;
     applyRegion('volcano');
     hud = previewHud('volcano', { plot: -1 });
-    showcase = createStress(scene, plotViews, fx);
+    showcase = createStress(scene, plotViews, fx, q.get('view') === 'plot' ? 'plot' : 'orbit');
   } else if (devMode === 'hats') {
     showcase = createHatsPreview();
   } else if (devMode === 'embers') {

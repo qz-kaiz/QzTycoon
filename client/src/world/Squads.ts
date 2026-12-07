@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DINO_BY_ID, dinoLevel } from '@qztycoon/shared';
 import { DinoRig } from '../entities/dino/DinoModel';
 import { formationOffset } from '../logic/combat';
+import { lod, lodD2 } from '../logic/lod';
 
 export interface OwnerPose {
   x: number;
@@ -250,6 +251,7 @@ export class Squads {
         m.phase += (actual + (m.lungeT > 0 ? 6 : 0)) * dt * 1.8;
         m.rig.root.position.set(px, 0, pz);
         m.rig.root.rotation.y = m.heading;
+        m.rig.lod(lodD2(m.x, m.z), lod.dinoDist);
         m.rig.pose({ walk: m.walk, phase: m.phase, time: time + i, look: 0, hop });
       }
     }

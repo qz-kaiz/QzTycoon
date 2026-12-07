@@ -7,6 +7,7 @@ import { PlotStations, type StationsContext } from './PlotStations';
 import type { Fx } from './Fx';
 import { createBorders, type Borders } from './borders';
 import { bakeStatic, isFlaggedStatic, type Baked } from './bake';
+import { lod } from '../logic/lod';
 
 /** Distance (blocks) beyond which a plot's animated machine parts are neither updated nor drawn. Set from the quality setting. */
 export const plotLod = { liveDist: 80 };
@@ -40,6 +41,7 @@ export class PlotView {
   private state: PlotStateShape;
   private readonly disposables: { dispose(): void }[] = [];
   private readonly borders: Borders;
+  private bordersOn = false;
   private baked: Baked | null = null;
   private bakedKey = -1;
   private wantKey = -1;
@@ -230,13 +232,14 @@ export class PlotView {
     this.trimMat.emissive.setHex(owned ? this.state.ownerColor : 0x000000);
     this.trimMat.emissiveIntensity = owned ? 0.35 : 0;
     this.drawSign();
-    this.borders.group.visible = !!this.state.ownerName && Array.from(this.state.owned ?? []).includes('borders');
+    this.bordersOn = !!this.state.ownerName && Array.from(this.state.owned ?? []).includes('borders');
+    this.borders.group.visible = this.bordersOn;
     this.borders.setColor(this.state.ownerColor || 0x6cc8ff);
   }
 
   /** Plot has the Borders upgrade. */
   get hasBorders(): boolean {
-    return this.borders.group.visible;
+    return this.bordersOn;
   }
 
   private drawSign(): void {
@@ -286,7 +289,7 @@ export class PlotView {
   private updateLod(dt: number, camera: THREE.Camera): void {
     this.group.getWorldPosition(_wp);
     const d2 = (camera.position.x - _wp.x) ** 2 + (camera.position.z - _wp.z) ** 2;
-    const far = d2 > plotLod.liveDist * plotLod.liveDist;
+    const far = lod.enabled && d2 > plotLod.liveDist * plotLod.liveDist;
     let baking = false;
     const key = this.stations.structureVersion * 4096 + this.localVersion;
     if (key !== this.wantKey) {
@@ -296,7 +299,15 @@ export class PlotView {
       this.bakedKey = -1;
       this.bakeWait = this.firstBake ? 0 : 0.35;
     }
-    if (this.bakedKey !== this.wantKey) {
+    if (!lod.enabled) {
+      // Dev switch: show the plain, unbaked plot.
+      if (this.baked) {
+        this.baked.dispose();
+        this.baked = null;
+        this.bakedKey = -1;
+        this.wantKey = -1;
+      }
+    } else if (this.bakedKey !== this.wantKey) {
       this.bakeWait -= dt;
       const now = performance.now();
       if (this.bakeWait <= 0 && this.stations.settled && now - lastBakeAt > 25) {
@@ -312,6 +323,7 @@ export class PlotView {
       }
     }
     this.stations.setFar(far);
+    this.borders.group.visible = this.bordersOn && !far;
     void baking;
   }
 

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { DINO_BIG_LEVEL, DINO_SHINY_LEVEL, type DinoDef } from '@qztycoon/shared';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSpec, type Limb, type Spec } from './dinoBodies';
+import { isFar } from '../../logic/lod';
 
 /** World blocks per model unit at species scale 1 (a dwarf is about 2 blocks tall). */
 export const DINO_WORLD_SCALE = 0.29;
@@ -33,6 +35,8 @@ interface CachedSpec {
   groundY: number;
   length: number;
   height: number;
+  /** The whole dino in its rest pose as one geometry (built the first time a rig of this species is drawn far away). */
+  frozen: THREE.BufferGeometry | null;
 }
 const cache = new Map<string, CachedSpec>();
 
@@ -56,7 +60,7 @@ function acquire(def: DinoDef): CachedSpec {
     addParts(probe, spec, dinoMat, []);
     probe.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(probe);
-    c = { spec, refs: 0, groundY: -box.min.y, length: box.max.z - box.min.z, height: box.max.y - box.min.y };
+    c = { spec, refs: 0, groundY: -box.min.y, length: box.max.z - box.min.z, height: box.max.y - box.min.y, frozen: null };
     cache.set(def.id, c);
   }
   c.refs++;
@@ -68,6 +72,7 @@ function release(id: string): void {
   if (!c) return;
   if (--c.refs > 0) return;
   for (const g of allGeos(c.spec)) g.dispose();
+  c.frozen?.dispose();
   cache.delete(id);
 }
 
@@ -152,6 +157,8 @@ export class DinoRig {
   private level = 1;
   private popT = 1;
   private disposed = false;
+  private frozenMesh: THREE.Mesh | null = null;
+  private frozen = false;
 
   constructor(def: DinoDef, level = 1) {
     this.def = def;
@@ -190,6 +197,62 @@ export class DinoRig {
     return this.cached.groundY + (this.spec.hover ?? 0);
   }
 
+  /** Far away: draw the rest pose as one mesh (one draw call instead of ~9) and skip the animation. */
+  get isFrozen(): boolean {
+    return this.frozen;
+  }
+
+  /** Call with the squared camera distance; freezes beyond `dist` (with hysteresis) and thaws when closer. Returns whether the rig is frozen. */
+  lod(d2: number, dist: number): boolean {
+    const want = isFar(this.frozen, d2, dist);
+    if (want !== this.frozen) this.setFrozen(want);
+    return this.frozen;
+  }
+
+  setFrozen(on: boolean): void {
+    if (on === this.frozen) return;
+    if (on) {
+      if (this.popT < 1) return; // popping in: scale is animating
+      if (!this.frozenMesh) {
+        const geo = this.frozenGeometry();
+        if (!geo) return;
+        this.frozenMesh = new THREE.Mesh(geo, this.level >= DINO_SHINY_LEVEL ? shinyMat : dinoMat);
+        this.frozenMesh.castShadow = this.refs.body.children[0] ? (this.refs.body.children[0] as THREE.Mesh).castShadow : false;
+        this.inner.add(this.frozenMesh);
+      }
+    }
+    this.frozen = on;
+    if (!on && this.frozenMesh) {
+      this.frozenMesh.position.y = 0;
+      this.frozenMesh.rotation.z = 0;
+    }
+    this.refs.body.visible = !on;
+    if (this.frozenMesh) this.frozenMesh.visible = on;
+    this.blob.visible = !on;
+    for (const sp of this.sparks) sp.visible = !on;
+  }
+
+  /** The rest pose merged into one geometry in `inner` space, shared by every rig of the species. */
+  private frozenGeometry(): THREE.BufferGeometry | null {
+    if (this.cached.frozen) return this.cached.frozen;
+    this.pose({ walk: 0, phase: 0, time: 0, look: 0, hop: 0 });
+    this.inner.updateMatrix();
+    this.inner.updateWorldMatrix(true, true);
+    const inv = new THREE.Matrix4().copy(this.inner.matrixWorld).invert();
+    const geos: THREE.BufferGeometry[] = [];
+    this.refs.body.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const g = m.geometry.clone();
+      g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
+      geos.push(g);
+    });
+    const merged = geos.length ? mergeGeometries(geos, false) : null;
+    for (const g of geos) g.dispose();
+    this.cached.frozen = merged;
+    return merged;
+  }
+
   setBlobVisible(v: boolean): void {
     this.blob.visible = v;
   }
@@ -204,6 +267,7 @@ export class DinoRig {
     this.level = level;
     const shiny = level >= DINO_SHINY_LEVEL;
     if (shiny !== wasShiny || this.sparks.length === 0 && shiny) {
+      if (this.frozenMesh) this.frozenMesh.material = shiny ? shinyMat : dinoMat;
       this.inner.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh && m !== this.blob) m.material = shiny ? shinyMat : dinoMat;
@@ -227,11 +291,23 @@ export class DinoRig {
 
   /** Start the pop-in (scale from 0 with overshoot). */
   startPop(): void {
+    this.setFrozen(false);
     this.popT = 0;
     this.inner.scale.setScalar(0.001);
   }
 
   pose(p: Pose): void {
+    if (this.frozen) {
+      // Only the body lift of a hop is kept; the rest of the animation is skipped while frozen.
+      // A cheap stand-in for the walk: bob and sway the whole mesh.
+      if (this.frozenMesh) {
+        const f = this.frozenMesh;
+        const lift = p.hop / (this.baseScale * (this.level >= DINO_BIG_LEVEL ? BIG_SCALE : 1));
+        f.position.y = lift + Math.abs(Math.sin(p.phase)) * 0.07 * p.walk;
+        f.rotation.z = Math.sin(p.phase) * 0.035 * p.walk;
+      }
+      return;
+    }
     const r = this.refs;
     const sp = this.spec;
     const w = p.walk;
