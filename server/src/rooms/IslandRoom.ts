@@ -360,8 +360,8 @@ export function createIslandRoom(
   };
 }
 
-/** Plot production (droppers, furnace, auto-collector) runs this often. */
-const PLOT_TICK_MS = 250;
+/** Plot production (droppers, furnace, auto-collector) runs on every this-many-th tick (4 Hz at 20 Hz). */
+const PLOT_TICK_EVERY = 5;
 
 export class IslandRoom extends Room<{ state: IslandState }> {
   override maxClients = ISLAND_MAX_PLAYERS;
@@ -399,6 +399,9 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private lastSaveSweepAt = 0;
   private lastPartySweepAt = 0;
   private lastPlotTickAt = 0;
+  private tickNo = 0;
+  /** Set when something changes who owns or powers a plot (an owner leaves): the next tick runs the plot pass. */
+  private plotPassSoon = false;
   /** Random source for fossil finds (tests replace it). */
   rand: () => number = Math.random;
   /** Added to the clock to find the eruption phase (forceEruption sets it; tests and playtests only). */
@@ -517,9 +520,8 @@ export class IslandRoom extends Room<{ state: IslandState }> {
 
     // Machines run at 4 Hz with the time they banked: the same income, a fifth of the work and patches.
     const plotDt = Math.min(Math.max((now - this.lastPlotTickAt) / 1000, 0), 2);
-    // (A clock that is not moving, as in tests, runs the pass every tick: it adds no production but refreshes each plot's multipliers.)
-    const sinceMs = now - this.lastPlotTickAt;
-    const plotsDue = sinceMs >= PLOT_TICK_MS || sinceMs <= 0;
+    const plotsDue = this.tickNo++ % PLOT_TICK_EVERY === 0 || this.plotPassSoon;
+    this.plotPassSoon = false;
     if (plotsDue) this.lastPlotTickAt = now;
     for (const plot of this.state.plots) {
       if (!plotsDue) break;
@@ -883,6 +885,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       // A held plot keeps producing; its owner's other progress waits here until they return or it expires.
       if (index >= 0) this.detached.set(rt.accountId, this.snapshotPlayer(player, rt));
     }
+    this.plotPassSoon = true;
     this.leavePartyOnExit(sessionId, player?.name ?? '');
     this.state.players.delete(sessionId);
     this.runtime.delete(sessionId);
