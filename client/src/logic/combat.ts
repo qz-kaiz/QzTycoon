@@ -170,9 +170,9 @@ export function formationOffset(i: number, n: number, out: { x: number; z: numbe
     out.z = -2.2;
     return out;
   }
-  const spread = Math.min(Math.PI * 0.8, 0.5 * n);
+  const spread = Math.min(Math.PI * 0.95, 0.65 * n);
   const a = -spread / 2 + (spread * i) / (n - 1); // angle off straight behind
-  const r = 2.6 + (i % 2) * 0.9;
+  const r = 3.3 + (i % 2) * 1.2;
   out.x = Math.sin(a) * r;
   out.z = -Math.cos(a) * r;
   return out;

@@ -134,7 +134,7 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
       <button class={combatStyles.squadBtn} onClick={() => onPanel(panel === 'squad' ? 'none' : 'squad')} title="Squad (K)">
         🦖 Squad <kbd>K</kbd>
       </button>
-      <div class={styles.hint}>WASD move, Space jump, drag to look, scroll to zoom. Click and hold a rock to mine it.</div>
+      <div class={styles.hint}>WASD move, Space jump, drag to look, scroll to zoom. Click and hold a rock to mine it, or a monster to fight it. K = squad.</div>
       <div class={styles.econ}>
         <div class={styles.cash} id="cash-counter">
           <span class={styles.coin}>$</span>

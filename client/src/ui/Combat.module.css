@@ -32,7 +32,7 @@
 @keyframes edgePulse { 50% { box-shadow: inset 0 0 120px 24px #ee426677; } }
 .vignette { position: fixed; inset: 0; pointer-events: none; z-index: 4; background: radial-gradient(ellipse at center, transparent 45%, #d4081ccc 100%); transition: opacity 0.2s; }
 
-.boss { position: fixed; left: 50%; top: 88px; transform: translateX(-50%); z-index: 6; pointer-events: none; width: min(70vw, 560px); text-align: center; font-weight: 900; text-shadow: 0 2px 0 #000a; animation: bannerPop 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.boss { position: fixed; left: 50%; top: 222px; transform: translateX(-50%); z-index: 6; pointer-events: none; width: min(70vw, 560px); text-align: center; font-weight: 900; text-shadow: 0 2px 0 #000a; animation: bannerPop 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
 .bossName { font-size: 20px; color: #ffb347; letter-spacing: 1px; margin-bottom: 3px; }
 .bossTrack { height: 22px; border-radius: 12px; background: #1b1014d9; border: 4px solid #5a1c10; overflow: hidden; box-shadow: 0 4px 0 rgba(0,0,0,0.4), 0 0 18px #ff5a1488; }
 .bossFill { height: 100%; background: linear-gradient(#ff8a3a, #d4300a); transition: width 0.2s ease-out; }

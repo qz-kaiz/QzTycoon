@@ -6,8 +6,8 @@ import { signTexture } from './signs';
 /** Colours of the mine: dark rock, glowing cracks, lava, crystals. */
 export const MINE_COLORS = {
   background: 0x140b12,
-  floor: 0x362b3a,
-  floorDark: 0x2a212d,
+  floor: 0x4a3c50,
+  floorDark: 0x372d3d,
   wall: 0x2b2231,
   wallLight: 0x4a3a52,
   lava: 0xff5a14,
@@ -106,10 +106,10 @@ export function createMine(): Mine {
   const col = new THREE.Color();
 
   // ---- Lights (the island lights are switched off while in the mine)
-  const hemi = new THREE.HemisphereLight(0xffc9a0, 0x2a1018, 1.15);
+  const hemi = new THREE.HemisphereLight(0xffd0b0, 0x4a2a30, 1.9);
   const fill = new THREE.DirectionalLight(0xff9a60, 1.1);
   fill.position.set(-8, 30, 20);
-  const lantern = new THREE.PointLight(0xffb070, 90, 34, 1.5);
+  const lantern = new THREE.PointLight(0xffb070, 140, 40, 1.4);
   lantern.position.set(0, 3, 5);
   const bossGlow = new THREE.PointLight(0xff5a14, 140, 55, 1.4);
   bossGlow.position.set(0, 7, 100);

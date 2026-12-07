@@ -4,7 +4,7 @@ import { block, mat } from './blocks';
 import { HoverButton, type ButtonInfo } from './HoverButton';
 import { signTexture } from './signs';
 
-const ROCK = 0x3d3342;
+const ROCK = 0x4f4259;
 const ROCK_LIGHT = 0x5a4b62;
 
 export interface CaveEntrance {

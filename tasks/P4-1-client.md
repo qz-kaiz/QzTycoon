@@ -88,3 +88,29 @@ Mobs ≤ 11, squads ≤ 8 × 5 dinos. Keep 60 fps.
 
 ## Report
 Append "Report (client-dev)" to this file. Commit often (usage limits may cut you off), don't push.
+
+## Report (client-dev)
+- Done:
+  - Regions: `applyRegion` hides the island group, plots and dino shop in the mine (and the reverse), swaps fog, background, lights and camera colliders. Movement prediction uses `collideRegion`; on `S2C.TELEPORT` it blinks black, snaps position and region, and resets the camera behind the player. The state `region` is a fallback if a teleport message is missed.
+  - Cave entrance on the volcano at `PORTALS[0]` (arch, wooden supports, lava glow, "Volcano Mine / PvP zone" sign with swords) with an "Enter the mine" hover button. It is locked unless within `PORTAL_RANGE`, and its info card carries the PvP warning. The exit arch inside has a "Back to the surface" button.
+  - Mine scene (`world/mine.ts`): floor, tall walls, rock walls and pillars from the shared obstacles with glowing cracks, scrolling lava rivers, instanced crystals and torches, layer and boss signs, boss ring and pools, embers, a player lantern light and a boss glow light. Mine rocks use the new obsidian and ruby colours.
+  - Mobs (`world/mobs.ts`): code-built Magma Slime, Cave Bat and Lava Golem with interpolation, idle/chase/attack animation, hit flash and wobble, death poof, respawn pop-in and HP bars. The boss gets a big on-screen bar when within the boss layer.
+  - Combat input: left-click or hold on a mob or player (camera ray vs pick spheres, rocks in front win), with `decideAttack` range check and `ATTACK_COOLDOWN_MS`, plus swing animation. Floating damage numbers (white / orange squad / red taken) and hit sparks come from `S2C.HIT`.
+  - Knockout: poof, "Knocked out by X" overlay with countdown, "X took your Dino!" banner with the dino running away in a puff, "You won X's Dino!" for the killer, ore toasts, low-HP red vignette and a vignette pulse when hit.
+  - Squads (`world/Squads.ts` and `ui/SquadPanel.tsx`): panel on K or the HUD button, up to `SQUAD_SIZE`, sorted by power, rarity colours, thumbnails, live power and strength, save sends `SET_SQUAD`, disabled in a mine. Squad dinos follow in a loose arc (own and other players'), lunge on squad hits, wiggle and hop after kills. Shown in the mine and for 8 s after a surface fight.
+  - PvP and Safe badge plus red edge glow, HP bars over other players in the mine or when damaged, HUD HP, squad power and strength.
+  - Vault theft: red "Steal 20%" button on other plots without borders, coin burst and fly, owner alert toast and banner. `intruder` notices show as warning toasts.
+  - Borders: glowing fence and gate arch per plot (instanced), gate field for non-owners, `borders` upgrade button via its slot, and non-owner prediction treats a bordered plot square as solid.
+  - New droppers: obsidian and ruby droppers get a long chute so their ore reaches the belt; ore chips, HUD chips and discovery bars come for free via `ORE_IDS`.
+  - Dev hook: `window.__dwarfland` now has `region`, `hp`, `maxHp`, `squad`, `ko`, `mobs`. Previews (no server): `?preview=mine` or `?dinos=mine` (`&at=<z>&yaw=&pitch=&panel=squad`), and `?dinos=cave` for the entrance.
+  - Tests: `logic/combat.test.ts` (22 tests: attack decision, cooldown, region visibility, PvP status, damage numbers, squad rules, formation, vignette, border push-out). All pass; typecheck (shared, client), tests and build pass.
+- Not done / untested:
+  - Never run against a real server. The message wiring, state sync (`mobs`, `squad`, `region`, `ko`) and prediction are built only against the contract.
+  - Screenshots checked: the mine at several depths, the boss chamber with the boss bar, the squad panel, and the cave entrance. The borders fence, steal button, KO overlay, banners and runaway dino were not seen on screen. The mine and boss shots show a lava golem silhouette, but mob close-ups were not checked.
+  - Assumptions: borders collision is a square of half `PLOT_SIZE/2 + 0.2` around other players' bordered plots. A plot with no owner or reservation never shows PvP. I suppress the `knocked_out`, `dino_stolen`, `dino_won` and `vault_stolen_from_you` notice toasts because the matching messages drive overlays, banners and alert toasts.
+  - Mine rocks live in the same instanced RockField as the surface ones. They are hidden only by distance (1000 blocks, beyond the camera far plane), not by a visibility flag.
+  - Mobs idle at the same spot when the server sends no `rotY` changes; bats hover at a fixed height. No sound (no audio in the client yet).
+  - Phone layout not tuned (Phase 8).
+- How to try it: `npm run dev -w client`, then open `/?preview=mine` (try `&at=92` for the boss chamber, `&panel=squad`), `/?dinos=cave`. With a server, play and use the cave button on the south side of the volcano.
+- Proposed shared changes: none required. Nice to have: a `TeleportMessage` reason (`'portal' | 'respawn'`) so the client can pick the right fade and facing; and the exact plot-square rule the server uses for bordered plots, so prediction can match it.
+- New dependencies (and why): none.

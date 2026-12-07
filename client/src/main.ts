@@ -1315,10 +1315,10 @@ function createMinePreview(q: URLSearchParams): Showcase {
   meView = null;
   const ownedSquad = squadIds;
   const power = ownedSquad.reduce((p, id) => p + (DINO_BY_ID.get(id) ? 1500 * copies(id) : 0), 0);
-  combatOf.set('dev', { region: 'volcano_mine', hp: 84, maxHp: maxHpFor(power), ko: false, squad: ownedSquad, squadPower: power });
+  combatOf.set('dev', { region: 'volcano_mine', hp: Math.round(maxHpFor(power) * 0.7), maxHp: maxHpFor(power), ko: false, squad: ownedSquad, squadPower: power });
   squads.setSquad('dev', ownedSquad, copies);
   squads.setVisible('dev', true);
-  Object.assign(combatHud, { hp: 84, maxHp: maxHpFor(power), squadPower: power, strength: strengthFor(power), squad: ownedSquad, inMine: true });
+  Object.assign(combatHud, { hp: Math.round(maxHpFor(power) * 0.7), maxHp: maxHpFor(power), squadPower: power, strength: strengthFor(power), squad: ownedSquad, inMine: true });
   hud = { status: 'connected', playerCount: 2, name: 'Tester', plot: 0, toasts: [], cash: 12345, carried: { obsidian: 6, ruby: 2 }, mined: {}, capacity: 20, power: 8800, boneDust: 175, dinos, fossils: {}, panel: q.get('panel') === 'squad' ? 'squad' : 'none', combat: { ...combatHud }, banner: null };
   const at = q.get('at');
   let z = at !== null ? Number(at) : 6;
@@ -1327,7 +1327,7 @@ function createMinePreview(q: URLSearchParams): Showcase {
   previewPos.set(origin.x, 0, origin.z + z);
   followCam.yaw = Math.PI + yaw;
   followCam.distance = 12;
-  followCam.pitch = 0.42;
+  followCam.pitch = Number(q.get('pitch') ?? 0.42);
   followCam.snapTo(previewPos);
   let hitClock = 0;
   let step = 0;
@@ -1396,6 +1396,18 @@ if (devMode !== null) {
   const q = new URLSearchParams(location.search);
   if (devMode === 'mine') {
     showcase = createMinePreview(q);
+  } else if (devMode === 'cave') {
+    const portal = PORTALS[0]!;
+    const len = Math.hypot(portal.x, portal.z);
+    showcase = {
+      rigs: [],
+      names: [],
+      update: (_dt, t, cam) => {
+        const a = 0.5 + Math.sin(t * 0.3) * 0.2;
+        cam.position.set(portal.x + (portal.x / len) * 13 + Math.cos(a) * 3, 6, portal.z + (portal.z / len) * 13 - 2);
+        cam.lookAt(portal.x, 3, portal.z);
+      },
+    };
   } else if (devMode === 'shop') {
     const dx = DINO_SHOP_POS.x;
     const dz = DINO_SHOP_POS.z;
