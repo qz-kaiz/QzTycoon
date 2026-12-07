@@ -1684,9 +1684,15 @@ function onOwnedChanged(): void {
 
 
 // ---------- Combat events ----------
+/** Dev only: the last squad HITs (which dino, which attack style), for headless checks. */
+const devHitLog: { t: number; dino: string; style: string }[] = [];
 const _hp = new THREE.Vector3();
 const _hp2 = new THREE.Vector3();
 function onHit(h: import('@qztycoon/shared').HitMessage): void {
+  if (import.meta.env.DEV && h.kind === 'squad') {
+    devHitLog.push({ t: Math.round(performance.now()), dino: h.dino ?? '', style: hitStyle(h.dino) });
+    if (devHitLog.length > 60) devHitLog.shift();
+  }
   const selfId = net?.sessionId ?? '';
   const targetRegion = net?.mobs.get(h.target)?.region ?? regionOfPlayer(h.target);
   if (targetRegion !== myRegion) return;
@@ -2681,6 +2687,9 @@ if (import.meta.env.DEV) {
       },
       get cam() {
         return camera;
+      },
+      get hitLog() {
+        return devHitLog;
       },
       /** Averages over the last second: draw calls, triangles, CPU ms per frame (update + render submit), quality. */
       get perf() {
