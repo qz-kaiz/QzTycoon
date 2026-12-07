@@ -145,6 +145,8 @@ export const PLOT_SLOTS: Record<string, SlotDef> = {
   washer: { id: 'washer', x: -7, z: -4 },
   auto_collector: { id: 'auto_collector', x: 7, z: 2 },
   smelter_line: { id: 'smelter_line', x: 0, z: 2 },
+  /** Free with every plot (Phase 3): revive dinos from fossil sets, craft pieces with bone dust. */
+  fossil_lab: { id: 'fossil_lab', x: 7, z: -6 },
 };
 
 /** Base stats with nothing bought. */
@@ -222,9 +224,12 @@ export function dropperRates(owned: Owned): Partial<Record<OreId, number>> {
   }
   return rates;
 }
-/** Cash one ingot of `ore` adds to the vault with the given upgrades. */
-export function ingotValue(ore: OreId, owned: Owned): number {
-  return ORES[ore].ingotValue * valueMultiplier(owned);
+/**
+ * Cash one ingot of `ore` adds to the vault with the given upgrades. `incomeMultiplier` is the
+ * owner's dino power bonus (`powerIncomeMultiplier` in dinos.ts), 1 when not given.
+ */
+export function ingotValue(ore: OreId, owned: Owned, incomeMultiplier = 1): number {
+  return ORES[ore].ingotValue * valueMultiplier(owned) * incomeMultiplier;
 }
 export function isDiscovered(ore: OreId, mined: Partial<Record<OreId, number>>): boolean {
   return (mined[ore] ?? 0) >= DISCOVER_COUNT;
@@ -284,7 +289,7 @@ export function formatCash(n: number): string {
   return `$${v >= 100 ? Math.floor(v) : v.toFixed(1).replace(/\.0$/, '')}${units[i]}`;
 }
 
-/** What is saved per account (JSON in the database). */
+/** What is saved per account (JSON in the database). v1 = Phase 2; v2 adds dinos (Phase 3). */
 export interface SaveDataV1 {
   v: 1;
   cash: number;
@@ -297,3 +302,19 @@ export interface SaveDataV1 {
   /** Plot index last owned; used as the preferred plot when restoring. */
   plot: number;
 }
+
+export interface SaveDataV2 extends Omit<SaveDataV1, 'v'> {
+  v: 2;
+  /** Dino id → copies owned (level = copies, max DINO_MAX_LEVEL). */
+  dinos: Record<string, number>;
+  /** Dino id → fossil pieces waiting at the Fossil Lab. */
+  fossils: Record<string, number>;
+  boneDust: number;
+  /** Rocks broken by hand since the last fossil piece (bad-luck protection). */
+  sinceFossil: number;
+  /** UTC day of the last dino shop purchase and the species bought that day. */
+  shopDay: string;
+  shopBought: string[];
+}
+
+export type SaveData = SaveDataV2;
