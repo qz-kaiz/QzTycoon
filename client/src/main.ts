@@ -250,7 +250,11 @@ const waveEl = document.createElement('div');
 waveEl.style.cssText = 'position:absolute;left:0;right:0;top:calc(52% + 58px);height:14px;display:none;background:repeating-linear-gradient(90deg,#2f9fd0 0 26px,#5ec8ee 26px 52px);border-radius:7px;opacity:0.9;';
 fadeEl.append(waveEl, boatEl);
 document.body.appendChild(fadeEl);
-const wildTags = new WildTags(cardLayer, new THREE.Vector3());
+// Wild-dino name tags live in their own layer under the HUD (#hud is a stacking context of its own), so they never draw over its columns, minimap or panels.
+const wildLayer = document.createElement('div');
+wildLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;';
+document.body.insertBefore(wildLayer, document.getElementById('hud'));
+const wildTags = new WildTags(wildLayer, new THREE.Vector3());
 const _wild: WildInfo[] = [];
 
 // ---------- Phase 7: settings, sound, loading, tutorial ----------

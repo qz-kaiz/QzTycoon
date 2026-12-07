@@ -42,6 +42,3 @@
 .goal { display: flex; flex-direction: column; gap: 3px; font-size: 12px; background: rgba(30, 24, 28, 0.7); border: 3px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 3px 10px 5px; max-width: min(92vw, 360px); }
 .goalBar { height: 6px; border-radius: 4px; background: #0008; overflow: hidden; }
 .goalFill { height: 100%; border-radius: 4px; background: linear-gradient(#ffe066, #ff9d2e); transition: width 0.4s; }
-
-/* Wild-dino name tags (z-index 4) stay behind the HUD columns and the top bar. */
-.panel, .goal, .dexBtn, .econ { z-index: 5; }

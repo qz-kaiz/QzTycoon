@@ -64,4 +64,3 @@
 .ribbon { background: #3bceac; color: #08332a; border-radius: 8px; padding: 0 10px; font-weight: 900; font-size: 13px; }
 .rewardBar { flex: 1; min-width: 80px; height: 8px; border-radius: 5px; background: #0007; overflow: hidden; }
 .rewardBar div { height: 100%; background: linear-gradient(#ffd23f, #f0a020); }
-.chip, .emberBtn { z-index: 5; }

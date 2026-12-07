@@ -271,8 +271,8 @@ export const SFX: Record<SfxId, SfxDef> = {
     gap: 150,
     prio: 6,
     play: (c, d, t) => {
-      noise(c, d, { t, dur: 1.0, gain: 0.6, filter: 'lowpass', freq: 1400, freqTo: 70 });
-      tone(c, d, { t, freq: 95, slideTo: 32, dur: 0.8, gain: 0.6, attack: 0.002 });
+      noise(c, d, { t, dur: 1.0, gain: 0.45, filter: 'lowpass', freq: 1400, freqTo: 70 });
+      tone(c, d, { t, freq: 95, slideTo: 32, dur: 0.8, gain: 0.45, attack: 0.002 });
       noise(c, d, { t: t + 0.1, dur: 0.5, gain: 0.15, filter: 'bandpass', freq: 2500, q: 0.5 });
     },
   },
