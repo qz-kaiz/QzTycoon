@@ -140,6 +140,7 @@ export class PortalButtons {
         onActivate: () => this.ctx.enter(def.id),
         size: 1.05,
         keepIconWhenLocked: true,
+        toneDown: def.eruptionOnly,
       });
       if (def.eruptionOnly) button.setState('locked', 'CLOSED');
       const holder = new THREE.Group();

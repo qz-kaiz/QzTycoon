@@ -209,6 +209,7 @@ export function Menu({ screen, onSignedIn, onPlay, onLogout }: MenuProps) {
         <h1 class={styles.title}>
           Dwarf<span>land</span>
         </h1>
+        <p class={styles.tagline}>Mine, forge and hatch your own dino army.</p>
         {screen.kind === 'checking' && (
           <div class={styles.card}>
             <p class={styles.centered}>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HEAR_RANGE, VoiceLimiter, busGains, midiHz, mulberry32, sliderGain, spatial, tierPitch } from './mix';
-import { trackFor } from './tracks';
+import { rumbleLevel, trackFor } from './tracks';
 
 describe('volume maths', () => {
   it('uses a squared curve and clamps', () => {
@@ -100,5 +100,14 @@ describe('music choice', () => {
     expect(trackFor('crater', 'open')).toBe('crater');
     expect(trackFor('crater')).toBe('crater');
     expect(trackFor('nowhere')).toBe('volcano');
+  });
+});
+
+describe('rumble', () => {
+  it('is off when calm and strongest in the crater', () => {
+    expect(rumbleLevel('calm', 'crater')).toBe(0);
+    expect(rumbleLevel('open', 'crater')).toBe(1);
+    expect(rumbleLevel('open', 'volcano')).toBeGreaterThan(rumbleLevel('open', 'jungle'));
+    expect(rumbleLevel('warning', 'volcano')).toBeLessThan(rumbleLevel('open', 'volcano'));
   });
 });

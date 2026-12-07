@@ -27,3 +27,15 @@ export function trackFor(region: string, phase: EruptionPhase = 'calm'): TrackId
   void phase;
   return def.island;
 }
+
+/**
+ * How loud the low rumble is (0..1) while the volcano erupts: strongest in the Crater Depths, felt
+ * in the mine and on the volcano's surface, and faint on the other islands.
+ */
+export function rumbleLevel(phase: EruptionPhase, region: string): number {
+  if (phase === 'calm') return 0;
+  const heavy = region === 'volcano' || region === 'volcano_mine' || region === 'crater';
+  if (phase === 'warning') return heavy ? 0.3 : 0.08;
+  if (region === 'crater') return 1;
+  return heavy ? 0.6 : 0.15;
+}

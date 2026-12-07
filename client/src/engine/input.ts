@@ -9,6 +9,8 @@ export class Input {
   pitchDelta = 0;
   /** Accumulated wheel zoom factor since the last frame (1 = no change). */
   zoomFactor = 1;
+  /** Camera drag speed multiplier (Settings). */
+  sensitivity = 1;
   /** Set when jump is pressed; cleared by consumeJump(). */
   private jumpQueued = false;
   /** Return true to stop a pointer press from starting a camera drag (e.g. it began on a rock). */
@@ -45,8 +47,8 @@ export class Input {
   };
   private onPointerMove = (e: PointerEvent) => {
     if (this.dragging) {
-      this.yawDelta -= e.movementX * 0.006;
-      this.pitchDelta += e.movementY * 0.005;
+      this.yawDelta -= e.movementX * 0.006 * this.sensitivity;
+      this.pitchDelta += e.movementY * 0.005 * this.sensitivity;
     }
   };
   private onPointerUp = () => {

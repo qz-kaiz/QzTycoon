@@ -14,6 +14,8 @@ export class Fx {
   private readonly maxLife = new Float32Array(MAX);
   private readonly size = new Float32Array(MAX);
   private readonly grow = new Float32Array(MAX);
+  /** 0..1 share of particles to spawn (graphics quality). */
+  density = 1;
   private next = 0;
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
@@ -38,7 +40,8 @@ export class Fx {
   /** Burst of `n` cubes at a point. `up` biases the launch upward; `grow` > 0 makes smoke-like puffs that swell. */
   burst(x: number, y: number, z: number, color: number, n: number, speed = 3, size = 0.18, life = 0.7, grow = 0): void {
     this.col.setHex(color);
-    for (let k = 0; k < n; k++) {
+    const count = this.density >= 1 ? n : Math.max(1, Math.round(n * this.density));
+    for (let k = 0; k < count; k++) {
       const i = this.next;
       this.next = (this.next + 1) % MAX;
       const a = Math.random() * Math.PI * 2;

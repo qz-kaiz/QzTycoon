@@ -88,7 +88,7 @@ import {
 import { FollowCamera } from './engine/camera';
 import { Input } from './engine/input';
 import { addLights } from './engine/lights';
-import { createRenderer, handleResize } from './engine/renderer';
+import { createRenderer, handleResize, renderLimits } from './engine/renderer';
 import { loadDwarf } from './entities/dwarfModel';
 import { PlayerView } from './entities/PlayerView';
 import { AuthApiError, authApi, loadToken, saveToken } from './net/auth';
@@ -106,6 +106,12 @@ import { DinoShop } from './world/DinoShop';
 import { tickShiny } from './entities/dino/DinoModel';
 import type { DinoHit } from './world/PlotDinos';
 import { InfoCard } from './ui/InfoCard';
+import { audio } from './audio/engine';
+import { rumbleLevel, trackFor } from './audio/tracks';
+import { tierPitch } from './audio/mix';
+import { GameMenu, LoadingCard, SoundBoard, type MenuView } from './ui/GameMenu';
+import { DEFAULT_SETTINGS, loadSettings, qualityParams, sanitizeSettings, saveSettings, type Settings } from './logic/settings';
+import { TUTORIAL_IDS, newSticky, observe, resolveTutorial, tipText, type TutorialState, type TutorialView } from './logic/tutorial';
 import { Menu, type MenuScreen } from './ui/Menu';
 import { cheapestAffordable, edgeArrow, pushOutOfCircles, ROCK_COLLIDE_RADIUS, type EdgeArrow, type OreCounts } from './logic/econ';
 import { EdgeArrowEl, centerOf, confetti, flyCoins } from './ui/fx';
@@ -246,6 +252,153 @@ fadeEl.append(waveEl, boatEl);
 document.body.appendChild(fadeEl);
 const wildTags = new WildTags(cardLayer, new THREE.Vector3());
 const _wild: WildInfo[] = [];
+
+// ---------- Phase 7: settings, sound, loading, tutorial ----------
+const musicPreview = import.meta.env.DEV && new URLSearchParams(location.search).get('preview') === 'music';
+let settings: Settings = loadSettings();
+let gameMenu: MenuView | null = null;
+const fpsEl = document.createElement('div');
+fpsEl.style.cssText = 'position:fixed;right:8px;bottom:6px;z-index:6;pointer-events:none;font:800 12px system-ui,sans-serif;color:#fff;background:#000a;border-radius:8px;padding:2px 8px;display:none;font-variant-numeric:tabular-nums;';
+document.body.appendChild(fpsEl);
+/** Push the saved settings into the engine, renderer and effects. Called at start and on every change. */
+function applySettings(): void {
+  audio.setVolumes({ master: settings.master, music: settings.music, sfx: settings.sfx, muted: settings.muted });
+  input.sensitivity = settings.camSens;
+  const q = qualityParams(settings.quality);
+  renderLimits.pixelRatioCap = q.pixelRatioCap;
+  window.dispatchEvent(new Event('dwarfland:relayout'));
+  const sun = lights.sun;
+  sun.castShadow = q.shadows !== 'off';
+  if (sun.shadow.mapSize.x !== q.shadowMapSize) {
+    sun.shadow.mapSize.set(q.shadowMapSize, q.shadowMapSize);
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+  }
+  fx.density = q.density;
+  eruptionFx.density = q.density;
+  fpsEl.style.display = settings.showFps ? 'block' : 'none';
+}
+function changeSettings(patch: Partial<Settings>): void {
+  settings = sanitizeSettings({ ...settings, ...patch });
+  saveSettings(settings);
+  applySettings();
+  worldHudKey = '';
+  worldHudAt = 0;
+  renderUi();
+}
+function toggleMute(): void {
+  changeSettings({ muted: !settings.muted });
+  toast(settings.muted ? 'Sound off (N to turn it on)' : 'Sound on');
+}
+function openGameMenu(view: MenuView = 'menu'): void {
+  if (gameMenu === null) {
+    audio.play('ui_open');
+    input.clear();
+    mineHolding = attackHolding = false;
+  }
+  gameMenu = view;
+  renderUi();
+}
+function closeGameMenu(): void {
+  if (gameMenu === null) return;
+  gameMenu = null;
+  audio.play('ui_close');
+  renderUi();
+}
+/** Esc: from Settings or Controls go back to the menu; from the menu close it. */
+function gameMenuBack(): void {
+  if (gameMenu === 'settings' || gameMenu === 'controls') {
+    gameMenu = 'menu';
+    renderUi();
+  } else closeGameMenu();
+}
+// Audio can only start from a user gesture (the browser blocks it before that).
+for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => audio.start(), { capture: true });
+// A soft click on every HUD button, and let go of focus so Space keeps jumping.
+window.addEventListener(
+  'click',
+  (e) => {
+    const b = (e.target as HTMLElement | null)?.closest?.('button');
+    if (!b || !(b.getRootNode() instanceof Document)) return;
+    audio.play('ui_click');
+    if (!(b instanceof HTMLInputElement)) setTimeout(() => b.blur(), 0);
+  },
+  true,
+);
+HoverButton.onDenied = () => audio.play('no_money');
+
+/** Loading card after Play: real progress (model, connection, spawn, first state) until the first frame is ready. */
+interface Loading {
+  model: boolean;
+  connected: boolean;
+  spawned: boolean;
+  state: boolean;
+  since: number;
+}
+let loading: Loading | null = null;
+let loadingPreview: { frac: number; text: string; waking: boolean } | null = null;
+function loadFrac(l: Loading): number {
+  return 0.1 + ((l.model ? 1 : 0) + (l.connected ? 1 : 0) + (l.spawned ? 1 : 0) + (l.state ? 1 : 0)) * 0.225;
+}
+function loadText(l: Loading): string {
+  if (!l.model) return 'Sharpening pickaxes…';
+  if (!l.connected) return 'Finding the island…';
+  if (!l.spawned) return 'Lighting the lava…';
+  if (!l.state) return 'Counting your gold…';
+  return 'Almost there…';
+}
+function loadingProps(): { frac: number; text: string; waking: boolean } | null {
+  if (loadingPreview) return loadingPreview;
+  if (!loading) return null;
+  return { frac: loadFrac(loading), text: loadText(loading), waking: hud?.status === 'waking' && !loading.connected };
+}
+/** Called once per frame after rendering: hides the card when everything has arrived and a frame was drawn. */
+function checkLoaded(now: number): void {
+  if (!loading) return;
+  if (!(loading.model && loading.connected && loading.spawned && loading.state)) return;
+  if (now - loading.since < 700) return;
+  loading = null;
+  renderUi();
+}
+
+// Tutorial: the current tip is derived from game state every few hundred ms (never a timer).
+const tutorialSticky = newSticky();
+let tutorialReady = { stats: false, inventory: false };
+let tutorialView: TutorialView = { step: -1, id: null, text: '', done: false, total: 12, frac: null };
+let tutorialPrevCarried = 0;
+let tutorialPreviewStep = -1;
+function tutorialState(): TutorialState {
+  const sum = (o: Record<string, number | undefined>) => Object.values(o).reduce<number>((a, b) => a + (b ?? 0), 0);
+  return {
+    ready: tutorialReady.stats && tutorialReady.inventory,
+    plot: myPlot,
+    region: myRegion,
+    minedTotal: sum(myMined),
+    minedStone: myMined.stone ?? 0,
+    carried: sum(myCarried),
+    vault: plotVault[myPlot] ?? 0,
+    cash: myCash,
+    owned: myOwned,
+    fossilPieces: sum(myFossils),
+    dinoCount: Object.keys(myDinos).length,
+    found: eg.found.length,
+    squadSize: mySquad.length,
+    power: myPower,
+    islands: myIslands,
+  };
+}
+function refreshTutorial(): void {
+  const st = tutorialState();
+  observe(tutorialSticky, st, tutorialPrevCarried);
+  tutorialPrevCarried = st.carried;
+  tutorialView = resolveTutorial(st, tutorialSticky, settings.hideTips);
+}
+function resetTutorial(): void {
+  Object.assign(tutorialSticky, newSticky());
+  tutorialReady = { stats: false, inventory: false };
+  tutorialPrevCarried = 0;
+  tutorialView = { step: -1, id: null, text: '', done: false, total: 12, frac: null };
+}
 
 // The local player's economy (server-authoritative; we only display it).
 let myCash = 0;
@@ -437,6 +590,10 @@ function syncEndgameHud(now: number): void {
 }
 /** Phase changes: a bump when the crater opens, a short rumble when it starts to warn. */
 function onPhaseChange(from: EruptionPhase, to: EruptionPhase): void {
+  if (to === 'warning') {
+    audio.play('horn');
+    audio.duck(3400, 0.3);
+  }
   if (to === 'open') {
     followCam.shake(rumbleFor('open', myRegion) > 0.015 ? 0.4 : 0.12, 0.6);
     if (myRegion === 'volcano') fx.burst(0, 17, 0, 0xff7a1a, 30, 9, 0.35, 1.4);
@@ -444,6 +601,7 @@ function onPhaseChange(from: EruptionPhase, to: EruptionPhase): void {
   void from;
 }
 eruptionFx.onLand = (d) => {
+  if (myRegion === 'volcano') audio.play('lava_drop', { x: d.x, z: d.z });
   if (!net || !meView || myRegion !== 'volcano' || myKo || lavaPush) return;
   const push = startPush(myPos.x, myPos.z, d.x, d.z, performance.now());
   if (push) {
@@ -495,6 +653,7 @@ function applyRegion(r: RegionId): void {
   }
   mobField.setRegion(r);
   rockField.setRegion(r);
+  audio.setTrack(trackFor(r, eruptionClock.known ? eruptionClock.phase : 'calm'));
   weaponFx.clear();
   weaponHudKey = '';
   combatHud.inMine = inMine;
@@ -659,9 +818,12 @@ window.addEventListener('keydown', (e) => {
 function renderUi(): void {
   render(
     h('div', null, [
-      hud ? h(Hud, { ...hud, socialActions, onLogout: logout, onPanel: openPanel, onSaveSquad: (ids) => net?.setSquad(ids), onRevive: (id) => net?.revive(id), onCraft: (id) => net?.craftPiece(id), onSail, onEquip: equipWeapon, onBomb: toggleBombAim, onRide: rideDino, onBuyEmber: (id) => net?.buyEmber(id), onSetHat: (id) => net?.setHat(id), onReforgeConfirm: () => { net?.reforge(); setHud({ eg: setEg({ confirm: null }) }); }, onReforgeCancel: () => setHud({ eg: setEg({ confirm: null }) }), onWelcomeClose: () => setHud({ eg: setEg({ welcome: null }) }) }) : null,
+      hud ? h(Hud, { ...hud, muted: settings.muted, onMenu: () => (gameMenu ? closeGameMenu() : openGameMenu()), onMute: toggleMute, onHideTips: () => changeSettings({ hideTips: true }), socialActions, onLogout: logout, onPanel: openPanel, onSaveSquad: (ids) => net?.setSquad(ids), onRevive: (id) => net?.revive(id), onCraft: (id) => net?.craftPiece(id), onSail, onEquip: equipWeapon, onBomb: toggleBombAim, onRide: rideDino, onBuyEmber: (id) => net?.buyEmber(id), onSetHat: (id) => net?.setHat(id), onReforgeConfirm: () => { net?.reforge(); setHud({ eg: setEg({ confirm: null }) }); }, onReforgeCancel: () => setHud({ eg: setEg({ confirm: null }) }), onWelcomeClose: () => setHud({ eg: setEg({ welcome: null }) }) }) : null,
       hud ? h(Chat, { lines: chatLines, open: chatOpen, initial: chatInitial, onSend: sendChat, onClose: closeChat }) : null,
       h(Menu, { screen, onSignedIn, onPlay: () => session && startGame(), onLogout: logout }),
+      hud && gameMenu ? h(GameMenu, { view: gameMenu, settings, onChange: changeSettings, onView: (v: MenuView) => { gameMenu = v; renderUi(); }, onClose: closeGameMenu, onLogout: () => { gameMenu = null; logout(); } }) : null,
+      loadingProps() ? h(LoadingCard, loadingProps()!) : null,
+      musicPreview ? h(SoundBoard, { initialTrack: new URLSearchParams(location.search).get('track') ?? '' }) : null,
     ]),
     uiRoot,
   );
@@ -706,12 +868,15 @@ function syncWorldHud(now: number): void {
   const goal = nextGoal(myIslands, myPower);
   const p = devPreview ? previewPos : myPos;
   const travel = panel === 'travel' ? travelCards(myRegion, p.x, p.z, myIslands, myPower, myCash) : hud.travel.length ? [] : hud.travel;
-  const key = JSON.stringify([place, goal, travel]);
+  if (tutorialPreviewStep < 0) refreshTutorial();
+  const tip = tutorialView.step >= 0 ? { text: tutorialView.text, step: tutorialView.step, total: tutorialView.total, frac: tutorialView.frac } : null;
+  const key = JSON.stringify([place, goal, travel, tip]);
   if (key === worldHudKey) return;
   worldHudKey = key;
-  setHud({ place, goal, travel });
+  setHud({ place, goal, travel, tip });
 }
 function openPanel(p: Panel): void {
+  if (p !== panel) audio.play(p === 'none' ? 'ui_close' : 'ui_open');
   panel = p;
   worldHudKey = '';
   worldHudAt = 0;
@@ -723,6 +888,14 @@ function openPanel(p: Panel): void {
 window.addEventListener('keydown', (e) => {
   if (!net || !meView || chatOpen) return;
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
+    toggleMute();
+    return;
+  }
+  if (gameMenu) {
+    if (e.key === 'Escape') gameMenuBack();
+    return;
+  }
   if (e.key === 'b' || e.key === 'B') {
     e.preventDefault();
     openPanel(panel === 'dex' ? 'none' : 'dex');
@@ -749,6 +922,8 @@ window.addEventListener('keydown', (e) => {
     setBombAim(false);
   } else if (e.key === 'Escape' && panel !== 'none') {
     openPanel('none');
+  } else if (e.key === 'Escape') {
+    openGameMenu();
   } else if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) {
     return;
   } else if (e.key === '1' || e.key === '2' || e.key === '3') {
@@ -836,6 +1011,13 @@ function applyLoadout(id: string): void {
 const _vsp = new THREE.Vector3();
 function bindView(view: PlayerView, isSelf: () => boolean): void {
   view.onImpact = (kind) => {
+    if (kind === 'pickaxe') {
+      // Pickaxe tink: your own pitch follows the rock's ore tier, other players' are quieter and panned.
+      const p = view.root.position;
+      if (isSelf()) audio.play('pick_hit', { pitch: mineTarget >= 0 ? tierPitch(ORES[rockLayout(mineTarget).ore].pickaxeTier) : 1 });
+      else audio.play('pick_hit', { x: p.x, z: p.z });
+      return;
+    }
     if (kind !== 'hammer') return;
     const r = view.root.rotation.y;
     const p = view.root.position;
@@ -1002,6 +1184,14 @@ function startGame(): void {
   const { token, account } = session;
   hud = { status: 'connecting', playerCount: 0, name: account.name, plot: -1, toasts: [], cash: 0, carried: {}, mined: {}, capacity: backpackCapacity([]), power: 0, boneDust: 0, dinos: {}, fossils: {}, panel: 'none', combat: defaultCombat(), banner: null, place: placeChip('volcano'), goal: null, travel: [], weapons: defaultWeaponHud(), ride: { saddles: false, onSurface: true, mount: '' } };
   panel = 'none';
+  gameMenu = null;
+  resetTutorial();
+  loading = { model: false, connected: false, spawned: false, state: false, since: performance.now() };
+  void loadDwarf().then(
+    () => loading && ((loading.model = true), renderUi()),
+    () => loading && ((loading.model = true), renderUi()),
+  );
+  audio.start();
   myWeapon = 'pickaxe';
   myBombs = 0;
   myMount = '';
@@ -1018,7 +1208,10 @@ function startGame(): void {
   applyRegion('volcano');
 
   net = new NetClient(token, {
-    status: (status) => setHud({ status }),
+    status: (status) => {
+      if (loading && status === 'connected') loading.connected = true;
+      setHud({ status });
+    },
     playerCount: (playerCount) => setHud({ playerCount }),
     selfSpawn: (p) => {
       myPos.set(p.x, p.y, p.z);
@@ -1034,12 +1227,17 @@ function startGame(): void {
       applyLook(net?.sessionId ?? '');
       scene.add(meView.root);
       followCam.snapTo(myPos);
+      if (loading) {
+        loading.spawned = true;
+        renderUi();
+      }
     },
     correctPosition: (x, y, z) => {
       myPos.set(x, y, z);
       myVy = 0;
     },
     partyInvite: (m) => {
+      audio.play('invite');
       inviteBook.receive(m.from, m.name, m.expiresInMs, performance.now());
       syncSocial(true);
     },
@@ -1085,7 +1283,10 @@ function startGame(): void {
         if (st.region !== myRegion && isRegionId(st.region)) applyRegion(st.region);
         if (st.ko !== myKo) {
           myKo = st.ko;
-          if (!st.ko) combatHud.ko = null;
+          if (!st.ko) {
+            combatHud.ko = null;
+            audio.play('respawn');
+          }
         }
         pushCombat();
       } else {
@@ -1119,6 +1320,8 @@ function startGame(): void {
     mobChanged: (t: MobTrack) => mobField.setMob(t),
     mobRemoved: (id) => mobField.removeMob(id),
     teleport: (m) => {
+      if (m.via === 'boat') audio.play('boat');
+      else if (m.via !== 'respawn') audio.play('portal');
       runTransition(transitionFor(m.via));
       myPos.set(m.x, m.y, m.z);
       myVy = 0;
@@ -1173,6 +1376,15 @@ function startGame(): void {
       setHud({ plot: index });
     },
     selfStats: (st) => {
+      const total = (o: Record<string, number | undefined>) => Object.values(o).reduce<number>((a, b) => a + (b ?? 0), 0);
+      const was = total(myCarried);
+      const now = total(st.carried);
+      if (tutorialReady.stats) {
+        if (now < was && !myKo) audio.play('deposit');
+        else if (now >= capacity() && was < capacity()) audio.play('pack_full');
+      }
+      tutorialReady.stats = true;
+      if (loading && tutorialReady.inventory) loading.state = true;
       myCash = st.cash;
       myCarried = st.carried;
       myMined = st.mined;
@@ -1181,12 +1393,15 @@ function startGame(): void {
     rockChanged: (r) => rockField.setRock(r),
     mined: (m) => {
       rockField.hit(m.rock, m.broke);
+      if (m.broke) audio.play('rock_break');
       if (m.gained > 0) {
+        audio.play('ore_pickup', { delay: 0.12 });
         const p = rockField.position(m.rock, _v);
         fx.text(`+${m.gained} ${ORES[m.ore].name}`, hexCss(ORES[m.ore].color), p.x, p.y + 1.4, p.z);
       }
     },
     bought: (m) => {
+      if (m.plot === myPlot) audio.play('buy');
       const view = plotViews[m.plot];
       view?.stations.onBought(m.id);
       if (m.plot === myPlot) {
@@ -1196,6 +1411,8 @@ function startGame(): void {
       }
     },
     collected: (m) => {
+      tutorialSticky.collected = true;
+      audio.play(m.auto ? 'coins_auto' : 'coins');
       const to = centerOf('cash-counter');
       const view = plotViews[myPlot];
       if (to && view) {
@@ -1214,6 +1431,8 @@ function startGame(): void {
       toast(m.text, m.error || m.code === 'intruder' || isRefusal(m.code));
     },
     selfInventory: (inv) => {
+      tutorialReady.inventory = true;
+      if (loading && tutorialReady.stats) loading.state = true;
       myDinos = inv.dinos;
       myFossils = inv.fossils;
       myDust = inv.boneDust;
@@ -1248,6 +1467,7 @@ function startGame(): void {
     },
     shopDay: (day) => dinoShop.setDay(day),
     fossilFound: (m) => {
+      audio.play('fossil');
       const def = DINO_BY_ID.get(m.id);
       const name = def?.name ?? m.id;
       const color = def ? RARITY_INFO[def.rarity].color : 0xffffff;
@@ -1268,6 +1488,12 @@ function startGame(): void {
       if (!def) return;
       const color = RARITY_INFO[def.rarity].color;
       const mine = m.player === net?.sessionId;
+      if (mine) {
+        if (m.how === 'revived') {
+          audio.play('revive');
+          audio.duck(2400, 0.25);
+        } else audio.play(m.how === 'tamed' ? 'tame' : 'dino_gain');
+      }
       if (m.how === 'tamed') {
         // Hearts and sparkles where the wild dino stood; the new dino then pops up on its owner's plot.
         if (m.wild) mobField.tame(m.wild);
@@ -1308,6 +1534,7 @@ function startGame(): void {
       chatLines = [...chatLines.slice(-60), toLine(m)];
       renderUi();
       if (m.system) return;
+      if (m.from !== net?.sessionId) audio.play('chat');
       if (m.from === net?.sessionId) meView?.say(m.text);
       else remoteViews.get(m.from)?.view.say(m.text);
     },
@@ -1336,6 +1563,10 @@ function stopGame(): void {
   for (const r of remoteViews.values()) r.view.dispose();
   remoteViews.clear();
   hud = null;
+  loading = null;
+  gameMenu = null;
+  audio.setTrack('');
+  audio.setRumble(0);
   eg = defaultEndgame();
   looks.clear();
   plotVault.length = 0;
@@ -1377,6 +1608,10 @@ function onHit(h: import('@qztycoon/shared').HitMessage): void {
   if (targetRegion !== myRegion) return;
   const tp = entityPos(h.target, _hp);
   const side = classifyHit(h, selfId);
+  if (side === 'taken') audio.play('hit_taken');
+  else if (side === 'mine') audio.play('hit_land');
+  else if (side === 'squad') audio.play('hit_land', { vol: 0.6 });
+  else if (tp) audio.play('hit_land', { x: tp.x, z: tp.z, vol: 0.8 });
   if (tp) {
     const dmg = damageText(side, h.damage);
     fx.text(dmg.text, dmg.color, tp.x + (Math.random() - 0.5) * 0.6, tp.y + 1.1, tp.z);
@@ -1432,6 +1667,8 @@ function onBomb(m: import('@qztycoon/shared').BombMessage): void {
     }
   }
   weaponFx.bomb(fromX, fromY, fromZ, m.x, m.z);
+  audio.play('bomb_throw', self ? {} : { x: fromX, z: fromZ });
+  audio.play('bomb_boom', { x: m.x, z: m.z, delay: 0.7, vol: self ? 1.4 : 1 });
 }
 
 function onKnockout(k: import('@qztycoon/shared').KnockoutMessage): void {
@@ -1447,6 +1684,8 @@ function onKnockout(k: import('@qztycoon/shared').KnockoutMessage): void {
   const dinoName = k.stolenDino ? (DINO_BY_ID.get(k.stolenDino)?.name ?? 'a dino') : '';
   const dinoColor = k.stolenDino ? RARITY_INFO[DINO_BY_ID.get(k.stolenDino)?.rarity ?? 'common'].color : 0xee4266;
   if (k.victim === selfId) {
+    audio.play('ko');
+    if (k.stolenDino) audio.play('steal_lose', { delay: 0.5 });
     myKo = true;
     combatHud.ko = { by, until: performance.now() + RESPAWN_MS };
     pushCombat(true);
@@ -1460,6 +1699,7 @@ function onKnockout(k: import('@qztycoon/shared').KnockoutMessage): void {
     const rv = remoteViews.get(k.victim);
     if (rv) rv.view.root.visible = false;
     if (k.by === selfId) {
+      if (k.stolenDino) audio.play('steal_win', { delay: 0.3 });
       if (k.stolenDino) showBanner(`You won ${nameOf(k.victim)}'s ${dinoName}!`, dinoColor);
       if (k.lostOre > 0) toast(`+${k.lostOre} ore from ${nameOf(k.victim)}`);
       squads.celebrate(selfId);
@@ -1690,7 +1930,72 @@ function updateEruption(dt: number, time: number, now: number): void {
 }
 
 const arrowState: EdgeArrow = { visible: false, x: 0, y: 0, angle: 0 };
+/** Where the tutorial wants you to look right now (a world point on the volcano island), or null. */
+function tutorialTarget(out: THREE.Vector3): string | null {
+  if (!net || !meView || myRegion !== 'volcano') return null;
+  const plot = plotViews[myPlot];
+  switch (tutorialView.id) {
+    case 'claim': {
+      let best = -1;
+      let bd = Infinity;
+      for (let i = 0; i < plotViews.length; i++) {
+        if (plotOwner[i] || plotReserved[i]) continue;
+        const l = plotLayout(i);
+        const d = Math.hypot(l.x - myPos.x, l.z - myPos.z);
+        if (d < bd) {
+          bd = d;
+          best = i;
+        }
+      }
+      if (best < 0) return null;
+      const l = plotLayout(best);
+      out.set(l.x, 3, l.z);
+      return 'Free plot';
+    }
+    case 'mine': {
+      let bd = Infinity;
+      let found = false;
+      const circles = rockField.circles;
+      for (let i = 0; i < circles.length; i++) {
+        if (!circles[i]!.solid) continue;
+        const l = rockLayout(i);
+        if (l.region !== 'volcano') continue;
+        const d = Math.hypot(l.x - myPos.x, l.z - myPos.z);
+        if (d < bd) {
+          bd = d;
+          out.set(l.x, 2, l.z);
+          found = true;
+        }
+      }
+      return found ? 'Rock' : null;
+    }
+    case 'furnace':
+      return plot ? (plot.stations.slotWorld('furnace', 4, out), 'Furnace') : null;
+    case 'vault':
+      return plot ? (plot.stations.slotWorld('vault', 4, out), 'Vault') : null;
+    case 'dropper':
+      return plot ? (plot.stations.slotWorld(myOwned.has('conveyor') ? 'dropper_stone' : 'conveyor', 4, out), 'Conveyor') : null;
+    case 'revive':
+      return plot ? (plot.stations.slotWorld('fossil_lab', 4, out), 'Fossil Lab') : null;
+    case 'cave':
+      out.set(PORTALS[0]!.x, 4, PORTALS[0]!.z);
+      return 'Cave';
+    case 'boat':
+      out.set(ISLANDS.volcano.dock.x, 3, ISLANDS.volcano.dock.z);
+      return 'Dock';
+    default:
+      return null;
+  }
+}
 function updateArrow(): void {
+  const label = tutorialTarget(_v);
+  if (label) {
+    _v2.copy(_v).project(camera);
+    edgeArrow(_v2.x, _v2.y, _v2.z > 1, window.innerWidth, window.innerHeight, 44, arrowState);
+    if (arrowState.visible) return edgeArrowEl.show(arrowState.x, arrowState.y, arrowState.angle, label);
+    edgeArrowEl.hide();
+    if (tutorialView.id !== 'upgrade') return;
+  }
   const plot = plotViews[myPlot];
   const up = plot && net && meView && myRegion === 'volcano' ? cheapestAffordable(myOwned, myMined, myCash, myIslands) : null;
   if (!plot || !up) return edgeArrowEl.hide();
@@ -2119,7 +2424,7 @@ function frame(): void {
   tickShiny(time);
   dinoShop.update(dt, time, camera);
   boneFx.update(dt);
-  interactor.active = !!(net && meView) && panel === 'none' && !myKo;
+  interactor.active = !!(net && meView) && panel === 'none' && !myKo && gameMenu === null;
   const hovered = interactor.update(net && meView ? myPos : null);
   infoCard.update(hovered ?? previewHover, camera);
   updateDinoTag(hovered);
@@ -2137,8 +2442,31 @@ function frame(): void {
     camera.position.z += (Math.random() - 0.5) * 2 * rumble;
   }
 
+  updateAudio(now);
   renderer.render(scene, camera);
+  fpsFrames++;
+  if (now - fpsAt >= 500) {
+    if (settings.showFps) fpsEl.textContent = `${Math.round((fpsFrames * 1000) / (now - fpsAt))} FPS`;
+    fpsFrames = 0;
+    fpsAt = now;
+  }
+  checkLoaded(now);
   requestAnimationFrame(frame);
+}
+let fpsFrames = 0;
+let fpsAt = performance.now();
+/** Per frame: where the listener is, which track plays, and the eruption rumble. */
+function updateAudio(now: number): void {
+  if (!audio.started) return;
+  const live = !!(net && meView);
+  const p = devPreview ? previewPos : myPos;
+  audio.setListener(p.x, p.z, followCam.yaw);
+  const phase: EruptionPhase = eruptionClock.known ? eruptionClock.phase : 'calm';
+  if (live) {
+    audio.setTrack(trackFor(myRegion, phase));
+    audio.setRumble(rumbleLevel(phase, myRegion));
+  }
+  void now;
 }
 
 // Dev-only hook for automated playtests (not in production builds).
@@ -2302,6 +2630,25 @@ if (import.meta.env.DEV) {
       get chat() {
         return chatLines.map((l) => (l.system ? l.text : `${l.name}: ${l.text}`));
       },
+      get audio() {
+        return audio.snapshot();
+      },
+      get tutorial() {
+        return { step: tutorialView.step, id: tutorialView.id, text: tutorialView.text, done: tutorialView.done };
+      },
+      get settings() {
+        return { ...settings };
+      },
+      get menu() {
+        return gameMenu;
+      },
+      get loading() {
+        return loading ? { ...loading } : null;
+      },
+      openMenu(view: MenuView = 'menu') {
+        openGameMenu(view);
+      },
+      defaults: DEFAULT_SETTINGS,
     },
   });
 }
@@ -2911,6 +3258,8 @@ let showcase: Showcase | null = null;
 const phase6Mode = ((): string | null => {
   const sp = new URLSearchParams(location.search);
   const pv = sp.get('preview') ?? '';
+  if (pv === 'music') return 'music';
+  if (['loading', 'tutorial'].includes(pv) || (!pv && ['menu', 'settings', 'controls'].includes(sp.get('panel') ?? ''))) return 'p7';
   if (['crater', 'eruption', 'grandforge', 'hats'].includes(pv)) return pv;
   if (['minimap', 'invite', 'playercard'].includes(pv) || (!pv && ['party', 'leaderboard'].includes(sp.get('panel') ?? ''))) return 'social';
   return sp.get('panel') === 'embers' && !pv ? 'embers' : null;
@@ -2928,7 +3277,20 @@ const devMode = import.meta.env.DEV
   : null;
 if (devMode !== null) {
   const q = new URLSearchParams(location.search);
-  if (devMode === 'crater') {
+  if (devMode === 'music') {
+    showcase = { rigs: [], names: [], update: (_dt, _t, cam) => { cam.position.set(0, 40, 70); cam.lookAt(0, 0, 0); } };
+  } else if (devMode === 'p7') {
+    showcase = createSurfacePreview(q);
+    const pv = q.get('preview') ?? '';
+    if (pv === 'loading') loadingPreview = { frac: Number(q.get('frac') ?? 0.6), text: q.get('text') ?? 'Lighting the lava…', waking: q.get('waking') === '1' };
+    else if (pv === 'tutorial') {
+      const step = Math.max(0, Math.min(TUTORIAL_IDS.length - 1, Number(q.get('step') ?? 0)));
+      const id = TUTORIAL_IDS[step]!;
+      const fake: TutorialState = { ready: true, plot: 0, region: 'volcano', minedTotal: 12, minedStone: 12, carried: 0, vault: 0, cash: 0, owned: new Set(), fossilPieces: 0, dinoCount: 0, found: 0, squadSize: 0, power: 900, islands: ['volcano'] };
+      tutorialPreviewStep = step;
+      tutorialView = { step, id, text: tipText(id, fake), done: false, total: TUTORIAL_IDS.length, frac: id === 'power' ? 0.6 : null };
+    } else gameMenu = q.get('panel') as MenuView;
+  } else if (devMode === 'crater') {
     showcase = createCraterPreview(q);
   } else if (devMode === 'eruption') {
     showcase = createEruptionPreview(q);
