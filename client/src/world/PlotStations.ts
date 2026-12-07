@@ -251,6 +251,11 @@ export class PlotStations {
     if (this.claimed) this.syncSlots(this.initialised);
   }
 
+  /** The Reforge button (for previews). */
+  get reforgeButton(): HoverButton {
+    return this.reforgeBtn;
+  }
+
   /** World position of the Grand Forge (for the Reforge burst). */
   forgeWorld(out: THREE.Vector3): THREE.Vector3 {
     return this.slotWorld('grand_forge', 2.5, out);

@@ -57,6 +57,11 @@ import {
   type AccountInfo,
   type ChatMessage,
   type PlotStateShape,
+  CRATER_ORIGIN,
+  UPGRADES,
+  hasGrandForge,
+  speciesOfIsland,
+  type EruptionPhase,
 } from '@qztycoon/shared';
 import { FollowCamera } from './engine/camera';
 import { Input } from './engine/input';
@@ -66,10 +71,11 @@ import { loadDwarf } from './entities/dwarfModel';
 import { PlayerView } from './entities/PlayerView';
 import { AuthApiError, authApi, loadToken, saveToken } from './net/auth';
 import { backoffMs } from './net/backoff';
-import { NetClient, type CombatState, type MobTrack } from './net/NetClient';
+import { NetClient, type CombatState, type MobTrack, type PlayerLook } from './net/NetClient';
 import { SnapshotBuffer } from './net/interpolation';
 import type { Pose } from './net/interpolation';
 import { Chat, type ChatLine } from './ui/Chat';
+import { defaultEndgame, type EndgameHud } from './ui/Endgame';
 import { Hud, defaultCombat, type CombatHud, type HudState, type PanelId } from './ui/Hud';
 import { DinoTag } from './ui/DinoTag';
 import { fossilToast, gainBanner, topDinos } from './logic/dinos';
@@ -95,6 +101,24 @@ import { arrivalYaw, groupVisibility, nextGoal, placeChip, regionCenter, tamedBa
 import { MobField, type WildInfo } from './world/mobs';
 import { Squads } from './world/Squads';
 import { PortalButtons, createCaveEntrance } from './world/portals';
+import { createCrater } from './world/crater';
+import { createCrack } from './world/crack';
+import { EruptionFx } from './world/eruptionFx';
+import {
+  EruptionClock,
+  badgeColors,
+  eruptionBanner,
+  eruptionChip,
+  incomeBreakdown,
+  pushPose,
+  reforgeEstimate,
+  reforgedOverlay,
+  rumbleFor,
+  startPush,
+  welcomeBackText,
+  type Push,
+  type PushPose,
+} from './logic/endgame';
 import { HoverButton } from './world/HoverButton';
 import { FENCE_HALF } from './world/borders';
 import {
@@ -154,6 +178,12 @@ for (const id of ISLAND_IDS) {
   scene.add(mines[id].group);
   mines[id].group.visible = false;
 }
+const crater = createCrater();
+scene.add(crater.group);
+crater.group.visible = false;
+const crack = createCrack();
+crack.group.position.set(0, 0, 10);
+mines.volcano.group.add(crack.group);
 scene.add(lights.sun.target);
 
 const followCam = new FollowCamera(camera);
@@ -166,6 +196,8 @@ document.body.appendChild(cardLayer);
 const infoCard = new InfoCard(cardLayer);
 const fx = new Fx();
 scene.add(fx.group);
+const eruptionFx = new EruptionFx(fx);
+scene.add(eruptionFx.group);
 const weaponFx = new WeaponFx(fx);
 scene.add(weaponFx.group);
 const rockField = new RockField(fx);
@@ -243,6 +275,7 @@ for (let i = 0; i < PLOT_COUNT; i++) {
     claim: (index) => net?.claimPlot(index),
     stats: () => ({ cash: myCash, carried: myCarried, mined: myMined, capacity: capacity(), lab: labSummary() }),
     openLab: () => openPanel('lab'),
+    askReforge: () => setHud({ eg: setEg({ confirm: reforgeEstimate(myCash, plotVault[myPlot] ?? 0, myOwned) }) }),
     steal: (plot) => {
       noteEngaged(net?.sessionId ?? '');
       net?.stealVault(plot);
@@ -303,6 +336,7 @@ const portalButtons = new PortalButtons({
   region: () => myRegion,
   pos: () => myPos,
   alive: () => !myKo,
+  craterOpen: () => eruptionClock.phase === 'open',
   enter: (id) => net?.enterPortal(id),
   addButton: (b: HoverButton) => interactor.add(b),
 });
@@ -319,6 +353,83 @@ const docks = ISLAND_IDS.map((id) => {
   surfaces[id].group.add(dock.group);
   return dock;
 });
+
+// ---------- Phase 6: eruptions, Embers, hats (server-authoritative; we display it) ----------
+const eruptionClock = new EruptionClock();
+let prevPhase: EruptionPhase = 'calm';
+let eg: EndgameHud = defaultEndgame();
+/** Everyone's hat, species ever owned and Ember items, by session id. */
+const looks = new Map<string, PlayerLook>();
+const plotVault: number[] = [];
+let egAt = 0;
+let egKey = '';
+let bigId = 0;
+let lavaPush: Push | null = null;
+const _pp: PushPose = { x: 0, z: 0, hop: 0, done: false };
+/** Dev previews: a button whose info card is shown without a hover. */
+let previewHover: HoverButton | null = null;
+/** Merge into the endgame HUD state and return it (callers pass it to setHud). */
+function setEg(patch: Partial<EndgameHud>): EndgameHud {
+  eg = { ...eg, ...patch };
+  return eg;
+}
+function showBig(text: string, ms = 4500): void {
+  const id = ++bigId;
+  setHud({ eg: setEg({ big: { id, text } }) });
+  setTimeout(() => eg.big?.id === id && setHud({ eg: setEg({ big: null }) }), ms);
+}
+/** Put a player's hat, name-tag badges and plot Ember machines on their views. */
+function applyLook(id: string): void {
+  const look = looks.get(id);
+  if (!look) return;
+  const view = id === net?.sessionId ? meView : remoteViews.get(id)?.view;
+  view?.setHat(look.hat);
+  view?.setBadges(badgeColors(look.found));
+  const idx = plotOwner.findIndex((o) => o === id);
+  if (idx >= 0) plotViews[idx]!.stations.setEmberItems(look.emberItems);
+}
+function emberBurst(view: PlotView): void {
+  const c = view.stations.forgeWorld(new THREE.Vector3());
+  fx.burst(c.x, c.y, c.z, 0xff7a1a, 40, 7, 0.3, 1.2);
+  fx.burst(c.x, c.y, c.z, 0xffd27a, 24, 5, 0.2, 1.0);
+  fx.burst(c.x, c.y + 1, c.z, 0xffffff, 10, 3, 0.4, 1.0, 1.6);
+  for (let k = 0; k < 10; k++) {
+    const a = (k / 10) * Math.PI * 2;
+    const p = view.group.localToWorld(new THREE.Vector3(Math.cos(a) * 6, 0.6, Math.sin(a) * 6));
+    fx.burst(p.x, p.y, p.z, k % 2 ? 0xff5a14 : 0xffb347, 6, 4, 0.22, 1.0);
+  }
+}
+/** The eruption part of the HUD: banner, chip, income line (a few times a second, only when something changed). */
+function syncEndgameHud(now: number): void {
+  if (!hud || now - egAt < 250) return;
+  egAt = now;
+  const snap = eruptionClock.snapshot(now);
+  const banner = eruptionClock.known ? eruptionBanner(snap.phase, snap.endsInMs, myRegion === 'crater') : null;
+  const chip = eruptionChip(snap.phase, snap.endsInMs, eruptionClock.known);
+  const income = incomeBreakdown(myPower, eg.found, eg.embersEarned, eg.emberItems);
+  const hasForge = hasGrandForge(myOwned);
+  const key = JSON.stringify([banner, chip, income.text, hasForge]);
+  if (key === egKey) return;
+  egKey = key;
+  setHud({ eg: setEg({ banner, chip, income, hasForge }) });
+}
+/** Phase changes: a bump when the crater opens, a short rumble when it starts to warn. */
+function onPhaseChange(from: EruptionPhase, to: EruptionPhase): void {
+  if (to === 'open') {
+    followCam.shake(rumbleFor('open', myRegion) > 0.015 ? 0.4 : 0.12, 0.6);
+    if (myRegion === 'volcano') fx.burst(0, 17, 0, 0xff7a1a, 30, 9, 0.35, 1.4);
+  } else if (to === 'warning') followCam.shake(rumbleFor('warning', myRegion) * 3, 0.5);
+  void from;
+}
+eruptionFx.onLand = (d) => {
+  if (!net || !meView || myRegion !== 'volcano' || myKo || lavaPush) return;
+  const push = startPush(myPos.x, myPos.z, d.x, d.z, performance.now());
+  if (push) {
+    lavaPush = push;
+    meView.setPose(myPos.x, myPos.y, myPos.z, myRot);
+    followCam.shake(0.18, 0.2);
+  }
+};
 
 // ---------- Combat state (server-authoritative; we display it) ----------
 let myRegion: RegionId = 'volcano';
@@ -341,7 +452,8 @@ function regionOfPlayer(id: string): string {
 function applyRegion(r: RegionId): void {
   myRegion = r;
   const vis = groupVisibility(r);
-  const inMine = vis.mine !== null;
+  const inMine = vis.mine !== null || vis.crater;
+  crater.group.visible = vis.crater;
   for (const id of ISLAND_IDS) {
     surfaces[id].group.visible = vis.surface === id;
     mines[id].group.visible = vis.mine === id;
@@ -349,7 +461,7 @@ function applyRegion(r: RegionId): void {
   for (const v of plotViews) v.group.visible = vis.plots;
   dinoShop.group.visible = vis.shop;
   lights.sun.visible = lights.hemi.visible = !inMine;
-  const place: Place = inMine ? mines[vis.mine!] : surfaces[vis.surface!];
+  const place: Place = vis.crater ? crater : inMine ? mines[vis.mine!] : surfaces[vis.surface!];
   scene.background = place.background;
   scene.fog = place.fog;
   followCam.colliders = place.colliders;
@@ -514,7 +626,7 @@ window.addEventListener('keydown', (e) => {
 function renderUi(): void {
   render(
     h('div', null, [
-      hud ? h(Hud, { ...hud, onLogout: logout, onPanel: openPanel, onSaveSquad: (ids) => net?.setSquad(ids), onRevive: (id) => net?.revive(id), onCraft: (id) => net?.craftPiece(id), onSail, onEquip: equipWeapon, onBomb: toggleBombAim, onRide: rideDino }) : null,
+      hud ? h(Hud, { ...hud, onLogout: logout, onPanel: openPanel, onSaveSquad: (ids) => net?.setSquad(ids), onRevive: (id) => net?.revive(id), onCraft: (id) => net?.craftPiece(id), onSail, onEquip: equipWeapon, onBomb: toggleBombAim, onRide: rideDino, onBuyEmber: (id) => net?.buyEmber(id), onSetHat: (id) => net?.setHat(id), onReforgeConfirm: () => { net?.reforge(); setHud({ eg: setEg({ confirm: null }) }); }, onReforgeCancel: () => setHud({ eg: setEg({ confirm: null }) }), onWelcomeClose: () => setHud({ eg: setEg({ welcome: null }) }) }) : null,
       hud ? h(Chat, { lines: chatLines, open: chatOpen, initial: chatInitial, onSend: sendChat, onClose: closeChat }) : null,
       h(Menu, { screen, onSignedIn, onPlay: () => session && startGame(), onLogout: logout }),
     ]),
@@ -579,6 +691,11 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'b' || e.key === 'B') {
     e.preventDefault();
     openPanel(panel === 'dex' ? 'none' : 'dex');
+  } else if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !e.altKey && (eg.embersEarned > 0 || eg.hasForge)) {
+    e.preventDefault();
+    openPanel(panel === 'embers' ? 'none' : 'embers');
+  } else if (e.key === 'Escape' && eg.confirm !== null) {
+    setHud({ eg: setEg({ confirm: null }) });
   } else if (e.key === 'k' || e.key === 'K') {
     e.preventDefault();
     openPanel(panel === 'squad' ? 'none' : 'squad');
@@ -843,6 +960,10 @@ function startGame(): void {
   myBombs = 0;
   myMount = '';
   bombAiming = false;
+  eg = defaultEndgame();
+  egKey = '';
+  looks.clear();
+  lavaPush = null;
   Object.assign(combatHud, defaultCombat());
   combatKey = '';
   setScreen({ kind: 'hidden' });
@@ -864,6 +985,7 @@ function startGame(): void {
       meView.setPickaxe(pickaxeTier(myOwned));
       bindView(meView, () => true);
       applyLoadout(net?.sessionId ?? '');
+      applyLook(net?.sessionId ?? '');
       scene.add(meView.root);
       followCam.snapTo(myPos);
     },
@@ -878,6 +1000,7 @@ function startGame(): void {
       bindView(view, () => false);
       refreshRemotePickaxes();
       applyLoadout(p.id);
+      applyLook(p.id);
     },
     remoteRemoved: (id) => {
       remoteViews.get(id)?.view.dispose();
@@ -906,6 +1029,29 @@ function startGame(): void {
       } else {
         const rv = remoteViews.get(id);
         if (rv && prev && prev.ko && !st.ko) fx.burst(rv.view.root.position.x, 1, rv.view.root.position.z, 0xffffff, 6, 2, 0.3, 0.6, 1.2);
+      }
+    },
+    eruption: (e) => eruptionClock.update(e.phase, e.endsAt, e.serverTime, e.cycle, performance.now()),
+    selfEndgame: (e) => {
+      setHud({ eg: setEg({ found: e.found, embers: e.embers, embersEarned: e.embersEarned, emberItems: e.emberItems, hat: e.hat }) });
+      egAt = 0;
+    },
+    playerLook: (id, look) => {
+      looks.set(id, look);
+      applyLook(id);
+    },
+    welcomeBack: (m) => setHud({ eg: setEg({ welcome: welcomeBackText(m.awayMs, m.countedMs, m.cash) }) }),
+    reforged: (m) => {
+      const idx = plotOwner.findIndex((o) => o === m.player);
+      const view = plotViews[idx];
+      if (view) emberBurst(view);
+      if (m.player === net?.sessionId) {
+        const o = reforgedOverlay(m.embers, m.embersEarned);
+        const id = ++bigId;
+        setHud({ eg: setEg({ reforged: { id, ...o }, confirm: null }) });
+        followCam.shake(0.3, 0.5);
+        confetti(60);
+        setTimeout(() => eg.reforged?.id === id && setHud({ eg: setEg({ reforged: null }) }), 5000);
       }
     },
     mobChanged: (t: MobTrack) => mobField.setMob(t),
@@ -950,8 +1096,10 @@ function startGame(): void {
       plotOwner[plot.index] = plot.ownerId;
       if (plot.ownerName) plotNames[plot.index] = plot.ownerName;
       plotReserved[plot.index] = plot.reserved;
+      plotVault[plot.index] = plot.vault ?? 0;
       if (ownerChanged || !plot.ownerId) syncPlotDinos(plot.index);
       refreshRemotePickaxes();
+      if (ownerChanged && plot.ownerId) applyLook(plot.ownerId);
       if (plot.index === myPlot) onOwnedChanged();
       if (plot.index === myPlot) syncWeaponHud();
     },
@@ -999,6 +1147,7 @@ function startGame(): void {
       if (m.code === 'knocked_out' || m.code === 'dino_stolen' || m.code === 'dino_won' || m.code === 'vault_stolen_from_you') return;
       // The banner (tamed dino, welcome to the new island) already says it.
       if (m.code === 'tamed' || m.code === 'tamed_maxed' || m.code === 'island_unlocked') return;
+      if (m.code === 'crater_sealed') return showBig('The crater sealed! You made it out with your ore.');
       toast(m.text, m.error || m.code === 'intruder' || isRefusal(m.code));
     },
     selfInventory: (inv) => {
@@ -1124,6 +1273,11 @@ function stopGame(): void {
   for (const r of remoteViews.values()) r.view.dispose();
   remoteViews.clear();
   hud = null;
+  eg = defaultEndgame();
+  looks.clear();
+  plotVault.length = 0;
+  lavaPush = null;
+  eruptionClock.update(undefined, undefined, undefined, undefined, 0);
   panel = 'none';
   chatLines = [];
   chatOpen = false;
@@ -1445,6 +1599,17 @@ function updateWildTags(hoveredButton: unknown): void {
   wildTags.end();
 }
 
+/** Per frame: phase changes, the volcano's smoke, fountain and lava rain, and the crack in the Volcano Mine. */
+function updateEruption(dt: number, time: number, now: number): void {
+  const phase: EruptionPhase = eruptionClock.known ? eruptionClock.phase : 'calm';
+  if (phase !== prevPhase) {
+    if (eruptionClock.known) onPhaseChange(prevPhase, phase);
+    prevPhase = phase;
+  }
+  eruptionFx.update(dt, time, phase, eruptionClock.cycle, eruptionClock.openElapsedMs(now), myRegion === 'volcano');
+  if (myRegion === 'volcano_mine') crack.update(dt, time, phase);
+}
+
 const arrowState: EdgeArrow = { visible: false, x: 0, y: 0, angle: 0 };
 function updateArrow(): void {
   const plot = plotViews[myPlot];
@@ -1536,7 +1701,17 @@ function frame(): void {
   if (net && meView) {
     followCam.orbit(input.consumeYaw(), input.consumePitch());
     followCam.zoom(input.consumeZoom());
-    const moving = !myKo && input.getVelocity(followCam.yaw, vel);
+    // A lava drop's push slides you along (through the region's walls) and ignores walking meanwhile.
+    let pushing = false;
+    if (lavaPush) {
+      pushPose(lavaPush, now, _pp);
+      const c = collideRegion(myRegion, _pp.x, _pp.z);
+      myPos.x = c.x;
+      myPos.z = c.z;
+      pushing = !_pp.done;
+      if (_pp.done) lavaPush = null;
+    }
+    const moving = !myKo && !pushing && input.getVelocity(followCam.yaw, vel);
     const mounted = myMount !== '';
     if (moving && mounted) {
       vel.x *= MOUNT_SPEED_MULT;
@@ -1561,6 +1736,10 @@ function frame(): void {
         myPos.y = 0;
         myVy = 0;
       }
+    }
+    if (pushing) {
+      myPos.y = _pp.hop;
+      myVy = 0;
     }
     if (!myKo) {
       updateMining(now);
@@ -1605,6 +1784,8 @@ function frame(): void {
   if (vis.surface === 'volcano' || !(net && meView) && !devPreview) island.update(time, camera);
   else if (vis.surface) outers[vis.surface].update(time, camera);
   if (vis.mine) mines[vis.mine].update(time, camera, net && meView ? myPos : previewPos);
+  if (vis.crater) crater.update(time, camera, net && meView ? myPos : previewPos);
+  updateEruption(dt, time, now);
   if (vis.surface) {
     cave.update(time);
     for (const d of docks) d.update(dt, time, camera);
@@ -1626,12 +1807,20 @@ function frame(): void {
   boneFx.update(dt);
   interactor.active = !!(net && meView) && panel === 'none' && !myKo;
   const hovered = interactor.update(net && meView ? myPos : null);
-  infoCard.update(hovered, camera);
+  infoCard.update(hovered ?? previewHover, camera);
   updateDinoTag(hovered);
   updateArrow();
   updateCombatHud(dt);
   updateWildTags(hovered);
   syncWorldHud(now);
+  if (!showcase || devPreview) syncEndgameHud(now);
+  // Eruption rumble: shake the final camera pose a little (the follow camera and previews rebuild it every frame).
+  const rumble = rumbleFor(eruptionClock.known ? eruptionClock.phase : 'calm', myRegion);
+  if (rumble > 0) {
+    camera.position.x += (Math.random() - 0.5) * 2 * rumble;
+    camera.position.y += (Math.random() - 0.5) * 2 * rumble;
+    camera.position.z += (Math.random() - 0.5) * 2 * rumble;
+  }
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -1699,6 +1888,34 @@ if (import.meta.env.DEV) {
       /** The dino being ridden ('' = on foot). (`mount(id)` below sends the request.) */
       get mounted() {
         return myMount;
+      },
+      get eruption() {
+        const sn = eruptionClock.snapshot(performance.now());
+        return { phase: sn.phase, endsInMs: Math.round(sn.endsInMs), cycle: sn.cycle };
+      },
+      get embers() {
+        return eg.embers;
+      },
+      get embersEarned() {
+        return eg.embersEarned;
+      },
+      get emberItems() {
+        return [...eg.emberItems];
+      },
+      get hat() {
+        return eg.hat;
+      },
+      get found() {
+        return eg.found.length;
+      },
+      reforge() {
+        net?.reforge();
+      },
+      buyEmber(id: string) {
+        net?.buyEmber(id);
+      },
+      setHat(id: string) {
+        net?.setHat(id);
       },
       travel(island: string) {
         net?.travel(island);

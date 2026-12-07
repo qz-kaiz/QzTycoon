@@ -30,6 +30,8 @@ const LOOKS: Partial<Record<OreId, OreLook>> = {
   bogsteel: { base: 0x363e33, mix: 0.1, size: 1.6, crystal: 'chunk', k: 1 },
   moonstone: { base: 0x46506e, mix: 0.08, size: 1.65, crystal: 'glow', k: 1.1 },
   sunstone: { base: 0x6a4a20, mix: 0.06, size: 1.8, crystal: 'glow', k: 1.35 },
+  // Crater Depths: big glowing red-orange crystals that pulse.
+  magma_core: { base: 0x2a1410, mix: 0.12, size: 2.1, crystal: 'glow', k: 1.7 },
 };
 const DEFAULT_LOOK: OreLook = { base: 0x8b857f, mix: 0.18, size: 1.35, crystal: 'gem', k: 1 };
 const lookOf = (ore: OreId): OreLook => LOOKS[ore] ?? DEFAULT_LOOK;
