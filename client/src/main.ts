@@ -10,12 +10,20 @@ import {
   ORES,
   PLOT_COUNT,
   backpackCapacity,
+  DINOS,
+  DINO_BY_ID,
+  DINO_SHOP_POS,
+  RARITY_INFO,
+  plotLayout,
   clampToIsland,
   formatCash,
+  piecesNeeded,
+  shopDay,
   pickaxeTier,
   pushOutOfVolcano,
   type AccountInfo,
   type ChatMessage,
+  type PlotStateShape,
 } from '@qztycoon/shared';
 import { FollowCamera } from './engine/camera';
 import { Input } from './engine/input';
@@ -29,6 +37,12 @@ import { NetClient } from './net/NetClient';
 import type { Pose } from './net/interpolation';
 import { Chat, type ChatLine } from './ui/Chat';
 import { Hud, type HudState } from './ui/Hud';
+import { DinoTag } from './ui/DinoTag';
+import { fossilToast, gainBanner, topDinos } from './logic/dinos';
+import { BoneFx } from './world/BoneFx';
+import { DinoShop } from './world/DinoShop';
+import { tickShiny } from './entities/dino/DinoModel';
+import type { DinoHit } from './world/PlotDinos';
 import { InfoCard } from './ui/InfoCard';
 import { Menu, type MenuScreen } from './ui/Menu';
 import { cheapestAffordable, edgeArrow, pushOutOfCircles, ROCK_COLLIDE_RADIUS, type EdgeArrow, type OreCounts } from './logic/econ';
@@ -38,6 +52,7 @@ import { Interactor } from './world/Interactor';
 import { RockField } from './world/RockField';
 import { createIsland } from './world/island';
 import { PlotView } from './world/PlotView';
+import { createShowcase, type Showcase } from './dev/showcase';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const renderer = createRenderer(canvas);
@@ -60,6 +75,9 @@ scene.add(fx.group);
 const rockField = new RockField(fx);
 scene.add(rockField.group);
 const edgeArrowEl = new EdgeArrowEl(document.body);
+const boneFx = new BoneFx();
+scene.add(boneFx.group);
+const dinoTag = new DinoTag(cardLayer, new THREE.Vector3());
 
 // The local player's economy (server-authoritative; we only display it).
 let myCash = 0;
@@ -68,6 +86,27 @@ let myMined: OreCounts = {};
 const plotOwned: ReadonlySet<string>[] = [];
 let myOwned: ReadonlySet<string> = new Set();
 const capacity = () => backpackCapacity(myOwned);
+// Dinos (server-authoritative).
+let myDinos: Record<string, number> = {};
+let myFossils: Record<string, number> = {};
+let myDust = 0;
+let myPower = 0;
+let shopBought: string[] = [];
+const dinosByPlayer = new Map<string, [string, number][]>();
+const dinoSeenAt = new Map<string, number>();
+const plotOwner: string[] = [];
+const plotReserved: boolean[] = [];
+type Panel = 'none' | 'lab' | 'dex';
+let panel: Panel = 'none';
+function labSummary(): { pieces: number; sets: number; dust: number } {
+  let pieces = 0;
+  let sets = 0;
+  for (const [id, n] of Object.entries(myFossils)) {
+    pieces += n;
+    if (n >= piecesNeeded(id) && (myDinos[id] ?? 0) < 10) sets++;
+  }
+  return { pieces, sets, dust: myDust };
+}
 
 // Plots: ownership comes from the server; the claim button asks the server.
 let myPlot = -1;
@@ -78,7 +117,9 @@ for (let i = 0; i < PLOT_COUNT; i++) {
     myPlot: () => myPlot,
     myColor: () => myColor,
     claim: (index) => net?.claimPlot(index),
-    stats: () => ({ cash: myCash, carried: myCarried, mined: myMined, capacity: capacity() }),
+    stats: () => ({ cash: myCash, carried: myCarried, mined: myMined, capacity: capacity(), lab: labSummary() }),
+    openLab: () => openPanel('lab'),
+    fx,
     deposit: () => net?.deposit(),
     collect: () => net?.collect(),
     buy: (id) => net?.buy(id),
@@ -89,9 +130,31 @@ for (let i = 0; i < PLOT_COUNT; i++) {
   scene.add(view.group);
   interactor.add(view.button);
 }
+const dinoShop = new DinoShop({
+  cash: () => myCash,
+  boughtToday: () => shopBought,
+  copies: (id) => myDinos[id] ?? 0,
+  buy: (id) => net?.buyDino(id),
+  addButton: (b) => interactor.add(b),
+  removeButton: (b) => interactor.remove(b),
+});
+scene.add(dinoShop.group);
+dinoShop.setDay(shopDay(Date.now()));
 function resetPlots(): void {
   myPlot = -1;
-  for (const v of plotViews) v.setState({ index: v.index, ownerId: '', ownerName: '', ownerColor: 0, reserved: false, owned: [], vault: 0, furnace: new Map() });
+  for (const v of plotViews) {
+    v.setState({ index: v.index, ownerId: '', ownerName: '', ownerColor: 0, reserved: false, owned: [], vault: 0, furnace: new Map() });
+    v.dinos.clear();
+  }
+  plotOwner.length = 0;
+  plotReserved.length = 0;
+  dinosByPlayer.clear();
+  dinoSeenAt.clear();
+  myDinos = {};
+  myFossils = {};
+  myDust = 0;
+  myPower = 0;
+  shopBought = [];
   plotOwned.length = 0;
   myOwned = new Set();
   myCash = 0;
@@ -182,7 +245,7 @@ window.addEventListener('keydown', (e) => {
 function renderUi(): void {
   render(
     h('div', null, [
-      hud ? h(Hud, { ...hud, onLogout: logout }) : null,
+      hud ? h(Hud, { ...hud, onLogout: logout, onPanel: openPanel, onRevive: (id) => net?.revive(id), onCraft: (id) => net?.craftPiece(id) }) : null,
       hud ? h(Chat, { lines: chatLines, open: chatOpen, initial: chatInitial, onSend: sendChat, onClose: closeChat }) : null,
       h(Menu, { screen, onSignedIn, onPlay: () => session && startGame(), onLogout: logout }),
     ]),
@@ -203,6 +266,77 @@ function toast(text: string, error = false): void {
   const id = ++toastId;
   setHud({ toasts: [...hud.toasts.slice(-2), { id, text, error }] });
   setTimeout(() => hud && setHud({ toasts: hud.toasts.filter((t) => t.id !== id) }), 3500);
+}
+
+let bannerId = 0;
+function showBanner(text: string, color: number): void {
+  if (!hud) return;
+  const id = ++bannerId;
+  setHud({ banner: { id, text, color } });
+  setTimeout(() => hud && hud.banner?.id === id && setHud({ banner: null }), 4200);
+}
+function openPanel(p: Panel): void {
+  panel = p;
+  setHud({ panel: p });
+}
+window.addEventListener('keydown', (e) => {
+  if (!net || !meView || chatOpen) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if (e.key === 'b' || e.key === 'B') {
+    e.preventDefault();
+    openPanel(panel === 'dex' ? 'none' : 'dex');
+  } else if (e.key === 'Escape' && panel !== 'none') {
+    openPanel('none');
+  }
+});
+
+// ---------- Dinos on plots ----------
+/** Show the owner's strongest dinos on a plot (called when the plot's owner or their dinos change). */
+function syncPlotDinos(index: number): void {
+  const view = plotViews[index];
+  if (!view) return;
+  const owner = plotOwner[index] ?? '';
+  if (!owner) {
+    if (!plotReserved[index]) view.dinos.clear(); // free plot; a reserved plot keeps its dinos while the owner is away
+    return;
+  }
+  const list = dinosByPlayer.get(owner);
+  if (!list) return;
+  const seen = dinoSeenAt.get(owner) ?? performance.now();
+  view.dinos.setDinos(topDinos(list), performance.now() - seen > 2500);
+}
+const _ownerLocal = { x: 0, z: 0 };
+const _ownerW = new THREE.Vector3();
+/** Plot owner's position in plot-local space, or null if they are away or far. */
+function ownerLocal(index: number): { x: number; z: number } | null {
+  const owner = plotOwner[index];
+  if (!owner) return null;
+  let wx: number;
+  let wz: number;
+  if (owner === net?.sessionId) {
+    wx = myPos.x;
+    wz = myPos.z;
+  } else {
+    const rv = remoteViews.get(owner);
+    if (!rv || Number.isNaN(rv.lastX)) return null;
+    wx = rv.lastX;
+    wz = rv.lastZ;
+  }
+  const view = plotViews[index]!;
+  _ownerW.set(wx, 0, wz);
+  view.group.worldToLocal(_ownerW);
+  if (Math.abs(_ownerW.x) > 20 || Math.abs(_ownerW.z) > 20) return null;
+  _ownerLocal.x = _ownerW.x;
+  _ownerLocal.z = _ownerW.z;
+  return _ownerLocal;
+}
+/** Other players hold the pickaxe their plot has bought. */
+function refreshRemotePickaxes(): void {
+  for (let i = 0; i < plotViews.length; i++) {
+    const owner = plotOwner[i];
+    const rv = owner ? remoteViews.get(owner) : undefined;
+    if (rv && plotOwned[i]) rv.view.setPickaxe(pickaxeTier(plotOwned[i]!));
+  }
 }
 
 // ---------- Session flow ----------
@@ -261,7 +395,8 @@ function startGame(): void {
   if (!session) return;
   stopGame();
   const { token, account } = session;
-  hud = { status: 'connecting', playerCount: 0, name: account.name, plot: -1, toasts: [], cash: 0, carried: {}, mined: {}, capacity: backpackCapacity([]) };
+  hud = { status: 'connecting', playerCount: 0, name: account.name, plot: -1, toasts: [], cash: 0, carried: {}, mined: {}, capacity: backpackCapacity([]), power: 0, boneDust: 0, dinos: {}, fossils: {}, panel: 'none', banner: null };
+  panel = 'none';
   setScreen({ kind: 'hidden' });
 
   net = new NetClient(token, {
@@ -287,6 +422,7 @@ function startGame(): void {
       const view = new PlayerView(p.name, p.color);
       remoteViews.set(p.id, { view, lastX: NaN, lastZ: NaN, speed: 0 });
       scene.add(view.root);
+      refreshRemotePickaxes();
     },
     remoteRemoved: (id) => {
       remoteViews.get(id)?.view.dispose();
@@ -305,6 +441,11 @@ function startGame(): void {
     plotChanged: (plot) => {
       plotOwned[plot.index] = new Set(Array.from(plot.owned ?? []));
       plotViews[plot.index]?.setState(plot);
+      const ownerChanged = plotOwner[plot.index] !== plot.ownerId;
+      plotOwner[plot.index] = plot.ownerId;
+      plotReserved[plot.index] = plot.reserved;
+      if (ownerChanged || !plot.ownerId) syncPlotDinos(plot.index);
+      refreshRemotePickaxes();
       if (plot.index === myPlot) onOwnedChanged();
     },
     selfPlot: (index) => {
@@ -349,6 +490,69 @@ function startGame(): void {
       if (m.code === 'mine_weak_pickaxe' && mineTarget >= 0) rockField.rejectHit(mineTarget);
       toast(m.text, m.error);
     },
+    selfInventory: (inv) => {
+      myDinos = inv.dinos;
+      myFossils = inv.fossils;
+      myDust = inv.boneDust;
+      myPower = inv.power;
+      shopBought = inv.shopBought;
+      setHud({ dinos: inv.dinos, fossils: inv.fossils, boneDust: inv.boneDust, power: inv.power });
+    },
+    playerDinos: (id, list) => {
+      if (!dinoSeenAt.has(id)) dinoSeenAt.set(id, performance.now());
+      dinosByPlayer.set(id, list);
+      for (let i = 0; i < plotOwner.length; i++) if (plotOwner[i] === id) syncPlotDinos(i);
+    },
+    shopDay: (day) => dinoShop.setDay(day),
+    fossilFound: (m) => {
+      const def = DINO_BY_ID.get(m.id);
+      const name = def?.name ?? m.id;
+      const color = def ? RARITY_INFO[def.rarity].color : 0xffffff;
+      if (mineTarget >= 0) {
+        const p = rockField.position(mineTarget, _v);
+        boneFx.pop(p.x, p.y + 0.8, p.z);
+        fx.burst(p.x, p.y + 0.8, p.z, color, 10, 2.5, 0.16, 0.6);
+        fx.text(`🦴 ${name}`, hexCss(color), p.x, p.y + 2.2, p.z);
+      }
+      toast(fossilToast(name, m.pieces, m.need, m.dust));
+      if (m.firstFind) {
+        showBanner(`New species found! ${name}`, color);
+        addLocalLine(`New species found: ${name}! It's in your Dino-dex now.`);
+      }
+    },
+    dinoGained: (m) => {
+      const def = DINO_BY_ID.get(m.id);
+      if (!def) return;
+      const color = RARITY_INFO[def.rarity].color;
+      const mine = m.player === net?.sessionId;
+      const plotIndex = plotOwner.findIndex((o) => o === m.player);
+      const view = plotViews[plotIndex];
+      if (!view) {
+        if (mine) showBanner(gainBanner(m.id, m.level, RARITY_INFO[def.rarity].name), color);
+        return;
+      }
+      const lab = view.stations.labWorld(new THREE.Vector3());
+      if (!mine) {
+        // Someone else's dino: a small puff on their plot.
+        fx.burst(lab.x, lab.y, lab.z, color, 8, 2, 0.16, 0.6);
+        view.dinos.expectPop(m.id, 0.3);
+        setTimeout(() => view.dinos.celebrate(m.id), 400);
+        return;
+      }
+      showBanner(gainBanner(m.id, m.level, RARITY_INFO[def.rarity].name), color);
+      const finish = () => {
+        fx.burst(lab.x, lab.y + 0.4, lab.z, color, 22, 3.2, 0.22, 0.9);
+        fx.burst(lab.x, lab.y + 0.4, lab.z, 0xffffff, 12, 1.4, 0.34, 0.9, 1.6);
+        view.dinos.celebrate(m.id);
+      };
+      if (m.how === 'revived') {
+        view.dinos.expectPop(m.id, 0.95);
+        boneFx.gather(lab, lab, 9, 0.9, finish);
+      } else {
+        view.dinos.expectPop(m.id, 0.25);
+        finish();
+      }
+    },
     chat: (m) => {
       if (isMuted(m)) return;
       chatLines = [...chatLines.slice(-60), toLine(m)];
@@ -374,6 +578,7 @@ function stopGame(): void {
   for (const r of remoteViews.values()) r.view.dispose();
   remoteViews.clear();
   hud = null;
+  panel = 'none';
   chatLines = [];
   chatOpen = false;
 }
@@ -446,6 +651,21 @@ function updateMining(now: number): void {
   net.mine(mineTarget);
 }
 
+let pointerInside = false;
+canvas.addEventListener('pointerenter', () => (pointerInside = true));
+canvas.addEventListener('pointerleave', () => (pointerInside = false));
+function updateDinoTag(hoveredButton: unknown): void {
+  if (hoveredButton || !pointerInside || (!showcase && (!net || !meView)) || panel !== 'none') return dinoTag.hide();
+  pickRay.setFromCamera(pointer, camera);
+  let best: DinoHit | null = null;
+  for (const v of plotViews) {
+    const hit = v.dinos.pick(pickRay.ray, 70);
+    if (hit && (!best || hit.t < best.t)) best = hit;
+  }
+  if (best) dinoTag.show(best.rig.def, best.level, best.tagWorld, camera);
+  else dinoTag.hide();
+}
+
 const arrowState: EdgeArrow = { visible: false, x: 0, y: 0, angle: 0 };
 function updateArrow(): void {
   const plot = plotViews[myPlot];
@@ -500,10 +720,14 @@ function frame(): void {
     net.sendMove(now, myPos.x, myPos.y, myPos.z, myRot);
     followCam.update(dt, myPos);
   } else {
-    // Menu backdrop: slow orbit around the island.
-    menuYaw += dt * 0.08;
-    camera.position.set(Math.sin(menuYaw) * 75, 38, Math.cos(menuYaw) * 75);
-    camera.lookAt(0, 4, 0);
+    if (showcase) {
+      showcase.update(dt, now / 1000, camera);
+    } else {
+      // Menu backdrop: slow orbit around the island.
+      menuYaw += dt * 0.08;
+      camera.position.set(Math.sin(menuYaw) * 75, 38, Math.cos(menuYaw) * 75);
+      camera.lookAt(0, 4, 0);
+    }
   }
 
   if (net) {
@@ -526,10 +750,18 @@ function frame(): void {
   island.update(time, camera);
   rockField.update(dt, camera);
   fx.update(dt);
-  for (const v of plotViews) v.update(dt, time, camera);
-  interactor.active = !!(net && meView);
+  for (let i = 0; i < plotViews.length; i++) {
+    const v = plotViews[i]!;
+    v.update(dt, time, camera);
+    v.dinos.update(dt, time, camera.position, ownerLocal(i));
+  }
+  tickShiny(time);
+  dinoShop.update(dt, time, camera);
+  boneFx.update(dt);
+  interactor.active = !!(net && meView) && panel === 'none';
   const hovered = interactor.update(net && meView ? myPos : null);
   infoCard.update(hovered, camera);
+  updateDinoTag(hovered);
   updateArrow();
 
   renderer.render(scene, camera);
@@ -568,6 +800,21 @@ if (import.meta.env.DEV) {
       get rocks() {
         return rockField.circles.map((c, i) => ({ i, alive: c.solid, x: c.x, z: c.z }));
       },
+      get plotViews() {
+        return plotViews;
+      },
+      get dinos() {
+        return { ...myDinos };
+      },
+      get fossils() {
+        return { ...myFossils };
+      },
+      get boneDust() {
+        return myDust;
+      },
+      get power() {
+        return myPower;
+      },
       get chat() {
         return chatLines.map((l) => (l.system ? l.text : `${l.name}: ${l.text}`));
       },
@@ -575,6 +822,57 @@ if (import.meta.env.DEV) {
   });
 }
 
-renderUi();
-void resumeSession();
+// Dev-only art review (no login or server needed). See dev/showcase.ts:
+//   ?dinos=all|every|<body>  models   ?dinos=herd  a roaming plot   ?dinos=dex|lab|hud  the UI with fake data
+let showcase: Showcase | null = null;
+const devMode = import.meta.env.DEV ? new URLSearchParams(location.search).get('dinos') : null;
+if (devMode !== null) {
+  const q = new URLSearchParams(location.search);
+  if (devMode === 'shop') {
+    const dx = DINO_SHOP_POS.x;
+    const dz = DINO_SHOP_POS.z;
+    const len = Math.hypot(dx, dz);
+    showcase = {
+      rigs: [],
+      names: [],
+      update: (_dt, _t, cam) => {
+        cam.position.set(dx - (dx / len) * 13, 7, dz - (dz / len) * 13);
+        cam.lookAt(dx, 2.2, dz);
+      },
+    };
+  } else if (devMode === 'herd') {
+    const view = plotViews[0]!;
+    view.setState({ index: 0, ownerId: 'dev', ownerName: 'Tester', ownerColor: 0x44aaff, reserved: false, owned: [], vault: 0, furnace: new Map() });
+    plotOwner[0] = 'dev';
+    const picks = DINOS.filter((_, i) => i % 13 === 0).slice(0, 22).map((d, i) => [d.id, 1 + (i % 10)] as [string, number]);
+    view.dinos.setDinos(topDinos(picks), false);
+    const lay = plotLayout(0);
+    showcase = {
+      rigs: [],
+      names: [],
+      update: (_dt, _t, cam) => {
+        cam.position.set(lay.x - Math.sin(lay.rotY) * 0 + 4, 20, lay.z + 22);
+        cam.lookAt(lay.x, 0, lay.z);
+      },
+    };
+  } else {
+    showcase = createShowcase(scene, ['dex', 'lab', 'hud'].includes(devMode) ? new URLSearchParams('dinos=all') : q);
+    if (['dex', 'lab', 'hud'].includes(devMode)) {
+      const dinos: Record<string, number> = {};
+      const fossils: Record<string, number> = {};
+      DINOS.forEach((d, i) => {
+        if (i % 7 === 0) dinos[d.id] = 1 + (i % 10);
+        else if (i % 5 === 0) fossils[d.id] = 1 + (i % piecesNeeded(d.id));
+      });
+      hud = { status: 'connected', playerCount: 3, name: 'Tester', plot: 0, toasts: [], cash: 12345, carried: {}, mined: {}, capacity: 10, power: 8800, boneDust: 175, dinos, fossils, panel: devMode === 'dex' ? 'dex' : devMode === 'lab' ? 'lab' : 'none', banner: devMode === 'hud' ? { id: 1, text: 'New dino! Stegosaurus · Legendary · +1,000 power', color: 0xf5a623 } : null };
+      myDinos = dinos;
+      myFossils = fossils;
+    }
+  }
+  screen = { kind: 'hidden' };
+  renderUi();
+} else {
+  renderUi();
+  void resumeSession();
+}
 requestAnimationFrame(frame);

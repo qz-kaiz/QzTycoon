@@ -27,3 +27,12 @@
 .arrow > div { font-size: 34px; line-height: 1; filter: drop-shadow(0 2px 0 #0007); }
 .arrow > span { display: block; font-size: 12px; text-align: center; margin-top: 2px; background: #2b2024e8; border-radius: 8px; padding: 1px 6px; }
 .coinFx { position: fixed; left: 0; top: 0; z-index: 6; pointer-events: none; width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff3c4, #ffc83d 55%, #c8841a); border: 2px solid #8a5a0e; box-shadow: 0 2px 0 #0005; }
+
+.dexBtn { pointer-events: auto; font: inherit; font-weight: 800; font-size: 14px; color: #fff; background: rgba(30, 24, 28, 0.78); border: 3px solid rgba(255,255,255,0.15); border-radius: 14px; padding: 5px 14px; cursor: pointer; box-shadow: 0 3px 0 rgba(0,0,0,0.35); transition: transform 0.08s, box-shadow 0.08s; }
+.dexBtn:hover { border-color: #ffd23f88; }
+.dexBtn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0,0,0,0.35); }
+.dexBtn kbd { font: inherit; font-size: 11px; background: #ffffff26; border-radius: 6px; padding: 0 6px; margin-left: 4px; }
+.dinoRow { display: flex; gap: 8px; align-items: center; }
+.power, .dust { pointer-events: auto; display: flex; align-items: center; gap: 6px; background: linear-gradient(#b072ff, #7a4aa8); border: 3px solid #e3cfff; border-radius: 14px; padding: 2px 12px 2px 8px; font-size: 18px; box-shadow: 0 3px 0 rgba(0,0,0,0.35); }
+.power small { font-size: 12px; opacity: 0.95; font-weight: 800; background: #00000033; border-radius: 8px; padding: 0 6px; }
+.dust { background: linear-gradient(#f3e6c2, #cdb888); color: #5a4420; text-shadow: 0 1px 0 #fff8; border-color: #fff7dd; }

@@ -23,10 +23,11 @@ import { buildVault } from './machines/vault';
 export interface StationsContext {
   /** True while the local player owns this plot. */
   isMine(): boolean;
-  stats(): { cash: number; carried: OreCounts; mined: OreCounts; capacity: number };
+  stats(): { cash: number; carried: OreCounts; mined: OreCounts; capacity: number; lab: { pieces: number; sets: number; dust: number } };
   deposit(): void;
   collect(): void;
   buy(id: string): void;
+  openLab(): void;
   addButton(b: HoverButton): void;
   removeButton(b: HoverButton): void;
 }
@@ -40,7 +41,25 @@ const UPGRADE_ICONS: Record<string, string> = {
   auto_collector: '🤖',
   smelter_line: '🏭',
 };
-const BUTTON_HEIGHTS: Record<string, number> = { furnace: 6.4, dropper_stone: 5.6, dropper_copper: 5.6, dropper_iron: 5.6, dropper_gold: 5.6 };
+/**
+ * Hover-button heights and sizes per slot: spread so neighbours never overlap (the bench buttons
+ * sit low and small, the tall machines' buttons float higher).
+ */
+const BUTTON_HEIGHTS: Record<string, number> = {
+  furnace: 6.0,
+  pickaxe: 3.4,
+  backpack: 3.9,
+  fossil_lab: 3.9,
+  washer: 4.4,
+  conveyor: 4.4,
+  auto_collector: 4.4,
+  smelter_line: 4.8,
+  dropper_stone: 5.2,
+  dropper_copper: 5.6,
+  dropper_iron: 5.2,
+  dropper_gold: 5.6,
+};
+const BUTTON_SIZE = 0.8;
 const MAX_BLOCKS = 48;
 const BLOCK_SIZE = 0.34;
 const POP_S = 0.35;
@@ -75,6 +94,8 @@ export class PlotStations {
   private readonly pile: THREE.InstancedMesh;
   private readonly depositBtn: HoverButton;
   private readonly collectBtn: HoverButton;
+  private readonly labBtn: HoverButton;
+  private readonly labSpot = new THREE.Group();
   private readonly upgradeBtns = new Map<string, UpgradeButton>();
   private buttonsAdded = false;
   private readonly depositSpot = new THREE.Group();
@@ -116,19 +137,32 @@ export class PlotStations {
       label: 'DEPOSIT',
       info: () => this.depositInfo(),
       onActivate: () => this.ctx.deposit(),
+      size: BUTTON_SIZE,
+      keepIconWhenLocked: true,
     });
     this.collectBtn = new HoverButton({
       icon: '💰',
       label: 'COLLECT',
       info: () => this.collectInfo(),
       onActivate: () => this.ctx.collect(),
+      size: BUTTON_SIZE,
+      keepIconWhenLocked: true,
     });
-    this.depositSpot.position.set(PLOT_SLOTS.furnace!.x, 0, PLOT_SLOTS.furnace!.z - 3.4);
-    this.collectSpot.position.set(PLOT_SLOTS.vault!.x, 0, PLOT_SLOTS.vault!.z - 3.9);
+    this.labBtn = new HoverButton({
+      icon: '🦴',
+      label: 'LAB',
+      info: () => this.labInfo(),
+      onActivate: () => this.ctx.openLab(),
+      size: BUTTON_SIZE,
+    });
+    this.labSpot.position.set(PLOT_SLOTS.fossil_lab!.x, 0, PLOT_SLOTS.fossil_lab!.z);
+    this.labSpot.add(this.labBtn.root);
+    this.depositSpot.position.set(PLOT_SLOTS.furnace!.x, 0, PLOT_SLOTS.furnace!.z - 2.6);
+    this.collectSpot.position.set(PLOT_SLOTS.vault!.x, 0, PLOT_SLOTS.vault!.z - 2.6);
     this.depositSpot.add(this.depositBtn.root);
     this.collectSpot.add(this.collectBtn.root);
-    group.add(this.depositSpot, this.collectSpot);
-    this.depositBtn.root.visible = this.collectBtn.root.visible = false;
+    group.add(this.depositSpot, this.collectSpot, this.labSpot);
+    this.depositBtn.root.visible = this.collectBtn.root.visible = this.labBtn.root.visible = false;
   }
 
   private depositInfo(): ButtonInfo {
@@ -136,6 +170,12 @@ export class PlotStations {
     const total = carriedTotal(carried);
     if (total === 0) return { title: 'Furnace', body: `Your backpack is empty (0 / ${capacity}). Mine some rocks first.`, action: 'Nothing to deposit', state: 'locked' };
     return { title: 'Deposit ore', body: `Backpack ${total} / ${capacity}: ${describeCarried(carried)}. The furnace smelts it into ingots.`, action: 'Click or press E to deposit', state: 'ready' };
+  }
+
+  private labInfo(): ButtonInfo {
+    const { pieces, sets, dust } = this.ctx.stats().lab;
+    const body = `Fossil pieces waiting: ${pieces}. Bone dust: ${dust}. ${sets > 0 ? `${sets} full set${sets === 1 ? '' : 's'} ready to revive!` : 'Dig up rocks to find fossils.'}`;
+    return { title: 'Fossil Lab', body, action: 'Click or press E to open', state: 'ready' };
   }
 
   private collectInfo(): ButtonInfo {
@@ -151,6 +191,10 @@ export class PlotStations {
   slotWorld(slot: string, y: number, out: THREE.Vector3): THREE.Vector3 {
     const s = PLOT_SLOTS[slot];
     return this.worldPos(s?.x ?? 0, y, s?.z ?? 0, out);
+  }
+
+  labWorld(out: THREE.Vector3): THREE.Vector3 {
+    return this.slotWorld('fossil_lab', 1.7, out);
   }
 
   vaultWorld(out: THREE.Vector3): THREE.Vector3 {
@@ -238,15 +282,17 @@ export class PlotStations {
   /** Show/hide and (re)build owner-only buttons. */
   private syncButtons(): void {
     const mine = this.claimed && this.ctx.isMine();
-    this.depositBtn.root.visible = this.collectBtn.root.visible = mine;
-    this.depositBtn.enabled = this.collectBtn.enabled = mine;
+    this.depositBtn.root.visible = this.collectBtn.root.visible = this.labBtn.root.visible = mine;
+    this.depositBtn.enabled = this.collectBtn.enabled = this.labBtn.enabled = mine;
     if (mine && !this.buttonsAdded) {
       this.ctx.addButton(this.depositBtn);
       this.ctx.addButton(this.collectBtn);
+      this.ctx.addButton(this.labBtn);
       this.buttonsAdded = true;
     } else if (!mine && this.buttonsAdded) {
       this.ctx.removeButton(this.depositBtn);
       this.ctx.removeButton(this.collectBtn);
+      this.ctx.removeButton(this.labBtn);
       this.buttonsAdded = false;
     }
     const want = mine ? visibleUpgrades(this.owned) : [];
@@ -274,6 +320,7 @@ export class PlotStations {
           info: () => this.upgradeInfo(def),
           onActivate: () => this.ctx.buy(def.id),
           onHoverChange: (h) => this.setGhost(ub, h),
+          size: BUTTON_SIZE,
         }),
       };
       const holder = new THREE.Group();
@@ -344,8 +391,9 @@ export class PlotStations {
     const st = this.ctx.stats();
     this.depositBtn.setState(carriedTotal(st.carried) > 0 ? 'ready' : 'locked');
     this.collectBtn.setState(this.vaultValue >= 1 ? 'ready' : 'locked');
-    this.depositBtn.update(dt, time, camera, 3.2);
-    this.collectBtn.update(dt, time, camera, 3.2);
+    this.depositBtn.update(dt, time, camera, 2.5);
+    this.collectBtn.update(dt, time, camera, 2.5);
+    this.labBtn.update(dt, time, camera, BUTTON_HEIGHTS.fossil_lab!);
     for (const ub of this.upgradeBtns.values()) {
       const view = upgradeButtonView(ub.def, buyRefusal(ub.def.id, this.owned, st.mined, st.cash), st.mined);
       ub.button.setState(view.state, view.label);
@@ -408,6 +456,7 @@ export class PlotStations {
     if (this.buttonsAdded) {
       this.ctx.removeButton(this.depositBtn);
       this.ctx.removeButton(this.collectBtn);
+      this.ctx.removeButton(this.labBtn);
     }
     for (const ub of this.upgradeBtns.values()) {
       this.ctx.removeButton(ub.button);
@@ -417,6 +466,7 @@ export class PlotStations {
     this.upgradeBtns.clear();
     this.depositBtn.dispose();
     this.collectBtn.dispose();
+    this.labBtn.dispose();
     this.vaultModel.group.removeFromParent();
     this.pile.dispose();
     this.blocks.dispose();
