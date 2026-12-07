@@ -45,7 +45,7 @@ export class InfoCard {
       this.lastKey = key;
     }
     this.shown = button;
-    // Anchor just above the button.
+    // Anchor just above the button, but never over the HUD (cash counter and friends) or off screen.
     button.root.getWorldPosition(this.v);
     this.v.y += 1.6;
     this.v.project(camera);
@@ -53,9 +53,36 @@ export class InfoCard {
       this.el.style.display = 'none';
       return;
     }
-    const x = (this.v.x * 0.5 + 0.5) * window.innerWidth;
-    const y = (-this.v.y * 0.5 + 0.5) * window.innerHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const x = (this.v.x * 0.5 + 0.5) * vw;
+    const y = (-this.v.y * 0.5 + 0.5) * vh;
     this.el.style.display = 'block';
-    this.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
+    const w = this.el.offsetWidth;
+    const h = this.el.offsetHeight;
+    const pad = 8;
+    let left = x - w / 2;
+    let top = y - h - 14;
+    let arrow = true;
+    const hud = this.hudRect();
+    const hits = (l: number, t: number) => !!hud && l < hud.right + pad && l + w > hud.left - pad && t < hud.bottom + pad && t + h > hud.top - pad;
+    if (top < pad || hits(left, top)) {
+      // Try below the button, then bottom-centre.
+      arrow = false;
+      top = y + 70;
+      if (top + h > vh - pad || hits(left, top)) top = vh - h - 24;
+    }
+    const cl = Math.max(pad, Math.min(vw - w - pad, left));
+    if (cl !== left) arrow = false;
+    left = cl;
+    top = Math.max(pad, Math.min(vh - h - pad, top));
+    this.el.classList.toggle(styles.noArrow!, !arrow);
+    this.el.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  }
+
+  private hudRect(): DOMRect | null {
+    const cash = document.getElementById('cash-counter');
+    const col = cash?.parentElement;
+    return col ? col.getBoundingClientRect() : null;
   }
 }

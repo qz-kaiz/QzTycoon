@@ -174,6 +174,10 @@ export class DinoRig {
     this.pose({ walk: 0, phase: 0, time: 0, look: 0, hop: 0 });
   }
 
+  setBlobVisible(v: boolean): void {
+    this.blob.visible = v;
+  }
+
   get currentLevel(): number {
     return this.level;
   }
