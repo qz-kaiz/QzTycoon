@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ISLAND_CENTERS, PORTALS, PORTAL_BY_ID, PORTAL_RANGE, REGIONS, type PortalDef, type RegionId } from '@qztycoon/shared';
 
 /** True for a cave entrance (goes down into a mine), false for an exit arch. */
-export const isEntrance = (def: PortalDef): boolean => def.to.endsWith('_mine');
+export const isEntrance = (def: PortalDef): boolean => def.to.endsWith('_mine') || def.to === 'crater';
 import { block, mat } from './blocks';
 import { HoverButton, type ButtonInfo } from './HoverButton';
 import { signTexture } from './signs';
@@ -113,6 +113,8 @@ export interface PortalContext {
   /** Local player position (world). */
   pos(): { x: number; z: number };
   alive(): boolean;
+  /** Phase 6: the Crater Depths are open (eruption phase 'open'). */
+  craterOpen?(): boolean;
   enter(id: string): void;
   addButton(b: HoverButton): void;
 }
@@ -132,15 +134,19 @@ export class PortalButtons {
     for (const def of PORTALS) {
       const down = isEntrance(def);
       const button = new HoverButton({
-        icon: down ? '⛏️' : '☀️',
+        icon: def.to === 'crater' ? '🌋' : down ? '⛏️' : '☀️',
         label: down ? 'ENTER' : 'EXIT',
         info: () => this.info(def),
         onActivate: () => this.ctx.enter(def.id),
         size: 1.05,
         keepIconWhenLocked: true,
       });
+      if (def.eruptionOnly) button.setState('locked', 'CLOSED');
       const holder = new THREE.Group();
-      if (down) {
+      if (def.to === 'crater') {
+        // Hovers right over the crack in the floor.
+        holder.position.set(def.x, 0, def.z);
+      } else if (down) {
         // In front of the cave mouth, away from the landmark (or the volcano).
         const c = ISLAND_CENTERS[REGIONS[def.to as RegionId].island];
         const len = Math.hypot(def.x - c.x, def.z - c.z) || 1;
@@ -153,6 +159,10 @@ export class PortalButtons {
     }
   }
 
+  private craterOpen(): boolean {
+    return this.ctx.craterOpen ? this.ctx.craterOpen() : true;
+  }
+
   private near(def: PortalDef): boolean {
     const p = this.ctx.pos();
     return Math.hypot(p.x - def.x, p.z - def.z) <= PORTAL_RANGE + 0.4;
@@ -161,6 +171,13 @@ export class PortalButtons {
   private info(def: PortalDef): ButtonInfo {
     const down = isEntrance(def);
     if (!this.ctx.alive()) return { title: def.name, body: 'You are knocked out.', action: 'Wait to respawn', state: 'locked' };
+    if (def.eruptionOnly) {
+      const title = 'Crater Depths';
+      const body = 'A lava cavern full of Magma Core, worth $1M an ingot. It is only open while the volcano erupts. PvP is on.';
+      if (!this.craterOpen()) return { title, body, action: 'Opens during eruptions', state: 'locked' };
+      if (!this.near(def)) return { title, body, action: 'Walk closer to the crack', state: 'locked' };
+      return { title, body, action: 'Click or press E to go down', state: 'ready' };
+    }
     const title = down ? 'Enter the mine' : 'Back to the surface';
     const body = down
       ? `${def.name}: monsters, ore and a boss. PvP is on: if a player knocks you out, they take one of your squad dinos.`
@@ -176,7 +193,7 @@ export class PortalButtons {
       e.button.root.visible = show;
       e.button.enabled = show;
       if (!show) continue;
-      e.button.setState(this.ctx.alive() && this.near(e.def) ? 'ready' : 'locked');
+      e.button.setState(this.ctx.alive() && this.near(e.def) && (!e.def.eruptionOnly || this.craterOpen()) ? 'ready' : 'locked', e.def.eruptionOnly ? (this.craterOpen() ? 'ENTER' : 'CLOSED') : undefined);
       e.button.update(dt, time, camera, isEntrance(e.def) ? 3.4 : 3.6);
     }
   }
