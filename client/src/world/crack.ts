@@ -63,7 +63,7 @@ export function createCrack(): Crack {
   group.add(rim);
 
   const light = new THREE.PointLight(0xff5a1a, 0, 24, 1.5);
-  light.position.set(0, 2.2, 0);
+  light.position.set(0, 0.7, 0);
   group.add(light);
 
   // Sparks rising out of the crack.
@@ -117,7 +117,7 @@ export function createCrack(): Crack {
       }
       rim.count = fk > 0.01 ? RIM : 0;
       rim.instanceMatrix.needsUpdate = true;
-      light.intensity = phase === 'open' ? 90 + pulse * 30 : phase === 'warning' ? 12 + pulse * 22 : 4;
+      light.intensity = phase === 'open' ? 45 + pulse * 15 : phase === 'warning' ? 12 + pulse * 22 : 4;
       // Sparks while rumbling or open.
       const sparkOn = phase === 'calm' ? 0 : phase === 'warning' ? 0.6 : 1;
       sparkMat.opacity += (sparkOn - sparkMat.opacity) * Math.min(1, dt * 3);

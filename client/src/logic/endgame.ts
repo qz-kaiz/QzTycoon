@@ -114,7 +114,7 @@ export function eruptionBanner(phase: EruptionPhase, endsInMs: number, inCrater:
   if (phase === 'open') {
     return inCrater
       ? { text: `Crater open ${t}. Grab the Magma Core!`, tone: 'open' }
-      : { text: `ERUPTION! Crater open ${t}. Find the glowing crack in the Volcano Mine.`, tone: 'open' };
+      : { text: `ERUPTION! Crater open ${t} · the crack in the Volcano Mine is glowing`, tone: 'open' };
   }
   return null;
 }

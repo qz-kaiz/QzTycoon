@@ -34,7 +34,7 @@ describe('eruption text', () => {
   it('banners per phase and place', () => {
     expect(eruptionBanner('calm', 1000, false)).toBeNull();
     expect(eruptionBanner('warning', 47_000, false)?.text).toBe('The volcano is rumbling! The Crater Depths open in 0:47');
-    expect(eruptionBanner('open', 151_000, false)?.text).toBe('ERUPTION! Crater open 2:31. Find the glowing crack in the Volcano Mine.');
+    expect(eruptionBanner('open', 151_000, false)?.text).toBe('ERUPTION! Crater open 2:31 · the crack in the Volcano Mine is glowing');
     const inside = eruptionBanner('open', 151_000, true)!.text;
     expect(inside.length).toBeLessThan(eruptionBanner('open', 151_000, false)!.text.length);
     expect(inside).toContain('2:31');
