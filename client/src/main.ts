@@ -58,6 +58,7 @@ import {
   type ChatMessage,
   type PlotStateShape,
   CRATER_ORIGIN,
+  CRATER_RADIUS,
   UPGRADES,
   hasGrandForge,
   speciesOfIsland,
@@ -465,6 +466,7 @@ function applyRegion(r: RegionId): void {
   scene.background = place.background;
   scene.fog = place.fog;
   followCam.colliders = place.colliders;
+  setCraterCamera(vis.crater);
   if (!inMine) {
     const c = regionCenter(r);
     lights.sun.target.position.set(c.x, 0, c.z);
@@ -477,6 +479,16 @@ function applyRegion(r: RegionId): void {
   combatHud.inMine = inMine;
   worldHudKey = '';
   pushCombat(true);
+}
+/** Inside the crater the camera stays in the bowl, looks down more steeply and sits closer. */
+function setCraterCamera(on: boolean): void {
+  followCam.bounds = on ? { x: CRATER_ORIGIN.x, z: CRATER_ORIGIN.z, r: CRATER_RADIUS - 1 } : null;
+  followCam.minPitch = on ? 0.8 : 0.12;
+  followCam.maxDist = on ? 14 : 26;
+  if (on) {
+    followCam.distance = Math.min(followCam.distance, 11);
+    followCam.pitch = Math.max(followCam.pitch, 0.9);
+  }
 }
 function pushCombat(force = false): void {
   const key = `${combatHud.hp}|${combatHud.maxHp}|${combatHud.squadPower}|${combatHud.squad.join(',')}|${combatHud.inMine}|${combatHud.pvp}|${Math.round(combatHud.vignette * 20)}|${combatHud.boss ? `${combatHud.boss.hp}/${combatHud.boss.maxHp}` : ''}|${combatHud.ko ? combatHud.ko.until : ''}`;
@@ -1063,9 +1075,8 @@ function startGame(): void {
       applyRegion(m.region);
       if (panel === 'travel') openPanel('none');
       myRot = arrivalYaw(m.region, m.x, m.z, m.via);
-      followCam.yaw = myRot + Math.PI;
-      // The crater spawn is a few steps from the wall: look down from high up so the camera clears it.
-      if (m.region === 'crater') followCam.pitch = Math.max(followCam.pitch, 0.95);
+      // In the crater the camera comes in a little from the side, so the exit button at the spawn doesn't cover the dwarf.
+      followCam.yaw = myRot + Math.PI + (m.region === 'crater' ? 0.85 : 0);
       meView?.setPose(myPos.x, myPos.y, myPos.z, myRot);
       followCam.snapTo(myPos);
       mineHolding = attackHolding = false;

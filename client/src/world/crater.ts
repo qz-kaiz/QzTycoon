@@ -81,8 +81,8 @@ export function createCrater(): Mine {
   const jag = new THREE.InstancedMesh(track(new THREE.DodecahedronGeometry(1, 0)), track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1 })), JAG);
   for (let i = 0; i < JAG; i++) {
     const a = (i / JAG) * Math.PI * 2 + rand() * 0.1;
-    const sz = 1.6 + rand() * 2.8;
-    const r = CRATER_RADIUS + 1.6 - rand() * 0.8;
+    const sz = 1.4 + rand() * 1.8;
+    const r = CRATER_RADIUS + 3.4 - rand() * 0.8;
     p.set(Math.cos(a) * r, sz * 0.4 + rand() * 11, Math.sin(a) * r);
     q.setFromEuler(e.set(rand() * 3, rand() * 3, rand() * 3));
     jag.setMatrixAt(i, m.compose(p, q, s.set(sz * 1.3, sz * (0.8 + rand() * 0.8), sz * 1.3)));
@@ -104,7 +104,10 @@ export function createCrater(): Mine {
   const pillarRock = new THREE.Mesh(track(new THREE.CylinderGeometry(3.8, 3.8, PILLAR_H, 10)), track(new THREE.MeshStandardMaterial({ color: 0x5a4458, flatShading: true, roughness: 1 })));
   pillarRock.position.y = PILLAR_H / 2;
   pillarRock.castShadow = true;
-  group.add(pillarRock);
+  // The pillar fades out while it stands between the camera and the dwarf.
+  const pillar = new THREE.Group();
+  pillar.add(pillarRock);
+  group.add(pillar);
   const FLOWS = 7;
   for (let i = 0; i < FLOWS; i++) {
     const a = (i / FLOWS) * Math.PI * 2 + 0.3;
@@ -113,11 +116,11 @@ export function createCrater(): Mine {
     const rr = 3.82;
     strip.position.set(Math.cos(a) * rr, PILLAR_H / 2, Math.sin(a) * rr);
     strip.rotation.y = -a + Math.PI / 2;
-    group.add(strip);
+    pillar.add(strip);
   }
   const topGlow = new THREE.Mesh(track(new THREE.CylinderGeometry(3.85, 3.85, 0.5, 10)), poolMat);
   topGlow.position.y = PILLAR_H + 0.1;
-  group.add(topGlow);
+  pillar.add(topGlow);
   // Splash ring of lava where the flow meets the floor.
   const basin = new THREE.Mesh(track(new THREE.RingGeometry(3.8, 5.6, 18)), poolMat);
   basin.rotation.x = -Math.PI / 2;
@@ -230,7 +233,7 @@ export function createCrater(): Mine {
     colliders,
     background: new THREE.Color(0x1c0806),
     fog: new THREE.Fog(0x1c0806, 28, 95),
-    update(time, _camera, player) {
+    update(time, camera, player) {
       const dt = Math.min(0.1, Math.max(0, time - lastTime));
       lastTime = time;
       lavaTex.offset.y = -time * 0.09;
@@ -262,6 +265,19 @@ export function createCrater(): Mine {
         if (emberPos[i * 3 + 1]! > 19) emberPos[i * 3 + 1] = 0;
       }
       emberAttr.needsUpdate = true;
+      if (player) {
+        // Hide the pillar when the line from the camera to the dwarf passes through it (2D segment vs circle).
+        const ax = camera.position.x - CRATER_ORIGIN.x;
+        const az = camera.position.z - CRATER_ORIGIN.z;
+        const dx = player.x - CRATER_ORIGIN.x - ax;
+        const dz = player.z - CRATER_ORIGIN.z - az;
+        const len2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, -(ax * dx + az * dz) / len2));
+        const ex = ax + dx * t;
+        const ez = az + dz * t;
+        const lineY = camera.position.y + (player.y + 1.3 - camera.position.y) * t;
+        pillar.visible = !(ex * ex + ez * ez < 4.6 * 4.6 && lineY < PILLAR_H + 1);
+      }
       if (player) lantern.position.set(player.x - CRATER_ORIGIN.x, 3.2, player.z - CRATER_ORIGIN.z);
     },
     dispose() {
