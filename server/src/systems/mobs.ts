@@ -84,6 +84,7 @@ export type MobEvent =
   | { kind: 'attack'; mob: string; target: string; damage: number }
   | { kind: 'respawned'; mob: string };
 
+const NO_EVENTS: readonly MobEvent[] = Object.freeze([]) as readonly MobEvent[];
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const RETURN_SPEED_FACTOR = 1.5;
 const HOME_EPSILON = 0.4;
@@ -163,8 +164,8 @@ function nextDamager(m: Mob, players: readonly MobTarget[]): MobTarget | undefin
 }
 
 /** Advances one mob by `dt` seconds. `players` are everyone who could be a target. */
-export function tickMob(m: Mob, players: readonly MobTarget[], now: number, dt: number, rand: () => number): MobEvent[] {
-  const events: MobEvent[] = [];
+export function tickMob(m: Mob, players: readonly MobTarget[], now: number, dt: number, rand: () => number): readonly MobEvent[] {
+  let events: readonly MobEvent[] = NO_EVENTS;
   if (!m.alive) {
     if (m.respawnAt > 0 && now >= m.respawnAt) {
       if (isWild(m)) rerollWild(m, rand);
@@ -176,12 +177,11 @@ export function tickMob(m: Mob, players: readonly MobTarget[], now: number, dt: 
       m.target = '';
       m.returning = false;
       m.respawnAt = 0;
-      events.push({ kind: 'respawned', mob: m.id });
+      events = [{ kind: 'respawned', mob: m.id }];
     }
     return events;
   }
   const def = m.def;
-  const valid = (p: MobTarget) => !p.ko && p.region === m.region;
 
   // Heading home: ignore players until there.
   if (m.returning) {
@@ -198,7 +198,15 @@ export function tickMob(m: Mob, players: readonly MobTarget[], now: number, dt: 
   }
 
   // Keep the current target while it stays valid, else look for the nearest valid player in aggro range.
-  let target = m.target ? players.find((p) => p.id === m.target && valid(p)) : undefined;
+  let target: MobTarget | undefined;
+  if (m.target) {
+    for (const p of players) {
+      if (p.id === m.target && !p.ko && p.region === m.region) {
+        target = p;
+        break;
+      }
+    }
+  }
   if (!target) {
     m.target = '';
     // Passive mobs (wild dinos) never pick a fight; one that lost its attacker switches to the next damager, else heals at home.
@@ -209,7 +217,7 @@ export function tickMob(m: Mob, players: readonly MobTarget[], now: number, dt: 
     } else {
       let best = Infinity;
       for (const p of players) {
-        if (!valid(p)) continue;
+        if (p.ko || p.region !== m.region) continue;
         const d = Math.hypot(p.x - m.x, p.z - m.z);
         if (d <= def.aggroRange && d < best) {
           best = d;
@@ -233,7 +241,7 @@ export function tickMob(m: Mob, players: readonly MobTarget[], now: number, dt: 
     else m.rotY = Math.atan2(target.x - m.x, target.z - m.z);
     if (d <= def.reach + PLAYER_RADIUS && now >= m.nextAttackAt) {
       m.nextAttackAt = now + def.attackMs;
-      events.push({ kind: 'attack', mob: m.id, target: target.id, damage: def.damage });
+      events = [{ kind: 'attack', mob: m.id, target: target.id, damage: def.damage }];
     }
     return events;
   }

@@ -360,6 +360,12 @@ export function createIslandRoom(
   };
 }
 
+/** `state.serverTime` is refreshed this often (and at once on a join or an eruption phase change). */
+const SERVER_TIME_SYNC_MS = 250;
+
+/** Plot production (droppers, furnace, auto-collector) runs on every this-many-th tick (4 Hz at 20 Hz). */
+const PLOT_TICK_EVERY = 5;
+
 export class IslandRoom extends Room<{ state: IslandState }> {
   override maxClients = ISLAND_MAX_PLAYERS;
   override patchRate = 1000 / SERVER_TICK_HZ;
@@ -378,6 +384,14 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private detached = new Map<string, Detached>();
   private rockRespawnAt: number[] = [];
   private mobs = new Map<string, Mob>();
+  /** The same mobs grouped by region (fixed after onCreate). */
+  private mobsByRegion = new Map<RegionId, Mob[]>();
+  /** Regions that had a player last tick: their mobs run; the rest sleep (see tickCombat). */
+  private awakeRegions = new Set<RegionId>();
+  /** Players per region this tick (reused). */
+  private regionCounts = new Map<RegionId, number>();
+  /** Reused list of everyone a mob could target (objects are overwritten each tick). */
+  private targetPool: MobTarget[] = [];
   private vaultStolenAt = new Map<number, number>();
   /** Clock (tests replace it to fast-forward). */
   timeSource: () => number = Date.now;
@@ -386,6 +400,13 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   }
   private lastTickAt = 0;
   private lastSaveSweepAt = 0;
+  private lastPartySweepAt = 0;
+  private lastPlotTickAt = 0;
+  private tickNo = 0;
+  private lastTimeSyncAt = -Infinity;
+  private lastShopCheckAt = 0;
+  /** Set when something changes who owns or powers a plot (an owner leaves): the next tick runs the plot pass. */
+  private plotPassSoon = false;
   /** Random source for fossil finds (tests replace it). */
   rand: () => number = Math.random;
   /** Added to the clock to find the eruption phase (forceEruption sets it; tests and playtests only). */
@@ -413,6 +434,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     this.startedAt = this.now();
     this.lastTickAt = this.startedAt;
     this.lastSaveSweepAt = this.startedAt;
+    this.lastPlotTickAt = this.startedAt;
     for (const spawn of MOB_SPAWNS) {
       const mob = createMob(spawn);
       this.mobs.set(spawn.id, mob);
@@ -439,6 +461,11 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       ms.alive = true;
       this.state.mobs.set(mob.id, ms);
       this.syncMob(mob);
+    }
+    for (const mob of this.mobs.values()) {
+      const list = this.mobsByRegion.get(mob.region);
+      if (list) list.push(mob);
+      else this.mobsByRegion.set(mob.region, [mob]);
     }
     this.updateEruption(true);
     this.setSimulationInterval(() => this.tick(this.now()), 1000 / SERVER_TICK_HZ);
@@ -480,9 +507,16 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     await this.saveQueue.flush();
   }
 
+  private syncServerTime(now: number): void {
+    this.lastTimeSyncAt = now;
+    this.state.serverTime = now - this.startedAt;
+  }
+
   /** Simulation step: rocks, production, saves, reservation expiry. */
   private tick(now: number): void {
-    this.state.serverTime = now - this.startedAt;
+    // The clock field changes at 4 Hz, not 20: a player who stands still then gets 4 patches a second,
+    // not 20. Clients only use it to anchor the eruption countdown (they re-anchor after 400 ms of drift).
+    if (now - this.lastTimeSyncAt >= SERVER_TIME_SYNC_MS || now < this.lastTimeSyncAt) this.syncServerTime(now);
     const dt = Math.min(Math.max((now - this.lastTickAt) / 1000, 0), 2);
     this.lastTickAt = now;
 
@@ -490,13 +524,23 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     respawnRocks(this.state.rocks, this.rockRespawnAt, now);
     this.tickCombat(now, dt);
 
-    const today = shopDay(now);
-    if (today !== this.state.shopDay) {
-      this.state.shopDay = today;
-      this.state.players.forEach((p) => p.shopBought.clear());
+    // The shop day only turns at midnight: look every 100 ms, not every tick (shopDay formats a date).
+    if (now - this.lastShopCheckAt >= 100 || now < this.lastShopCheckAt) {
+      this.lastShopCheckAt = now;
+      const today = shopDay(now);
+      if (today !== this.state.shopDay) {
+        this.state.shopDay = today;
+        this.state.players.forEach((p) => p.shopBought.clear());
+      }
     }
 
+    // Machines run at 4 Hz with the time they banked: the same income, a fifth of the work and patches.
+    const plotDt = Math.min(Math.max((now - this.lastPlotTickAt) / 1000, 0), 2);
+    const plotsDue = this.tickNo++ % PLOT_TICK_EVERY === 0 || this.plotPassSoon;
+    this.plotPassSoon = false;
+    if (plotsDue) this.lastPlotTickAt = now;
     for (const plot of this.state.plots) {
+      if (!plotsDue) break;
       if (!plot.ownerId && !plot.reserved) continue;
       let rt = this.plotRuntime.get(plot.index);
       if (!rt) this.plotRuntime.set(plot.index, (rt = createPlotRuntime()));
@@ -506,7 +550,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
         rt.incomeMult = incomeMultiplier(src);
         rt.dropperSpeed = dropperSpeedMultiplier(src.emberItems);
       }
-      const { autoCollectDue } = tickPlot(plot, rt, dt);
+      const { autoCollectDue } = tickPlot(plot, rt, plotDt);
       if (autoCollectDue && plot.vault > 0) this.autoCollect(plot, rt, now);
       if (rt.autoPending > 0 && now - rt.autoNotifiedAt >= 5000) {
         const client = plot.ownerId ? this.clients.getById(plot.ownerId) : undefined;
@@ -523,6 +567,11 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     for (const index of freed) {
       this.clearPlot(this.state.plots[index]!);
       this.plotRuntime.delete(index);
+    }
+
+    if (now - this.lastPartySweepAt >= 1000) {
+      this.lastPartySweepAt = now;
+      this.sweepInvites(now);
     }
 
     if (now - this.lastSaveSweepAt >= SAVE_INTERVAL_MS) {
@@ -680,6 +729,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const authData = client.auth as IslandAuthData | undefined;
     if (!authData) throw new Error('unauthenticated');
     const { accountId, name } = authData;
+    this.syncServerTime(this.now()); // the newcomer's first state carries a fresh clock
 
     // One avatar per account: a newer tab/device replaces the older connection.
     for (const [sessionId, rt] of this.runtime) {
@@ -827,7 +877,11 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     else if (save && (loadedPlotData || pending || save.cash > 0 || Object.keys(save.mined).length > 0)) {
       this.notify(client, 'progress_loaded', false);
     }
-    if (offline) client.send(S2C.WELCOME_BACK, offline);
+    if (offline) {
+      client.send(S2C.WELCOME_BACK, offline);
+      // Bank the pay and the new savedAt now: a crash before the next sweep must not pay the same away-time twice.
+      this.savePlayer(client.sessionId);
+    }
     client.send(S2C.CHAT_HISTORY, this.chat.recent());
     this.systemChat(`${name} arrived on the island.`);
   }
@@ -848,6 +902,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
       // A held plot keeps producing; its owner's other progress waits here until they return or it expires.
       if (index >= 0) this.detached.set(rt.accountId, this.snapshotPlayer(player, rt));
     }
+    this.plotPassSoon = true;
     this.leavePartyOnExit(sessionId, player?.name ?? '');
     this.state.players.delete(sessionId);
     this.runtime.delete(sessionId);
@@ -879,6 +934,14 @@ export class IslandRoom extends Room<{ state: IslandState }> {
   private leavePartyOnExit(sessionId: string, name: string): void {
     const res = this.parties.removePlayer(sessionId);
     if (res) this.announceLeave(res, sessionId, name, false);
+  }
+
+  /** Invites nobody answered lapse: the inviter hears about it. */
+  private sweepInvites(now: number): void {
+    for (const { from, to } of this.parties.sweep(now)) {
+      const target = this.state.players.get(to);
+      if (target && this.state.players.has(from)) this.noticeTo(from, 'party_expired', false, `Your invite to ${target.name} ran out.`);
+    }
   }
 
   private handlePartyInvite(client: Client, message: unknown): void {
@@ -1596,25 +1659,53 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     return plot ? [...plot.owned] : [];
   }
 
-  /** Per-tick combat: mobs, squad attacks, respawns and regeneration. */
+  /**
+   * Per-tick combat: mobs, squad attacks, respawns and regeneration.
+   *
+   * Mobs only run in regions that have a player (knocked out ones count: they respawn there). When
+   * the last player leaves a region its mobs go to sleep: every live mob is put back at its spot at
+   * full health with no target (as if it had walked home and healed), dead ones keep their respawn
+   * clock, and nothing moves or attacks until someone arrives. The first tick after a wake-up runs
+   * the normal AI, so overdue respawns happen then.
+   */
   private tickCombat(now: number, dt: number): void {
-    // Mobs
-    const targets: MobTarget[] = [];
-    this.state.players.forEach((p) => targets.push({ id: p.id, region: p.region as RegionId, x: p.x, z: p.z, ko: p.ko }));
-    for (const mob of this.mobs.values()) {
-      const events = tickMob(mob, targets, now, dt, this.rand);
-      for (const ev of events) {
-        if (ev.kind !== 'attack') continue;
-        const victim = this.state.players.get(ev.target);
-        if (!victim || victim.ko) continue;
-        const vrt = this.runtime.get(victim.id);
-        const res = applyDamage(victim.hp, ev.damage);
-        victim.hp = res.hp;
-        if (vrt) vrt.lastCombatAt = now;
-        this.sendHit({ attacker: mob.id, target: victim.id, damage: ev.damage, kind: 'mob', hp: res.hp, killed: res.killed });
-        if (res.killed) this.knockOut(victim, null, mob.id, now);
+    const targets = this.targetPool;
+    const counts = this.regionCounts;
+    counts.clear();
+    let n = 0;
+    this.state.players.forEach((p) => {
+      let t = targets[n];
+      if (!t) targets[n] = t = { id: '', region: 'volcano', x: 0, z: 0, ko: false };
+      t.id = p.id;
+      t.region = p.region as RegionId;
+      t.x = p.x;
+      t.z = p.z;
+      t.ko = p.ko;
+      n++;
+      counts.set(t.region, (counts.get(t.region) ?? 0) + 1);
+    });
+    targets.length = n;
+    for (const [region, mobs] of this.mobsByRegion) {
+      if (!counts.has(region)) {
+        if (this.awakeRegions.delete(region)) this.sleepRegion(mobs);
+        continue;
       }
-      this.syncMob(mob);
+      this.awakeRegions.add(region);
+      for (const mob of mobs) {
+        const events = tickMob(mob, targets, now, dt, this.rand);
+        for (const ev of events) {
+          if (ev.kind !== 'attack') continue;
+          const victim = this.state.players.get(ev.target);
+          if (!victim || victim.ko) continue;
+          const vrt = this.runtime.get(victim.id);
+          const res = applyDamage(victim.hp, ev.damage);
+          victim.hp = res.hp;
+          if (vrt) vrt.lastCombatAt = now;
+          this.sendHit({ attacker: mob.id, target: victim.id, damage: ev.damage, kind: 'mob', hp: res.hp, killed: res.killed });
+          if (res.killed) this.knockOut(victim, null, mob.id, now);
+        }
+        this.syncMob(mob);
+      }
     }
 
     this.runtime.forEach((rt, sessionId) => {
@@ -1629,6 +1720,22 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     });
   }
 
+  /** A region emptied: its live mobs return home at full health, forgetting who hit them. */
+  private sleepRegion(mobs: readonly Mob[]): void {
+    for (const mob of mobs) {
+      if (!mob.alive) continue;
+      mob.x = mob.homeX;
+      mob.z = mob.homeZ;
+      mob.hp = mob.maxHp;
+      mob.target = '';
+      mob.returning = false;
+      mob.damageBy.clear();
+      mob.wanderX = mob.homeX;
+      mob.wanderZ = mob.homeZ;
+      this.syncMob(mob);
+    }
+  }
+
   private squadAttack(player: PlayerState, rt: PlayerRuntime, now: number): void {
     if (player.squad.length === 0 || now - rt.lastSquadAt < SQUAD_ATTACK_MS) return;
     const dist = (t: { x: number; z: number }) => Math.hypot(player.x - t.x, player.z - t.z);
@@ -1640,7 +1747,7 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     }
     if (!target) {
       let best = Infinity;
-      for (const mob of this.mobs.values()) {
+      for (const mob of this.mobsByRegion.get(player.region as RegionId) ?? []) {
         if (mob.target !== player.id || !canHitMob(this.combatant(player), { region: mob.region, alive: mob.alive })) continue;
         const d = dist(mob);
         if (d <= SQUAD_RANGE && d < best) {
@@ -1800,7 +1907,10 @@ export class IslandRoom extends Room<{ state: IslandState }> {
     const serverTime = this.now() - this.startedAt;
     this.state.eruptionCycle = st.cycle;
     const endsAt = serverTime + st.endsInMs;
-    if (Math.abs(endsAt - this.state.eruptionEndsAt) >= 1) this.state.eruptionEndsAt = endsAt;
+    if (Math.abs(endsAt - this.state.eruptionEndsAt) >= 1) {
+      this.state.eruptionEndsAt = endsAt;
+      this.syncServerTime(this.now()); // the clock and the end time must reach clients together
+    }
     const prev = this.state.eruptionPhase as EruptionPhase;
     if (st.phase === prev) return;
     this.state.eruptionPhase = st.phase;
