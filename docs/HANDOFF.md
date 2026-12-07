@@ -158,9 +158,9 @@ began), top 50 plus your own row, cached 30 s per process, `C2S.LEADERBOARD` at 
 popups, party list), `ui/Minimap.tsx` (M; party members only), leaderboards panel L. Previews:
 `?panel=party`, `?panel=leaderboard`, `?preview=minimap&region=<id>`, `?preview=invite`,
 `?preview=playercard`. Dev hook: `party`, `invites`, `leaderboards`, `minimap`, `players`,
-`nameTagScreen(id)`, `card`. Three-player playtest (`/tmp`-style script: name-tag invite, panel invite,
+`nameTagScreen(id)`, `card`. A three-player headless playtest passed: name-tag invite, panel invite,
 eruption rush through the crack, Magma Core, no friendly fire, crater seal, shared slime cash, boat
-together, leaderboards, leave, disconnect) passed. The Postgres leaderboard query has not been run
+together, leaderboards, leave, disconnect. The Postgres leaderboard query has not been run
 against the real database.
 
 ## Headless playtest recipe
