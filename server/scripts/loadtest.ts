@@ -219,6 +219,7 @@ interface RunResult {
   n: number; seconds: number; ticks: number;
   tickMeanMs: number; tickP95Ms: number; tickMaxMs: number; tickCpuMeanMs: number; tickOver15: number;
   patchMeanMs: number;
+  sent: Record<string, number>;
   cpuPct: number; rssMb: number; heapMb: number; bytesPerClientSec: number;
 }
 
@@ -268,12 +269,18 @@ async function runMain(n: number, seconds: number, port: number): Promise<void> 
     return r;
   };
   let bytes = 0;
+  const sentByType: Record<string, number> = {};
   const wrapped = new WeakSet<object>();
   const wrapSockets = () => {
     for (const c of room.clients) {
       const ws = c.ref;
       if (wrapped.has(ws)) continue;
       wrapped.add(ws);
+      const csend = c.send.bind(c);
+      c.send = (type: string | number, ...rest: unknown[]) => {
+        if (measuring) sentByType[String(type)] = (sentByType[String(type)] ?? 0) + 1;
+        return (csend as (...a: unknown[]) => void)(type, ...rest);
+      };
       const send = ws.send.bind(ws);
       ws.send = (data: Uint8Array | Buffer, ...rest: unknown[]) => {
         if (measuring) bytes += data.byteLength;
@@ -353,6 +360,7 @@ async function runMain(n: number, seconds: number, port: number): Promise<void> 
     tickCpuMeanMs: tickCpuUs / 1000 / Math.max(1, tickMs.length),
     tickOver15: tickMs.filter((t) => t > 15).length,
     patchMeanMs: patchMs / Math.max(1, patchCount),
+    sent: sentByType,
     cpuPct: ((cpu.user + cpu.system) / 1e6 / wallS) * 100,
     rssMb: mem.rss / 1048576, heapMb: mem.heapUsed / 1048576,
     bytesPerClientSec: bytes / n / wallS,
@@ -373,7 +381,7 @@ async function orchestrate(): Promise<void> {
   const port0 = Number(arg('port', '2610'));
   const rows: RunResult[] = [];
   for (const [i, n] of ns.entries()) {
-    const execArgv = flag('cpuprof') ? [...process.execArgv, '--cpu-prof', `--cpu-prof-name=loadtest-n${n}.cpuprofile`] : process.execArgv;
+    const execArgv = flag('cpuprof') ? [...process.execArgv, '--cpu-prof', '--cpu-prof-interval', '100', `--cpu-prof-name=loadtest-n${n}.cpuprofile`] : process.execArgv;
     const child = spawn(process.execPath, [...execArgv, SELF, '--run', String(n), '--duration', String(seconds), '--port', String(port0 + i)], {
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -383,6 +391,9 @@ async function orchestrate(): Promise<void> {
     const line = out.split('\n').find((l) => l.startsWith('RESULT '));
     if (!line) { console.error(`N=${n}: no result\n${out}`); continue; }
     rows.push(JSON.parse(line.slice(7)) as RunResult);
+    const r = rows.at(-1)!;
+    const top = Object.entries(r.sent).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k}:${v}`).join(' ');
+    console.error(`  N=${n} messages sent by type (per-client sends): ${top}`);
     console.error(`done N=${n}`);
   }
   const f = (v: number, d = 2) => v.toFixed(d);

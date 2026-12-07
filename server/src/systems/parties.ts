@@ -132,9 +132,15 @@ export class PartyBook {
     return this.leave(id);
   }
 
-  /** Forget invites that have lapsed. */
-  sweep(now: number): void {
-    for (const [k, i] of this.invites) if (i.expiresAt <= now) this.invites.delete(k);
+  /** Forget invites that have lapsed. Returns them (once each) so the room can tell the inviters. */
+  sweep(now: number): { from: string; to: string }[] {
+    const lapsed: { from: string; to: string }[] = [];
+    for (const [k, i] of this.invites) {
+      if (i.expiresAt > now) continue;
+      this.invites.delete(k);
+      lapsed.push({ from: i.from, to: i.to });
+    }
+    return lapsed;
   }
 }
 
