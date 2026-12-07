@@ -17,7 +17,7 @@ From the repo root (needs `npm install`):
 ```sh
 npx tsx --tsconfig server/tsconfig.json tools/sim/week.ts                 # today's numbers, seed 1
 npx tsx --tsconfig server/tsconfig.json tools/sim/week.ts --seed=2        # another seed
-npx tsx --tsconfig server/tsconfig.json tools/sim/week.ts --forge=1e11 --tower.swamp=30
+npx tsx --tsconfig server/tsconfig.json tools/sim/week.ts --forge=1e11 --embers=3 --tower.swamp=30 --mythic=2   # P7-1 report's suggestions
 npx tsx --tsconfig server/tsconfig.json tools/sim/week.ts --sweep=gate.jungle:1500,2000,3000
 npx tsx --tsconfig server/tsconfig.json tools/sim/week.ts --sweep=forge --seeds=5   # median of 5 seeds per row
 npx tsx --tsconfig server/tsconfig.json tools/sim/week.ts --sweep=seed:1,2,3,4,5    # how much luck matters
@@ -183,8 +183,10 @@ days and hours of play from the Reforge to the second Grand Forge, and the Refor
   pulled by mistake either. The player is careful, so it is never knocked out.
 - The greedy policy is short-sighted by design (one plan ahead); it can't value things like
   borders or weapons, so those use simple rules.
-- Calendar days depend on the schedule: what scales is hours of play. A run that reaches the
-  Grand Forge at 4.5 h of play is "day 4" with two 45-minute sessions and "day 7" with one.
+- Calendar days depend on the schedule. Hours of play carry over better, but not exactly, because
+  offline pay is a bigger share of income for short sessions. With today's numbers the Grand Forge
+  takes 4.3-4.5 h of play: day 4 with two 45-minute sessions a day, day 6 with one
+  (`--sweep=sessions`).
 
 ## Files
 
