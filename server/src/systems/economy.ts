@@ -240,7 +240,7 @@ export function tickPlot(plot: PlotEcon, rt: PlotRuntime, dtSec: number): { auto
     const rate = rates[ore];
     if (!rate) continue;
     const acc = (rt.dropAcc[ore] ?? 0) + rate * dtSec;
-    const whole = Math.floor(acc);
+    const whole = Math.floor(acc + 1e-9);
     rt.dropAcc[ore] = acc - whole;
     if (whole <= 0) continue;
     const room = FURNACE_QUEUE_MAX - totalOf(plot.furnace);
@@ -249,7 +249,7 @@ export function tickPlot(plot: PlotEcon, rt: PlotRuntime, dtSec: number): { auto
 
   // Furnace
   let acc = rt.smeltAcc + smeltRate(owned) * dtSec;
-  let budget = Math.floor(acc);
+  let budget = Math.floor(acc + 1e-9);
   let smelted = 0;
   if (budget > 0) {
     for (const ore of SMELT_ORDER) {
@@ -265,7 +265,7 @@ export function tickPlot(plot: PlotEcon, rt: PlotRuntime, dtSec: number): { auto
   }
   acc -= smelted;
   // An idle furnace does not bank unused smelting time.
-  if (totalOf(plot.furnace) <= 0) acc -= Math.floor(acc);
+  if (totalOf(plot.furnace) <= 0) acc -= Math.floor(acc + 1e-9);
   rt.smeltAcc = acc;
 
   // Auto-collector
