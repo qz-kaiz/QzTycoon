@@ -2,15 +2,21 @@ import * as THREE from 'three';
 import { PALETTE } from './palette';
 
 /** Gradient sky dome that follows the camera (so it never hits the far plane). */
-export function createSky(scene: THREE.Object3D): (camera: THREE.Camera) => void {
+export interface SkyColors {
+  top: number;
+  horizon: number;
+  fog: number;
+}
+
+export function createSky(scene: THREE.Object3D, colors: SkyColors = { top: PALETTE.skyTop, horizon: PALETTE.skyHorizon, fog: PALETTE.fog }): (camera: THREE.Camera) => void {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
     uniforms: {
-      top: { value: new THREE.Color(PALETTE.skyTop) },
-      horizon: { value: new THREE.Color(PALETTE.skyHorizon) },
-      fogColor: { value: new THREE.Color(PALETTE.fog) },
+      top: { value: new THREE.Color(colors.top) },
+      horizon: { value: new THREE.Color(colors.horizon) },
+      fogColor: { value: new THREE.Color(colors.fog) },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
