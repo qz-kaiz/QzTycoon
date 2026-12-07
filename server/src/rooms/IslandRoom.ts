@@ -1128,8 +1128,6 @@ export class IslandRoom extends Room<{ state: IslandState }> {
         if (res.killed) this.knockOut(victim, null, mob.id, now);
       }
       this.syncMob(mob);
-      const ms = this.state.mobs.get(mob.id);
-      if (ms && ms.hp !== mob.hp) ms.hp = mob.hp;
     }
 
     this.runtime.forEach((rt, sessionId) => {
