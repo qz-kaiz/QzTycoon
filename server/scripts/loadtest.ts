@@ -53,7 +53,7 @@ const CHAT_LINES = ['hello!', 'anyone want to party?', 'nice dino', 'gg', 'minin
 interface BotInit { port: number; roomId: string; tokens: string[]; names: string[] }
 
 async function botsMain(): Promise<void> {
-  console.warn = () => undefined; // the SDK warns about unhandled message types
+  if (!process.env.LT_DEBUG) console.warn = () => undefined; // the SDK warns about unhandled message types
   const init = await new Promise<BotInit>((resolve) => process.once('message', (m) => resolve(m as BotInit)));
   const sdk = new Client(`ws://127.0.0.1:${init.port}`);
   const bots: Bot[] = [];
@@ -89,12 +89,17 @@ class Bot {
   private y = 0;
   private rotY = 0;
   private seq = 0;
+  private ignore = new Map<string, number>();
+  private detourUntil = 0;
+  private detour = { x: 0, z: 0 };
+  private lastTargetId = '';
 
   constructor(readonly index: number, readonly role: Role, readonly room: AnyRoom) {
     room.onMessage(S2C.TELEPORT, (m: TeleportMessage) => {
       this.region = m.region; this.x = m.x; this.z = m.z; this.target = null; this.rockIdx = -1;
     });
     room.onMessage(S2C.CORRECT_POSITION, (m: { x: number; z: number }) => {
+      if (process.env.LT_DEBUG) console.error(`correct ${this.role} ${this.region} from (${this.x.toFixed(1)},${this.z.toFixed(1)}) to (${m.x.toFixed(1)},${m.z.toFixed(1)}) target ${JSON.stringify(this.wander ?? this.rockIdx)}`);
       this.x = m.x; this.z = m.z; this.stuck++; this.target = null; this.wander = null; this.rockIdx = -1;
     });
     room.onMessage('*', () => undefined);
@@ -193,12 +198,19 @@ class Bot {
     }
     if (!tid) {
       state.mobs.forEach((m: AnyRoom) => {
-        if (!m.alive || m.region !== this.region) return;
+        if (!m.alive || m.region !== this.region || (this.ignore.get(m.id) ?? 0) > now) return;
         const d = Math.hypot(m.x - this.x, m.z - this.z);
         if (d < best) { best = d; tid = m.id; tx = m.x; tz = m.z; }
       });
     }
     if (!tid) return this.roam();
+    this.lastTargetId = tid;
+    if (now < this.detourUntil) {
+      // Walls are in the way: sidestep for a moment like a player steering around them.
+      this.walkToward(this.x + this.detour.x, this.z + this.detour.z, 0.8);
+      this.send();
+      return;
+    }
     if (best > MELEE_RANGE * 0.8) {
       this.walkToward(tx, tz);
       this.send();
@@ -207,7 +219,13 @@ class Bot {
       this.lastAttack = now;
       this.room.send(C2S.ATTACK, { target: tid });
     }
-    if (this.stuck > 8) { this.stuck = 0; this.wander = null; this.roam(); }
+    if (this.stuck > 3) {
+      this.stuck = 0;
+      if (this.detourUntil > 0 && now - this.detourUntil < 3000) this.ignore.set(this.lastTargetId, now + 20000);
+      const a = Math.random() * Math.PI * 2;
+      this.detour = { x: Math.cos(a) * 20, z: Math.sin(a) * 20 };
+      this.detourUntil = now + 1200;
+    }
   }
 }
 
