@@ -98,6 +98,43 @@ export const SQUAD_RANGE = 8;
 export function squadDinoDamage(id: string, copies: number): number {
   return Math.round(1.5 * Math.sqrt(dinoPower(id, copies)));
 }
+
+/**
+ * How a body type fights in a squad (design doc: "Big dinos hit hard and slowly, raptors are quick,
+ * flyers dive from above"). Each squad dino attacks on its own timer; the damage per hit scales with
+ * the interval, so every style deals the same damage per second (squadDinoDamage per SQUAD_ATTACK_MS).
+ */
+export type SquadStyle = 'heavy' | 'steady' | 'quick' | 'dive';
+export const SQUAD_STYLES: readonly SquadStyle[] = ['heavy', 'steady', 'quick', 'dive'];
+export const SQUAD_STYLE_BY_BODY: Record<BodyType, SquadStyle> = {
+  hunter: 'heavy',
+  longneck: 'heavy',
+  horned: 'heavy',
+  armored: 'heavy',
+  plated: 'heavy',
+  sailback: 'heavy',
+  croc: 'heavy',
+  duckbill: 'steady',
+  swimmer: 'steady',
+  raptor: 'quick',
+  domehead: 'quick',
+  flyer: 'dive',
+};
+/** Time between two attacks of one squad dino, by style (ms). */
+export const SQUAD_STYLE_MS: Record<SquadStyle, number> = { heavy: 1600, steady: 1000, quick: 600, dive: 1300 };
+
+export function squadStyle(id: string): SquadStyle {
+  const def = DINO_BY_ID.get(id);
+  return def ? SQUAD_STYLE_BY_BODY[def.body] : 'steady';
+}
+/** Milliseconds between this squad dino's attacks. */
+export function squadAttackMs(id: string): number {
+  return SQUAD_STYLE_MS[squadStyle(id)];
+}
+/** Damage of one hit by this squad dino (same damage per second for every style). */
+export function squadHitDamage(id: string, copies: number): number {
+  return Math.max(1, Math.round((squadDinoDamage(id, copies) * squadAttackMs(id)) / SQUAD_ATTACK_MS));
+}
 export function squadPower(squad: readonly string[], dinos: ReadonlyMap<string, number> | Record<string, number>): number {
   const get = (id: string) => (dinos instanceof Map ? (dinos.get(id) ?? 0) : ((dinos as Record<string, number>)[id] ?? 0));
   return squad.reduce((p, id) => p + dinoPower(id, get(id)), 0);

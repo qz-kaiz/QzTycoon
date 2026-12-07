@@ -153,3 +153,26 @@ describe('riding', () => {
     expect(MOUNT_SPEED_MULT).toBeGreaterThan(1);
   });
 });
+
+describe('squad attack styles', () => {
+  it('gives every body type a style and keeps damage per second the same', async () => {
+    const { DINOS } = await import('./dinos');
+    const { SQUAD_STYLE_BY_BODY, SQUAD_ATTACK_MS, squadStyle, squadAttackMs, squadHitDamage, squadDinoDamage } = await import('./combat');
+    const bodies = new Set(DINOS.map((d) => d.body));
+    for (const b of bodies) expect(SQUAD_STYLE_BY_BODY[b]).toBeDefined();
+    const byBody = (b: string) => DINOS.find((d) => d.body === b)!.id;
+    expect(squadStyle(byBody('hunter'))).toBe('heavy');
+    expect(squadStyle(byBody('raptor'))).toBe('quick');
+    expect(squadStyle(byBody('flyer'))).toBe('dive');
+    expect(squadAttackMs(byBody('hunter'))).toBeGreaterThan(squadAttackMs(byBody('raptor')));
+    for (const d of DINOS) {
+      for (const copies of [1, 5, 10]) {
+        const perSecondBefore = squadDinoDamage(d.id, copies) * (1000 / SQUAD_ATTACK_MS);
+        const perSecondNow = squadHitDamage(d.id, copies) * (1000 / squadAttackMs(d.id));
+        // Rounding to whole damage points: within one point per hit.
+        expect(Math.abs(perSecondNow - perSecondBefore)).toBeLessThanOrEqual(1000 / squadAttackMs(d.id) + 1e-9);
+      }
+    }
+    expect(squadStyle('not_a_dino')).toBe('steady');
+  });
+});
