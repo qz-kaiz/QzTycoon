@@ -2,87 +2,94 @@ import * as THREE from 'three';
 import type { HoverButton } from '../world/HoverButton';
 import styles from './InfoCard.module.css';
 
-/**
- * The floating info card above the hovered button. Plain DOM (no Preact) because it moves every
- * frame; its text only changes when the button or its info changes.
- */
+function part(name: string) {
+  const el = document.createElement('div');
+  el.className = name;
+  return el;
+}
+
+/** Follow the coin each frame, but only reformat prices and measure the HUD on the slower UI tick. */
 export class InfoCard {
-  private readonly el: HTMLDivElement;
-  private readonly title: HTMLDivElement;
-  private readonly body: HTMLDivElement;
-  private readonly action: HTMLDivElement;
-  private shown: HoverButton | null = null;
-  private lastKey = '';
+  private readonly el = part(styles.card!);
+  private readonly title = part(styles.title!);
+  private readonly price = part(styles.price!);
+  private readonly body = part(styles.body!);
+  private readonly effect = part(styles.effect!);
+  private readonly action = part(styles.action!);
   private readonly v = new THREE.Vector3();
+  private shown: HoverButton | null = null;
+  private nextRead = 0;
+  private width = 0;
+  private height = 0;
+  private zones: DOMRect[] = [];
+  private left = NaN;
+  private top = NaN;
 
   constructor(parent: HTMLElement) {
-    this.el = document.createElement('div');
-    this.el.className = styles.card!;
-    this.title = document.createElement('div');
-    this.title.className = styles.title!;
-    this.body = document.createElement('div');
-    this.body.className = styles.body!;
-    this.action = document.createElement('div');
-    this.action.className = styles.action!;
-    this.el.append(this.title, this.body, this.action);
-    this.el.style.display = 'none';
+    const heading = part(styles.heading!);
+    heading.append(this.title, this.price);
+    this.el.append(heading, this.body, this.effect, this.action);
+    this.el.hidden = true;
     parent.appendChild(this.el);
   }
 
+  private refresh(button: HoverButton): void {
+    const info = button.info();
+    this.title.textContent = info.title;
+    this.price.textContent = info.price ?? '';
+    this.effect.textContent = info.effect ?? '';
+    this.body.textContent = info.body;
+    this.action.textContent = info.action;
+    this.action.classList.toggle(styles.locked!, info.state === 'locked');
+    this.width = this.el.offsetWidth;
+    this.height = this.el.offsetHeight;
+    this.zones = Array.from(document.querySelectorAll('[data-hud-zone]'), (el) => el.getBoundingClientRect());
+  }
+
+  private fits(x: number, y: number): boolean {
+    const right = x + this.width;
+    const bottom = y + this.height;
+    if (x < 8 || y < 8 || right > innerWidth - 8 || bottom > innerHeight - 88) return false;
+    for (const zone of this.zones) {
+      if (x < zone.right + 6 && right > zone.left - 6 && y < zone.bottom + 6 && bottom > zone.top - 6) return false;
+    }
+    return true;
+  }
+
   update(button: HoverButton | null, camera: THREE.Camera): void {
-    if (!button) {
-      if (this.shown) this.el.style.display = 'none';
+    if (button) button.root.getWorldPosition(this.v).project(camera);
+    if (!button || this.v.z > 1 || this.v.z < -1) {
+      if (this.shown) this.el.hidden = true;
       this.shown = null;
       return;
     }
-    const info = button.info();
-    const key = `${info.title}|${info.body}|${info.action}|${info.state}`;
-    if (button !== this.shown || key !== this.lastKey) {
-      this.title.textContent = info.title;
-      this.body.textContent = info.body;
-      this.action.textContent = info.action;
-      this.action.className = `${styles.action} ${info.state === 'locked' ? styles.locked : ''}`;
-      this.lastKey = key;
+    const now = performance.now();
+    const changed = this.shown !== button;
+    if (changed || now >= this.nextRead) {
+      if (changed) this.el.hidden = false;
+      this.refresh(button);
+      this.shown = button;
+      this.nextRead = now + 125;
     }
-    this.shown = button;
-    // Anchor just above the button, but never over the HUD (cash counter and friends) or off screen.
-    button.root.getWorldPosition(this.v);
-    this.v.y += 1.6;
-    this.v.project(camera);
-    if (this.v.z > 1) {
-      this.el.style.display = 'none';
-      return;
-    }
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const x = (this.v.x * 0.5 + 0.5) * vw;
-    const y = (-this.v.y * 0.5 + 0.5) * vh;
-    this.el.style.display = 'block';
-    const w = this.el.offsetWidth;
-    const h = this.el.offsetHeight;
-    const pad = 8;
-    let left = x - w / 2;
-    let top = y - h - 14;
-    let arrow = true;
-    const hud = this.hudRect();
-    const hits = (l: number, t: number) => !!hud && l < hud.right + pad && l + w > hud.left - pad && t < hud.bottom + pad && t + h > hud.top - pad;
-    if (top < pad || hits(left, top)) {
-      // Try below the button, then bottom-centre.
-      arrow = false;
-      top = y + 70;
-      if (top + h > vh - pad || hits(left, top)) top = vh - h - 24;
-    }
-    const cl = Math.max(pad, Math.min(vw - w - pad, left));
-    if (cl !== left) arrow = false;
-    left = cl;
-    top = Math.max(pad, Math.min(vh - h - pad, top));
-    this.el.classList.toggle(styles.noArrow!, !arrow);
-    this.el.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
-  }
 
-  private hudRect(): DOMRect | null {
-    const cash = document.getElementById('cash-counter');
-    const col = cash?.parentElement;
-    return col ? col.getBoundingClientRect() : null;
+    const x = (this.v.x * 0.5 + 0.5) * innerWidth;
+    const y = (-this.v.y * 0.5 + 0.5) * innerHeight;
+    const gap = Math.max(34, Math.min(110, innerHeight * 0.105));
+    const left = Math.max(8, Math.min(innerWidth - this.width - 8, x - this.width / 2));
+    const side = Math.max(8, Math.min(innerHeight - this.height - 90, y - this.height / 2));
+    let l = left;
+    let t = y - gap - this.height;
+    if (!this.fits(l, t)) {
+      if (this.fits(l, y + gap)) t = y + gap;
+      else if (this.fits(x + gap, side)) { l = x + gap; t = side; }
+      else if (this.fits(x - gap - this.width, side)) { l = x - gap - this.width; t = side; }
+      else t = y < innerHeight / 2 ? innerHeight - this.height - 90 : Math.max(8, y - gap - this.height);
+    }
+    l = Math.round(l);
+    t = Math.round(Math.max(8, Math.min(innerHeight - this.height - 8, t)));
+    if (l === this.left && t === this.top) return;
+    this.left = l;
+    this.top = t;
+    this.el.style.transform = `translate(${l}px, ${t}px)`;
   }
 }

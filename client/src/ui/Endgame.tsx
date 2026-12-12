@@ -44,11 +44,10 @@ export interface EndgameActions {
   onWelcomeClose(): void;
 }
 
-/** Top banner, big toast, Welcome back popup, Reforge confirm dialog and the Reforged overlay. */
+/** Big toast, Welcome back popup, Reforge confirm dialog and the Reforged overlay. */
 export function EndgameLayer({ eg, onReforgeConfirm, onReforgeCancel, onWelcomeClose }: { eg: EndgameHud } & EndgameActions) {
   return (
     <>
-      {eg.banner && <div class={`${styles.eruptBanner} ${eg.banner.tone === 'open' ? styles.eruptOpen : ''}`}>{eg.banner.text}</div>}
       {eg.big && (
         <div key={eg.big.id} class={styles.big}>
           {eg.big.text}

@@ -99,7 +99,7 @@ export interface SocialActions {
 /** The right-hand column: Party / Map / Boards buttons, the minimap and the party list. */
 export function SocialColumn({ social, panel, actions, onPanel }: { social: SocialHud; panel: string; actions: SocialActions; onPanel(p: 'party' | 'leaderboard' | 'none'): void }) {
   return (
-    <div class={styles.right}>
+    <div class={styles.right} data-hud-zone>
       <div class={styles.btns}>
         <button class={`${styles.btn} ${panel === 'party' ? styles.btnOn : ''}`} onClick={() => onPanel(panel === 'party' ? 'none' : 'party')} title="Party (P)">
           👥 Party <kbd>P</kbd>
@@ -197,6 +197,7 @@ export function PartyPanel({ social, onInvite, onLeave, onClose }: { social: Soc
     <div class={`${dinoStyles.panel} ${styles.pp}`} role="dialog" aria-label="Party">
       <div class={dinoStyles.head}>
         <div class={dinoStyles.title}>👥 Party</div>
+        {social.inParty && <span class={styles.count}>{social.members.length} members</span>}
         <button class={dinoStyles.close} onClick={onClose} aria-label="Close">
           ✕
         </button>
@@ -225,15 +226,15 @@ export function PartyPanel({ social, onInvite, onLeave, onClose }: { social: Soc
             </button>
           </>
         ) : (
-          <div class={styles.empty}>You're not in a party. Click a name tag to invite someone.</div>
+          <div class={styles.empty}>Invite a dwarf below or click their name tag in the world.</div>
         )}
-        <div class={styles.sec}>Everyone else here</div>
+        <div class={styles.sec}>Available players</div>
         {social.everyone.length === 0 && <div class={styles.empty}>Nobody else is online right now.</div>}
         {social.everyone.map((p) => (
           <div key={p.id} class={styles.row}>
             <div class={styles.grow}>
               <div class={styles.rowName}>{p.name}</div>
-              <div style={{ fontSize: '12px', opacity: 0.8 }}>
+              <div class={styles.region}>
                 {p.regionName} · ⚡ {shortPower(p.power)}
               </div>
             </div>

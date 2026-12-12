@@ -1,8 +1,8 @@
-.panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; pointer-events: auto; display: flex; flex-direction: column; box-sizing: border-box; width: min(96vw, 760px); max-height: min(90vh, 640px); padding: 12px 14px 14px; background: #2b2024f4; color: #fff; border: 4px solid #ffffff2a; border-radius: 22px; box-shadow: 0 8px 0 rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.35); animation: panelIn 0.16s ease-out; font-weight: 700; }
-.head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-.title { font-size: 24px; font-weight: 900; color: #ffd23f; text-shadow: 0 2px 0 #0006; }
+.panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; pointer-events: auto; display: flex; flex-direction: column; box-sizing: border-box; width: min(96vw, 760px); max-height: min(90vh, 640px); padding: 12px 14px 14px; background: var(--panel); color: var(--cream); border: 3px solid var(--rim); border-radius: 24px; box-shadow: var(--panel-shadow); animation: panelIn 0.16s ease-out; font-weight: 700; }
+.head { padding: 1px 0 10px; border-bottom: 1px solid #ffdfb42b; display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.title { font-size: clamp(19px, 3vw, 25px); font-weight: 900; letter-spacing: -.4px; color: var(--gold); text-shadow: 0 2px 0 #0006; }
 .sub { font-size: 13px; opacity: 0.8; }
-.close { margin-left: auto; font: inherit; font-weight: 900; color: #fff; background: #ee4266; border: 0; border-radius: 10px; width: 34px; height: 34px; cursor: pointer; box-shadow: 0 3px 0 #9c1f3a; }
+.close { margin-left: auto; font: inherit; font-weight: 900; color: #fff; background: #ee4266; border: 0; border-radius: 10px; width: 34px; height: 34px; flex: none; cursor: pointer; box-shadow: 0 3px 0 #9c1f3a; }
 .close:active { transform: translateY(2px); box-shadow: 0 1px 0 #9c1f3a; }
 .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; overflow-y: auto; }
 .card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 10px; border-radius: 18px; background: #ffffff10; border: 3px solid #ffffff22; text-align: center; }

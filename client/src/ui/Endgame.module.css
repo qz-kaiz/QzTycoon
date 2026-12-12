@@ -1,10 +1,10 @@
-.eruptBanner { position: fixed; left: 50%; top: 54px; transform: translateX(-50%); z-index: 12; pointer-events: none; padding: 8px 22px; font-size: 20px; font-weight: 900; text-align: center; color: #fff; text-shadow: 0 2px 0 #0009; background: #3a1608ee; border: 4px solid #ff9a2a; border-radius: 18px; box-shadow: 0 5px 0 rgba(0,0,0,0.4), 0 0 26px #ff6a1a99; width: max-content; max-width: min(94vw, 760px); line-height: 1.15; animation: eruptIn 0.4s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.eruptBanner { box-sizing: border-box; z-index: 12; pointer-events: none; padding: 7px 14px; font-size: clamp(13px, 1.3vw, 18px); font-weight: 900; text-align: center; color: #fff; text-shadow: 0 2px 0 #0009; background: #3a1608ee; border: 4px solid #ff9a2a; border-radius: 18px; box-shadow: 0 5px 0 rgba(0,0,0,0.4), 0 0 26px #ff6a1a99; width: max-content; max-width: min(45vw, 720px); line-height: 1.15; animation: eruptIn 0.4s cubic-bezier(0.3, 1.6, 0.5, 1); }
 .eruptOpen { background: #5a1208ee; border-color: #ff4a14; animation: eruptIn 0.4s cubic-bezier(0.3, 1.6, 0.5, 1), eruptPulse 1.2s ease-in-out infinite 0.4s; }
-@keyframes eruptIn { from { transform: translateX(-50%) scale(0.5); opacity: 0; } }
+@keyframes eruptIn { from { transform: scale(0.5); opacity: 0; } }
 @keyframes eruptPulse { 50% { box-shadow: 0 5px 0 rgba(0,0,0,0.4), 0 0 42px #ff4a14; } }
 .chip { display: inline-flex; align-items: center; gap: 6px; background: rgba(30, 24, 28, 0.78); border: 3px solid rgba(255, 154, 42, 0.45); border-radius: 12px; padding: 2px 12px; font-size: 14px; box-shadow: 0 3px 0 rgba(0,0,0,0.35); }
 .income { pointer-events: auto; position: relative; display: inline-flex; align-items: center; background: rgba(30, 24, 28, 0.78); border: 3px solid rgba(255,255,255,0.15); border-radius: 12px; padding: 1px 10px; font-size: 14px; box-shadow: 0 3px 0 rgba(0,0,0,0.35); cursor: help; }
-.income:hover .tip { display: block; }
+.income:focus-visible .tip, .income:hover .tip { display: block; }
 .tip { display: none; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 6px; z-index: 30; min-width: 190px; background: #2b2024f8; border: 3px solid #ffffff2a; border-radius: 12px; padding: 6px 12px; font-size: 13px; box-shadow: 0 4px 0 rgba(0,0,0,0.4); }
 .tip div { display: flex; justify-content: space-between; gap: 18px; }
 .tip b { color: #ffd23f; }
@@ -38,14 +38,29 @@
 
 /* Ember panel */
 .emberPanel { width: min(96vw, 860px); height: min(86vh, 680px); }
-.emberHead { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; flex-wrap: wrap; }
+.emberHead { padding-bottom: 10px; border-bottom: 1px solid #ffdfb42b; display: flex; align-items: center; gap: 14px; margin-bottom: 8px; flex-wrap: wrap; }
 .emberCount { font-size: 22px; font-weight: 900; background: linear-gradient(#ff7a1a, #c4380a); border: 3px solid #ffd09a88; border-radius: 14px; padding: 2px 14px; }
 .bonus { background: #00000040; border-radius: 12px; padding: 4px 12px; font-size: 14px; }
 .bonus b { color: #ffd23f; }
 .section { margin: 10px 0 6px; font-size: 18px; font-weight: 900; color: #ffb347; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: #ffffff0f; border: 3px solid transparent; border-radius: 16px; }
-.cardBuy { border-color: #ff9a2a; background: #ff9a2a1a; }
+.cardBuy { border-color: #ed9f4c; background: linear-gradient(125deg, #ff9a2a24, #ff9a2a0a); }
+.cardBuy .buy { background: var(--honey); color: var(--button-ink); }
+.card .buy { margin-top: auto; }
+.card .cardEffect { padding-bottom: 8px; }
+.cardOwned .buy:disabled { color: var(--mint); background: #20413c; box-shadow: none; }
+.card .cardDesc { line-height: 1.4; }
+.card.hatLocked { opacity: .8; }
+@media (max-width: 900px) {
+  .eruptBanner { max-width: 35vw; }
+}
+@media (max-width: 670px) {
+  .eruptBanner { position: fixed; bottom: 134px; max-width: 90vw; }
+  .emberHead { gap: 7px; }
+  .emberHead .emberCount { font-size: 14px; padding: 4px 6px; }
+  .emberHead .bonus { order: 1; font-size: 12px; }
+}
 .cardOwned { border-color: #3bceac66; }
 .cardName { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 900; }
 .cardDesc { font-size: 13px; opacity: 0.85; min-height: 32px; }

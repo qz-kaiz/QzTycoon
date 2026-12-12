@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { ORES, ORE_IDS, formatCash, powerIncomeMultiplier } from '@qztycoon/shared';
+import { DISCOVER_COUNT, ISLANDS, ORES, ORE_IDS, formatCash, powerIncomeMultiplier } from '@qztycoon/shared';
 import { carriedTotal, discoveryProgress, type OreCounts } from '../logic/econ';
 import type { ConnectionStatus } from '../net/NetClient';
 import { DexBook } from './DexBook';
@@ -150,118 +150,135 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
   const eg = egIn ?? defaultEndgame();
   const social = socialIn ?? defaultSocial();
   const rideInfo: RideInfo = { ...ride, onRide };
+  const hp = Math.max(0, Math.min(1, combat.hp / Math.max(1, combat.maxHp)));
+  const discoveries = discoveryProgress(mined);
+  const packed = carriedTotal(carried);
   const bonus = Math.round((powerIncomeMultiplier(power) - 1) * 100);
   return (
     <div class={styles.hud}>
-      <div class={styles.panel}>
-        <div class={`${styles.dot} ${styles[status]}`} />
-        <span>{STATUS_TEXT[status]}</span>
-      </div>
-      <div class={styles.panel}>
-        <span>{name}</span>
-        <span class={styles.sep}>|</span>
-        <span>{playerCount} online</span>
-        <button class={styles.logout} onClick={onLogout} title="Log out">
-          Log out
-        </button>
-      </div>
-      <div class={styles.panel}>
-        {plot >= 0 ? <span>🚩 Your plot: Plot {plot + 1}</span> : <span>🚩 {tip ? 'No plot yet' : 'Walk up to a free plot and claim it'}</span>}
-      </div>
-      <div class={`${styles.panel} ${styles.place}`} title="Where you are">
-        <span>{place.mine ? '⛏️' : '🏝️'}</span>
-        <b>{place.title}</b>
-        {place.sub && <span class={styles.placeSub}>· {place.sub}</span>}
-      </div>
-      {eg.chip && !eg.banner && <div class={endStyles.chip} title="The volcano erupts every 20 minutes. The Crater Depths open for 3 minutes.">🌋 {eg.chip}</div>}
-      {tip && <TipLine text={tip.text} step={tip.step} total={tip.total} frac={tip.frac} onHide={() => onHideTips?.()} />}
-      {!tip && goal && (
-        <div class={styles.goal} title="Reach this much dino power, then buy a boat ticket at the dock.">
-          <span>⛵ {goal.text}</span>
-          <div class={styles.goalBar}>
-            <div class={styles.goalFill} style={{ width: `${Math.round(goal.frac * 100)}%` }} />
+      <div class={styles.left} data-hud-zone>
+        <div class={styles.profile}>
+          <div class={styles.identity}>
+            <span class={`${styles.dot} ${styles[status]}`} title={STATUS_TEXT[status]} />
+            <strong>{name}</strong>
+            <span class={styles.online}>{playerCount} online</span>
+            <button class={styles.logout} onClick={onLogout} title="Log out" aria-label="Log out">↪</button>
           </div>
-        </div>
-      )}
-      <button class={styles.dexBtn} onClick={() => onPanel(panel === 'dex' ? 'none' : 'dex')} title="Dino-dex (B)">
-        📖 Dino-dex <kbd>B</kbd>
-      </button>
-      <button class={combatStyles.squadBtn} onClick={() => onPanel(panel === 'squad' ? 'none' : 'squad')} title="Squad (K)">
-        🦖 Squad <kbd>K</kbd>
-      </button>
-      {showEmberButton(eg.embersEarned, eg.hasForge) && (
-        <button class={endStyles.emberBtn} onClick={() => onPanel(panel === 'embers' ? 'none' : 'embers')} title="Ember shop (H)">
-          🔥 Embers <b>{eg.embers}</b> <kbd>H</kbd>
-        </button>
-      )}
-      <div class={styles.hint}>WASD move, Space jump, drag to look. Click and hold to mine or fight. Esc: menu and controls.</div>
-      {onMenu && onMute && <HudButtons muted={!!muted} onMenu={onMenu} onMute={onMute} />}
-      <div class={styles.econ}>
-        <div class={styles.cash} id="cash-counter">
-          <span class={styles.coin}>$</span>
-          <CashCounter value={cash} />
-        </div>
-        <div class={styles.dinoRow}>
-          <div class={styles.power} title={`Dino power: +${bonus}% income. Revive and buy dinos to grow it.`}>
-            <span>⚡</span> <b>{shortNumber(power)}</b>
-            <small>+{bonus}% income</small>
-          </div>
-          {eg.income.lines.length > 0 && (
-            <div class={endStyles.income}>
-              {eg.income.text}
-              <div class={endStyles.tip}>
-                {eg.income.lines.map((l) => (
-                  <div key={l.label}>
-                    <span>{l.label}</span>
-                    <b>{l.text}</b>
-                  </div>
-                ))}
+          {status !== 'connected' && <div class={styles.connection} role="status">{STATUS_TEXT[status]}</div>}
+          <div class={combatStyles.hpBox}>
+            <div class={combatStyles.hpRow}>
+              <span aria-hidden="true">❤️</span>
+              <div class={combatStyles.hpTrack} role="meter" aria-label="Health" aria-valuemin={0} aria-valuemax={combat.maxHp} aria-valuenow={combat.hp}>
+                <div class={combatStyles.hpFill} style={{ width: `${hp * 100}%`, backgroundColor: hex(hpColor(hp)) }} />
+                <span class={combatStyles.hpNums}>{Math.ceil(combat.hp)} / {combat.maxHp}</span>
               </div>
+              <span class={`${combatStyles.badge} ${combat.pvp === 'pvp' ? combatStyles.pvp : combatStyles.safe}`}>{combat.pvp === 'pvp' ? '⚔ PvP' : '🛡 Safe'}</span>
             </div>
+            <div class={combatStyles.hpSub}>
+              <span>🦖 Squad {combat.squad.length}</span>
+              <span>⚡ {shortNumber(combat.squadPower)}</span>
+              <span>💪 ×{combat.strength.toFixed(2)}</span>
+            </div>
+          </div>
+        </div>
+        <div class={styles.place}>
+          <span>{place.mine ? '⛏️' : '🏝️'} {place.sub || place.title}</span>
+          {plot >= 0 && <b>🚩 Plot {plot + 1}</b>}
+        </div>
+        {!tip && plot < 0 && !place.mine && place.title === ISLANDS.volcano.name && <div class={styles.claim}>🚩 Claim a free plot</div>}
+        {eg.chip && !eg.banner && <div class={endStyles.chip} title="The volcano erupts every 20 minutes. The Crater Depths open for 3 minutes.">🌋 {eg.chip}</div>}
+        {tip && <TipLine text={tip.text} step={tip.step} total={tip.total} frac={tip.frac} onHide={() => onHideTips?.()} />}
+        {!tip && goal && (
+          <div class={styles.goal} title="Reach this much dino power, then buy a boat ticket at the dock.">
+            <span>⛵ {goal.text}</span>
+            <div class={styles.goalBar}>
+              <div class={styles.goalFill} style={{ width: `${Math.round(goal.frac * 100)}%` }} />
+            </div>
+          </div>
+        )}
+        <div class={styles.nav}>
+          <button class={styles.dexBtn} onClick={() => onPanel(panel === 'dex' ? 'none' : 'dex')} title="Dino-dex (B)">
+            📖 Dino-dex <kbd>B</kbd>
+          </button>
+          <button onClick={() => onPanel(panel === 'squad' ? 'none' : 'squad')} title="Squad (K)">
+            🦖 Squad <kbd>K</kbd>
+          </button>
+          {showEmberButton(eg.embersEarned, eg.hasForge) && (
+            <button class={endStyles.emberBtn} onClick={() => onPanel(panel === 'embers' ? 'none' : 'embers')} title="Ember shop (H)">
+              🔥 Embers <b>{eg.embers}</b> <kbd>H</kbd>
+            </button>
           )}
-          <div class={styles.dust} title="Bone dust: craft missing fossil pieces at your Fossil Lab.">
-            🦴 <b>{shortNumber(boneDust)}</b>
-          </div>
         </div>
-        <div class={combatStyles.hpBox} title="Your health. Squad power makes you tougher.">
-          <div class={combatStyles.hpRow}>
-            <span>❤️</span>
-            <div class={combatStyles.hpTrack}>
-              <div class={combatStyles.hpFill} style={{ width: `${Math.max(0, Math.min(100, (combat.hp / Math.max(1, combat.maxHp)) * 100))}%`, background: hex(hpColor(combat.hp / Math.max(1, combat.maxHp))) }} />
+      </div>
+      {onMenu && onMute && <HudButtons muted={!!muted} onMenu={onMenu} onMute={onMute} />}
+      <div class={styles.econ} data-hud-zone>
+        <div class={styles.wallet}>
+          <div class={styles.cash} id="cash-counter">
+            <span class={styles.coin}>$</span>
+            <CashCounter value={cash} />
+          </div>
+          <div class={styles.dinoRow}>
+            <div class={styles.power} title={`Dino power: +${bonus}% income. Revive and buy dinos to grow it.`}>
+              <span>⚡</span> <b>{shortNumber(power)}</b>
+              <small>+{bonus}%</small>
             </div>
-            <span class={combatStyles.hpNums}>
-              {Math.ceil(combat.hp)} / {combat.maxHp}
-            </span>
-            <span class={`${combatStyles.badge} ${combat.pvp === 'pvp' ? combatStyles.pvp : combatStyles.safe}`}>{combat.pvp === 'pvp' ? '⚔ PvP' : '🛡 Safe'}</span>
-          </div>
-          <div class={combatStyles.hpSub}>
-            <span>⚡ Squad {shortNumber(combat.squadPower)}</span>
-            <span>💪 x{combat.strength.toFixed(2)}</span>
-            <span>🦖 {combat.squad.length} in squad</span>
+            {eg.income.lines.length > 0 && (
+              <div class={endStyles.income} tabIndex={0}>
+                {eg.income.text}
+                <div class={endStyles.tip}>
+                  {eg.income.lines.map((l) => (
+                    <div key={l.label}>
+                      <span>{l.label}</span>
+                      <b>{l.text}</b>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div class={styles.dust} title="Bone dust: craft missing fossil pieces at your Fossil Lab.">
+              🦴 <b>{shortNumber(boneDust)}</b>
+            </div>
           </div>
         </div>
-        <div class={`${styles.pack} ${carriedTotal(carried) >= capacity ? styles.packFull : ''}`}>
-          <span>🎒 {carriedTotal(carried)} / {capacity}</span>
+        <div class={`${styles.pack} ${packed >= capacity ? styles.packFull : ''}`}>
+          <strong>🎒 {packed} / {capacity}</strong>
           {ORE_IDS.filter((id) => (carried[id] ?? 0) > 0).map((id) => (
-            <span key={id} class={styles.chip} style={{ background: hex(ORES[id].color) }}>
+            <span key={id} class={styles.chip}>
+              <i style={{ background: hex(ORES[id].color) }} />
               {carried[id]} {ORES[id].name}
             </span>
           ))}
         </div>
-        {discoveryProgress(mined).map((d) => (
-          <div key={d.ore} class={styles.discover}>
-            <span>{ORES[d.ore].name} {d.have}/25</span>
-            <div class={styles.bar}>
-              <div class={styles.barFill} style={{ width: `${(d.have / 25) * 100}%`, background: hex(ORES[d.ore].color) }} />
+        {discoveries.length > 0 && (
+          <div class={styles.progress}>
+            {discoveries.map((d) => (
+              <div key={d.ore} class={styles.discover}>
+                <span>{ORES[d.ore].name} {d.have}/{DISCOVER_COUNT}</span>
+                <div class={styles.bar}>
+                  <div class={styles.barFill} style={{ width: `${(d.have / DISCOVER_COUNT) * 100}%`, background: hex(ORES[d.ore].color) }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {eg.banner && (
+          <div class={`${endStyles.eruptBanner} ${eg.banner.tone === 'open' ? endStyles.eruptOpen : ''}`}>{eg.banner.text}</div>
+        )}
+        {combat.boss && (
+          <div class={combatStyles.boss}>
+            <div class={combatStyles.bossName}>☠ {combat.boss.name}</div>
+            <div class={combatStyles.bossTrack}>
+              <div class={combatStyles.bossFill} style={{ width: `${Math.max(0, Math.min(100, (combat.boss.hp / Math.max(1, combat.boss.maxHp)) * 100))}%` }} />
             </div>
           </div>
-        ))}
+        )}
       </div>
       {banner && (
         <div key={banner.id} class={dinoStyles.banner} style={{ '--rar': `#${banner.color.toString(16).padStart(6, '0')}` }}>
           {banner.text}
         </div>
       )}
+      {panel !== 'none' && <div class={styles.shade} onClick={() => onPanel('none')} />}
       {panel === 'lab' && <LabPanel dinos={dinos} fossils={fossils} boneDust={boneDust} onRevive={onRevive} onCraft={onCraft} onClose={() => onPanel('none')} />}
       {panel === 'squad' && <SquadPanel dinos={dinos} squad={combat.squad} inMine={combat.inMine} ride={rideInfo} onSave={onSaveSquad} onClose={() => onPanel('none')} />}
       {panel === 'travel' && <TravelPanel cards={travel} onSail={onSail} onClose={() => onPanel('none')} />}
@@ -281,16 +298,8 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
       <WeaponBar weapons={weapons} onEquip={onEquip} onBomb={onBomb} />
       {combat.pvp === 'pvp' && <div class={combatStyles.edge} />}
       {combat.vignette > 0.01 && <div class={combatStyles.vignette} style={{ opacity: combat.vignette }} />}
-      {combat.boss && (
-        <div class={combatStyles.boss}>
-          <div class={combatStyles.bossName}>☠ {combat.boss.name}</div>
-          <div class={combatStyles.bossTrack}>
-            <div class={combatStyles.bossFill} style={{ width: `${Math.max(0, Math.min(100, (combat.boss.hp / Math.max(1, combat.boss.maxHp)) * 100))}%` }} />
-          </div>
-        </div>
-      )}
       {combat.ko && <KoOverlay by={combat.ko.by} until={combat.ko.until} />}
-      <div class={styles.toasts}>
+      <div class={styles.toasts} aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} class={`${styles.toast} ${t.error ? styles.toastError : ''}`}>
             {t.text}

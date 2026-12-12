@@ -4,10 +4,17 @@
 .slot:active { transform: translateY(2px) scale(0.97, 0.94); box-shadow: 0 1px 0 rgba(0,0,0,0.4); }
 .on { border-color: #ffd23f; background: linear-gradient(#5a3a1a, #3a2416); box-shadow: 0 4px 0 rgba(0,0,0,0.4), 0 0 18px #ffb13a99; animation: slotGlow 1.6s ease-in-out infinite; }
 @keyframes slotGlow { 50% { box-shadow: 0 4px 0 rgba(0,0,0,0.4), 0 0 26px #ffb13acc; } }
-.locked { filter: grayscale(0.85); opacity: 0.62; }
+.slot { width: 76px; height: 66px; border-width: 2px; }
+.slot:not(.on) { background: var(--glass); box-shadow: var(--lift); border-color: var(--edge); }
+.slot.locked { color: #ded3d0; background: #2e2434eb; }
+.locked .icon { filter: grayscale(1); opacity: .65; }
+@media (max-width: 400px) {
+  .bar { gap: 5px; }
+  .gap { display: none; }
+}
 .locked:hover { transform: none; border-color: rgba(255,255,255,0.18); }
 .icon { font-size: 30px; line-height: 1.05; margin-top: 6px; }
-.name { font-size: 11px; font-weight: 800; white-space: nowrap; }
+.name { font-size: 11px; line-height: 1.2; font-weight: 800; white-space: nowrap; }
 .key { position: absolute; left: 5px; top: 3px; font: inherit; font-size: 11px; font-weight: 900; background: #ffffff26; border-radius: 6px; padding: 0 6px; }
 .lock { position: absolute; right: 4px; top: 2px; font-size: 13px; }
 .count { position: absolute; right: 5px; top: 1px; text-shadow: 0 1px 0 #000a; font-size: 16px; font-weight: 900; color: #ffd23f; }
