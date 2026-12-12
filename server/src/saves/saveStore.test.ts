@@ -71,6 +71,8 @@ describe('sanitizeSave squad', () => {
 
 describe('MemoryStore saves', () => {
   it('stores independent copies', async () => {
+    // load() sanitizes against today's shop day, so pin the clock to the fixture's day.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-07T12:00:00Z') });
     const s = new MemoryStore();
     expect(await s.load('a')).toBeNull();
     await s.save('a', good);
@@ -78,6 +80,7 @@ describe('MemoryStore saves', () => {
     expect(loaded).toEqual(good);
     loaded!.owned.push('x');
     expect((await s.load('a'))!.owned).toEqual(['conveyor']);
+    vi.useRealTimers();
   });
 });
 
