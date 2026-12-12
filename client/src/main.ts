@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import './ui/theme.css';
 import { render, h } from 'preact';
 import {
   InviteBook,
@@ -82,6 +83,7 @@ import {
   type PlotStateShape,
   CRATER_ORIGIN,
   CRATER_RADIUS,
+  UPGRADE_BY_ID,
   UPGRADES,
   hasGrandForge,
   speciesOfIsland,
@@ -92,6 +94,7 @@ import { Input } from './engine/input';
 import { addLights, followSun } from './engine/lights';
 import { createRenderer, handleResize, renderLimits } from './engine/renderer';
 import { loadDwarf } from './entities/dwarfModel';
+import { MenuScene } from './world/MenuScene';
 import { PlayerView } from './entities/PlayerView';
 import { AuthApiError, authApi, loadToken, saveToken } from './net/auth';
 import { backoffMs } from './net/backoff';
@@ -156,7 +159,7 @@ import {
   type Push,
   type PushPose,
 } from './logic/endgame';
-import { HoverButton } from './world/HoverButton';
+import { BUTTON_LAYER, HoverButton } from './world/HoverButton';
 import { FENCE_HALF } from './world/borders';
 import {
   canSwing,
@@ -303,6 +306,7 @@ function applySettings(): void {
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
   }
+  lod.density = q.density;
   fx.density = q.density;
   eruptionFx.density = q.density;
   moments.density = q.density;
@@ -634,8 +638,14 @@ function syncEndgameHud(now: number): void {
 }
 /** Buying: a ring and a dust puff where the new machine lands (the machine itself scales in with an overshoot). */
 function buyFx(view: PlotView, id: string): void {
-  const bp = view.stations.buttonWorld(id, _v) ?? _v.set(myPos.x, 0, myPos.z);
-  moments.ring(bp.x, 0.15, bp.z, 0xffd23f, 2.2, 0.5);
+  const def = UPGRADE_BY_ID.get(id);
+  if (!def || myRegion !== 'volcano') return;
+  // Remote purchases have no local button. The slot survives the patch that removes it.
+  const bp = view.stations.slotWorld(def.slot, 0, _v);
+  const color = def.dropperOre ? ORES[def.dropperOre].color : 0xffd23f;
+  moments.ring(bp.x, 0.15, bp.z, color, 2.2, 0.5);
+  moments.flash(bp.x, 1.3, bp.z, 0xffc05c, 3.6, 0.42);
+  fx.burst(bp.x, 0.65, bp.z, 0xffec99, 11, 2.6, 0.13, 0.82);
   moments.dust(bp.x, 0.4, bp.z, true);
 }
 /** The finish of a revive (or a gift): flash, shock rings, confetti in the rarity colour, the dino hops. */
@@ -2438,6 +2448,7 @@ const vel = { x: 0, z: 0 };
 const pose: Pose = { x: 0, y: 0, z: 0, rotY: 0 };
 let last = performance.now();
 let menuYaw = 0;
+let menuScene: MenuScene | null = null;
 
 const perfMeter = new PerfMeter();
 function frame(): void {
@@ -2445,6 +2456,13 @@ function frame(): void {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
 
+  const portrait = !net && !showcase && screen.kind !== 'hidden' && innerWidth > 800;
+  if (portrait) camera.layers.disable(BUTTON_LAYER);
+  else camera.layers.enable(BUTTON_LAYER);
+  if (!portrait && menuScene) {
+    menuScene.dispose();
+    menuScene = null;
+  }
   if (net && meView) {
     followCam.orbit(input.consumeYaw(), input.consumePitch());
     followCam.zoom(input.consumeZoom());
@@ -2501,6 +2519,9 @@ function frame(): void {
   } else {
     if (showcase) {
       showcase.update(dt, now / 1000, camera);
+    } else if (portrait) {
+      menuScene ??= new MenuScene(scene);
+      menuScene.update(camera, dt, now / 1000);
     } else {
       // Menu backdrop: slow orbit around the island.
       menuYaw += dt * 0.08;
@@ -2559,13 +2580,13 @@ function frame(): void {
   rockField.update(dt, camera);
   fx.update(dt);
   moments.update(dt);
-  for (let i = 0; i < plotViews.length; i++) {
+  if (vis.plots) for (let i = 0; i < plotViews.length; i++) {
     const v = plotViews[i]!;
     v.update(dt, time, camera);
     v.dinos.update(dt, time, camera.position, ownerLocal(i));
   }
   tickShiny(time);
-  dinoShop.update(dt, time, camera);
+  if (vis.shop) dinoShop.update(dt, time, camera);
   boneFx.update(dt);
   interactor.active = !!(net && meView) && panel === 'none' && !myKo && gameMenu === null;
   const hovered = interactor.update(net && meView ? myPos : null);

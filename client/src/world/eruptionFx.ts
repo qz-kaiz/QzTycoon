@@ -7,10 +7,10 @@ import { glowTexture } from './mine';
 const CRATER_TOP = { x: 0, y: 17.2, z: 0 };
 const SMOKE = 30;
 const FOUNTAIN = 70;
-const DROPS = 18;
 const SCORCH = 26;
 const SCORCH_S = 7;
 const GRAVITY = 16;
+const UP = new THREE.Vector3(0, 1, 0);
 
 interface Flight {
   drop: LavaDrop;
@@ -143,7 +143,7 @@ export class EruptionFx {
       this.smokeLife[i]! += dt * (0.05 + lv * 0.08);
       if (this.smokeLife[i]! >= 1) this.smokeLife[i]! -= 1;
       const k = this.smokeLife[i]!;
-      const on = i / SMOKE < 0.2 + lv * 0.8;
+      const on = ((i * 7) % SMOKE) / SMOKE < (0.2 + lv * 0.8) * this.density;
       sp.visible = on;
       if (!on) continue;
       const y = CRATER_TOP.y + k * (14 + lv * 18);
@@ -166,7 +166,7 @@ export class EruptionFx {
     let live = 0;
     for (let i = 0; i < FOUNTAIN; i++) {
       if (this.fLife[i]! <= 0) {
-        if (open && Math.random() < dt * 30) {
+        if (open && i < FOUNTAIN * this.density && Math.random() < dt * 30) {
           const a = Math.random() * Math.PI * 2;
           const sp = 1 + Math.random() * 5;
           this.fp[i * 3] = CRATER_TOP.x;
@@ -185,13 +185,22 @@ export class EruptionFx {
       this.fp[i * 3 + 2]! += this.fv[i * 3 + 2]! * dt;
       if (this.fp[i * 3 + 1]! < CRATER_TOP.y - 1) this.fLife[i] = 0;
       if (this.fLife[i]! <= 0) continue;
-      const sz = 0.9 + (this.fLife[i]! % 0.5);
-      this.m.compose(this.p.set(this.fp[i * 3]!, this.fp[i * 3 + 1]!, this.fp[i * 3 + 2]!), this.q.identity(), this.s.setScalar(sz));
+      // Stretch hot jets along their arc, cool to red and taper at the tips.
+      const rise = this.fv[i * 3 + 1]!;
+      const sz = (0.62 + (i % 5) * 0.15) * Math.min(1, this.fLife[i]! * 3);
+      this.q.setFromAxisAngle(UP, i + time * 1.7);
+      this.s.set(sz, sz * (1 + Math.abs(rise) * 0.12), sz);
+      this.m.compose(this.p.fromArray(this.fp, i * 3), this.q, this.s);
+      this.fountain.setColorAt(live, this.col.setHex(0xff4925).lerp(this.coreMat.color, Math.max(0, rise / 26)));
       this.fountain.setMatrixAt(live++, this.m);
     }
     this.fountain.count = live;
-    this.fountain.instanceMatrix.needsUpdate = true;
-    this.fountainMat.color.setHex(0xff7a1a).lerp(this.coreMat.color, 0.5 + Math.sin(time * 14) * 0.2);
+    this.fountain.visible = live > 0;
+    if (live) {
+      this.fountain.instanceMatrix.needsUpdate = true;
+      this.fountain.instanceColor!.needsUpdate = true;
+      this.fountainMat.color.setScalar(1.65 + Math.sin(time * 14) * 0.25);
+    }
 
     // Lava rain.
     if (cycle !== this.lastCycle) {

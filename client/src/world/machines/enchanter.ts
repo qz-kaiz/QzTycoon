@@ -24,7 +24,9 @@ export function buildEnchanter(): MachineModel {
   ring2.position.y = 1.75;
   g.add(ring2);
   // A spellbook and a candle crystal.
-  g.add(block(0.8, 0.14, 0.6, mat(0x6a3a8a), -1.0, 1.78, 0.5, 0.05)).rotation.y = 0.3;
+  const book = block(0.8, 0.14, 0.6, mat(0x6a3a8a), -1.0, 1.78, 0.5, 0.05);
+  book.rotation.y = 0.3;
+  g.add(book);
   g.add(block(0.3, 0.55, 0.3, mat(0xb07bff, 0.9), 1.2, 2.0, -0.6, 0.1));
   // Floating runes.
   const runes: THREE.Mesh[] = [];

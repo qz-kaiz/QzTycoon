@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { VOLCANO_RADIUS } from '@qztycoon/shared';
+import { glowTexture } from './decor';
 import { PALETTE } from './palette';
 
 const HEIGHT = 17;
@@ -18,16 +19,6 @@ function streamAngle(k: number, h: number): number {
   return STREAMS[k]! + 0.3 * Math.sin(h * 5 + k * 1.7);
 }
 
-function isLava(angle: number, h: number): boolean {
-  if (h > 0.95) return true; // crater lip glows
-  for (let k = 0; k < STREAMS.length; k++) {
-    if (h < STREAM_END[k]!) continue;
-    let d = Math.abs(angle - streamAngle(k, h)) % (Math.PI * 2);
-    if (d > Math.PI) d = Math.PI * 2 - d;
-    if (d < 0.07 + 0.1 * h) return true;
-  }
-  return false;
-}
 /** Height where each stream stops (alternating long and short). */
 const STREAM_END = [0.0, 0.18, 0.04, 0.24];
 
@@ -42,75 +33,79 @@ export interface Volcano {
 export function createVolcano(): Volcano {
   const group = new THREE.Group();
 
-  // Cone with jittered vertices; faces are then sorted into rock and lava.
-  const cone = new THREE.CylinderGeometry(TOP_RADIUS, VOLCANO_RADIUS, HEIGHT, 30, 10, true);
-  const pos = cone.attributes.position as THREE.BufferAttribute;
+  // A single watertight shell, including the streams. Each vertex carries its
+  // signed angular offsets from the four channels. Interpolate before taking
+  // abs() so even narrow veins stay continuous across the faceted rock.
+  const cone = new THREE.CylinderGeometry(TOP_RADIUS, VOLCANO_RADIUS, HEIGHT, 48, 18, true);
+  const pos = cone.getAttribute('position');
   const v = new THREE.Vector3();
+  const color = new THREE.Color();
+  const rock = new THREE.Color(PALETTE.volcanoRock);
+  const light = new THREE.Color(PALETTE.volcanoRockLight);
+  const colors = new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3);
+  const channels = new THREE.BufferAttribute(new Float32Array(pos.count * 4), 4);
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
     const h = (v.y + HEIGHT / 2) / HEIGHT;
+    const a = Math.atan2(v.z, v.x);
+    const n = hash3(v.x, v.y, v.z);
     if (h > 0.001 && h < 0.999) {
-      const k = 1 + (hash3(v.x, v.y, v.z) - 0.5) * 0.16;
-      v.x *= k;
-      v.z *= k;
-      v.y += (hash3(v.z, v.x, v.y) - 0.5) * 0.7;
+      const scale = 1 + (n - 0.5) * 0.1 + 0.025 * Math.sin(9 * a);
+      v.x *= scale;
+      v.z *= scale;
+      v.y += (hash3(v.z, v.x, v.y) - 0.5) * 0.45;
     }
     pos.setXYZ(i, v.x, v.y, v.z);
-  }
-  const flat = cone.toNonIndexed();
-  cone.dispose();
-  const fp = flat.attributes.position as THREE.BufferAttribute;
-  const rock: number[] = [];
-  const rockColors: number[] = [];
-  const lava: number[] = [];
-  const c1 = new THREE.Color(PALETTE.volcanoRock);
-  const c2 = new THREE.Color(PALETTE.volcanoRockLight);
-  const tmp = new THREE.Color();
-  for (let f = 0; f < fp.count; f += 3) {
-    let cx = 0;
-    let cy = 0;
-    let cz = 0;
-    for (let k = 0; k < 3; k++) {
-      cx += fp.getX(f + k) / 3;
-      cy += fp.getY(f + k) / 3;
-      cz += fp.getZ(f + k) / 3;
-    }
-    const h = (cy + HEIGHT / 2) / HEIGHT;
-    const angle = (Math.atan2(cz, cx) + Math.PI * 2) % (Math.PI * 2);
-    const target = isLava(angle, h) ? lava : rock;
-    for (let k = 0; k < 3; k++) target.push(fp.getX(f + k), fp.getY(f + k), fp.getZ(f + k));
-    if (target === rock) {
-      tmp.copy(c1).lerp(c2, hash3(cx, cy, cz) * 0.8 + h * 0.2);
-      for (let k = 0; k < 3; k++) rockColors.push(tmp.r, tmp.g, tmp.b);
+    color.copy(rock).lerp(light, n * 0.64 + 0.14 * h);
+    colors.setXYZ(i, color.r, color.g, color.b);
+    for (let k = 0; k < 4; k++) {
+      // Sine is continuous at the seam. Keep the opposite side of the cone
+      // out of each channel using the closest stream to this angular sector.
+      const d = a - streamAngle(k, h);
+      channels.setComponent(i, k, Math.sin(d));
     }
   }
-  flat.dispose();
-
-  const rockGeo = new THREE.BufferGeometry();
-  rockGeo.setAttribute('position', new THREE.Float32BufferAttribute(rock, 3));
-  rockGeo.setAttribute('color', new THREE.Float32BufferAttribute(rockColors, 3));
-  rockGeo.computeVertexNormals();
-  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
-  const rockMesh = new THREE.Mesh(rockGeo, rockMat);
-  rockMesh.castShadow = true;
-  rockMesh.receiveShadow = true;
-
-  const lavaGeo = new THREE.BufferGeometry();
-  lavaGeo.setAttribute('position', new THREE.Float32BufferAttribute(lava, 3));
-  lavaGeo.computeVertexNormals();
-  const lavaMat = new THREE.MeshStandardMaterial({
-    color: PALETTE.lavaDeep,
-    emissive: PALETTE.lavaDeep,
-    emissiveIntensity: 1.0,
-    flatShading: true,
-    roughness: 0.6,
-  });
-  const lavaMesh = new THREE.Mesh(lavaGeo, lavaMat);
-
-  const cone3 = new THREE.Group();
-  cone3.add(rockMesh, lavaMesh);
-  cone3.position.y = HEIGHT / 2;
-  group.add(cone3);
+  cone.setAttribute('color', colors);
+  cone.setAttribute('channels', channels);
+  const clock = { value: 0 };
+  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.94 });
+  rockMat.onBeforeCompile = (shader) => {
+    shader.uniforms.flowTime = clock;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec4 channels;
+        varying vec4 vChannels;
+        varying vec3 vCone;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vChannels = channels;
+        vCone = vec3(normalize(position.xz), uv.y);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec4 vChannels;
+        varying vec3 vCone;
+        uniform float flowTime;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float h = vCone.z;
+        vec4 facing = vCone.x * vec4(${STREAMS.map(Math.cos).join(',')})
+                    + vCone.y * vec4(${STREAMS.map(Math.sin).join(',')});
+        vec4 ends = vec4(${STREAM_END.map(n => n.toFixed(2)).join(',')});
+        vec4 dist = abs(vChannels) + max(ends - h, 0.0) * 1.7 + step(facing, vec4(0.45));
+        // Thin, branching cracks split away from the main lava streams.
+        vec4 spur = abs(vChannels - 0.13 - 0.16 * sin(h * 17.0)) * 3.7
+                  + step(facing, vec4(0.5)) + 3.0 * max(ends + 0.09 - h, 0.0);
+        dist = min(dist, spur);
+        float d = min(min(dist.x, dist.y), min(dist.z, dist.w));
+        float vein = min(d / (0.072 + h * 0.086), (1.0 - h) * 21.0);
+        float flow = 0.5 + 0.5 * sin(h * 54.0 + flowTime * 4.2 + vein * 2.8);
+        float heat = 1.0 - smoothstep(0.64, 1.07, vein);
+        vec3 molten = mix(vec3(1.8, 0.095, 0.003), vec3(3.1, 0.88, 0.08),
+                          (1.0 - smoothstep(0.0, 0.78, vein)) * (0.48 + 0.52 * flow));
+        totalEmissiveRadiance += heat * molten + vec3(0.44, 0.04, 0.002) * (1.0 - smoothstep(0.6, 1.85, vein));`);
+  };
+  const rockMesh = new THREE.Mesh(cone, rockMat);
+  rockMesh.position.y = HEIGHT / 2;
+  rockMesh.castShadow = rockMesh.receiveShadow = true;
+  group.add(rockMesh);
 
   // Crater: inner wall and a glowing lava pool.
   const wall = new THREE.Mesh(
@@ -128,6 +123,14 @@ export function createVolcano(): Volcano {
   const glow = new THREE.PointLight(PALETTE.lava, 80, 45, 1.6);
   glow.position.set(0, HEIGHT + 2, 0);
   group.add(glow);
+
+  // Additive light around the lip without a full-screen bloom pass.
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTexture(), color: 0xff671a, blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  halo.position.y = HEIGHT + 0.7;
+  halo.scale.set(16, 10, 1);
+  group.add(halo);
 
   // Small lava pools where the long streams reach the base.
   const pools: THREE.Mesh[] = [];
@@ -186,10 +189,11 @@ export function createVolcano(): Volcano {
 
   return {
     group,
-    colliders: [rockMesh, lavaMesh],
+    colliders: [rockMesh],
     update(time) {
       const pulse = Math.sin(time * 1.6) * 0.5 + 0.5;
-      lavaMat.emissiveIntensity = 0.85 + pulse * 0.4;
+      clock.value = time;
+      halo.material.opacity = 0.55 + pulse * 0.26;
       poolMat.emissiveIntensity = 1.0 + pulse * 0.4;
       glow.intensity = 70 + pulse * 25;
       crystalMat.emissiveIntensity = 0.7 + Math.sin(time * 2.3) * 0.25;

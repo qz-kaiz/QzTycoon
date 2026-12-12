@@ -16,7 +16,15 @@ function beltMaterial(): THREE.MeshStandardMaterial {
     const g = c.getContext('2d')!;
     g.fillStyle = '#3b3a42';
     g.fillRect(0, 0, 64, 32);
-    g.fillStyle = '#55535e';
+    g.fillStyle = '#282334';
+    g.fillRect(0, 0, 2, 32);
+    g.fillRect(32, 0, 2, 32);
+    g.fillStyle = '#918698';
+    for (const y of [2, 28]) {
+      g.fillRect(6, y, 3, 2);
+      g.fillRect(38, y, 3, 2);
+    }
+    g.fillStyle = '#e7af63';
     g.beginPath();
     g.moveTo(8, 4);
     g.lineTo(32, 16);
@@ -73,7 +81,13 @@ export function buildConveyor(slotX: number, slotZ: number): MachineModel {
     seg.add(block(len, 0.24, 0.16, frame, 0, BELT_Y - 0.1, BELT_WIDTH / 2 + 0.06, 0.04));
     seg.add(block(len, 0.24, 0.16, frame, 0, BELT_Y - 0.1, -BELT_WIDTH / 2 - 0.06, 0.04));
     for (let t = 0.5; t < len; t += 3) {
-      for (const s of [-1, 1]) seg.add(block(0.18, BELT_Y - 0.1, 0.18, leg, t - len / 2, (BELT_Y - 0.1) / 2, s * (BELT_WIDTH / 2 + 0.06), 0.03));
+      for (const s of [-1, 1]) {
+        const x = t - len / 2;
+        const z = s * (BELT_WIDTH / 2 + 0.06);
+        seg.add(block(0.2, BELT_Y - 0.1, 0.2, leg, x, (BELT_Y - 0.1) / 2, z, 0.03));
+        seg.add(block(0.32, 0.28, 0.22, mat(C.copper), x, BELT_Y - 0.1, z, 0.04));
+        seg.add(block(0.1, 0.1, 0.26, mat(C.gold), x, BELT_Y - 0.1, z, 0));
+      }
     }
     g.add(seg);
   }

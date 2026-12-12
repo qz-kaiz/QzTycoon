@@ -33,7 +33,7 @@ export function createSky(scene: THREE.Object3D, colors: SkyColors = { top: PALE
         float h = vDir.y;
         vec3 c = mix(horizon, top, smoothstep(0.0, 0.55, h));
         // Below the horizon, fade into the fog color so the sea's edge disappears.
-        c = mix(c, fogColor, smoothstep(0.05, -0.08, h));
+        c = mix(c, fogColor, 1.0 - smoothstep(-0.08, 0.05, h));
         gl_FragColor = vec4(c, 1.0);
         #include <colorspace_fragment>
       }`,

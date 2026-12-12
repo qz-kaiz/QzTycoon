@@ -58,7 +58,10 @@ export class DinoShop {
     this.buildStall();
     // The stall never moves: merge it into a few meshes (the dinos and buttons are added later and stay live).
     const baked = bakeStatic(this.group, isFlaggedStatic);
-    if (baked) this.group.add(baked.group);
+    if (baked) {
+      this.group.add(baked.group);
+      this.owned.push(baked);
+    }
   }
 
   private buildStall(): void {
@@ -72,6 +75,7 @@ export class DinoShop {
     for (let i = 0; i < 9; i++) g.add(block(0.08, 5.0, 0.34, dark, -4.4 + i * 1.1, 2.7, -2.7, 0.02));
     // Posts and counter.
     for (const x of [-5, 5]) {
+      for (const y of [0.5, 4.36]) g.add(block(0.48, 0.22, 0.48, mat(0xeaad59), x, y, 2.5, 0.04));
       g.add(block(0.34, 5.0, 0.34, dark, x, 2.5, 2.5, 0.06));
       g.add(block(0.34, 6.0, 0.34, dark, x, 3.0, -2.6, 0.06));
     }
@@ -92,18 +96,18 @@ export class DinoShop {
     }
     for (let i = 0; i < 10; i++) g.add(block(1.06, 0.34, 0.1, mat(AWNING[i % 2]!), -4.77 + i * 1.06, 4.78, 2.75, 0.03));
     // Sign above the awning's front.
-    const signMat = new THREE.MeshStandardMaterial({ map: this.signTex, roughness: 0.8 });
+    const signMat = new THREE.MeshBasicMaterial({ map: this.signTex, toneMapped: false });
     this.owned.push(signMat);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.5, 0.2), [mat(C.woodDark), mat(C.woodDark), mat(C.woodDark), mat(C.woodDark), signMat, mat(C.woodDark)]);
+    g.add(block(5.65, 1.72, 0.26, dark, 0, 7, -2.5, 0.08));
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 1.5), signMat);
     this.owned.push(sign.geometry);
-    sign.position.set(0, 7.0, -2.45);
-    sign.castShadow = true;
+    sign.position.set(0, 7, -2.35);
     g.add(sign);
     g.add(cyl(0.06, 0.06, 1.3, dark, -2.2, 6.3, -2.45, 6), cyl(0.06, 0.06, 1.3, dark, 2.2, 6.3, -2.45, 6));
     // Bunting along the front of the awning.
     const colors = [0xff9f43, 0x3bceac, 0xffd23f, 0xee4266, 0x7a4aa8];
     for (let i = 0; i < 12; i++) {
-      const f = block(0.4, 0.5, 0.05, mat(colors[i % colors.length]!), -4.4 + i * 0.8, 4.5, 2.8, 0.02);
+      const f = block(0.34, 0.34, 0.05, mat(colors[i % colors.length]!), -4.4 + i * 0.8, 4.89, 2.84, 0.02);
       f.rotation.z = Math.PI / 4;
       g.add(f);
     }
@@ -112,6 +116,8 @@ export class DinoShop {
     for (let i = 0; i < 4; i++) {
       const x = (i - 1.5) * SPACING;
       g.add(cyl(0.95, 1.1, 0.42, mat(0xcdbfa8), x, 0.38, 0.9, 12));
+      g.add(cyl(1.07, 1.12, 0.12, dark, x, 0.24, 0.9, 12));
+      g.add(cyl(0.99, 0.99, 0.09, mat(0xffd178), x, 0.55, 0.9, 12));
       g.add(cyl(0.8, 0.8, 0.08, mat(pedColors[i]!, 0.15), x, 0.62, 0.9, 12));
     }
   }
@@ -152,7 +158,7 @@ export class DinoShop {
       const rig = new DinoRig(def, 1);
       const size = speciesSize(def);
       const natural = size.length * DINO_WORLD_SCALE * def.scale;
-      const fit = Math.min(1, FIT_LENGTH / natural);
+      const fit = Math.min(1.45, FIT_LENGTH / natural);
       const holder = new THREE.Group();
       holder.position.set((i - 1.5) * SPACING, 0.66, 0.9);
       rig.root.scale.setScalar(fit);
@@ -189,8 +195,10 @@ export class DinoShop {
     const refusal = this.state(def);
     const owned = copies > 0 ? ` You own it (level ${copies}).` : '';
     return {
-      title: `${def.name}  ${formatCash(price)}`,
-      body: `"${def.meaning}" · ${r.name} · +${power.toLocaleString('en-US')} power. ${def.funFact}${owned}`,
+      title: def.name,
+      price: formatCash(price),
+      body: `“${def.meaning}” · ${def.funFact}${owned}`,
+      effect: `${r.name} · +${power.toLocaleString('en-US')} power`,
       action:
         refusal === null
           ? copies > 0
@@ -201,7 +209,7 @@ export class DinoShop {
             : refusal === 'max_level'
               ? 'Max level already'
               : refusal === 'too_poor'
-                ? `Not enough cash (${formatCash(price)})`
+                ? `Need ${formatCash(price - this.ctx.cash())} more`
                 : 'Not in the shop today',
       state: refusal === null ? 'ready' : 'locked',
     };
@@ -216,8 +224,8 @@ export class DinoShop {
       s.rig.lod(lodD2(this.group.position.x + (i - 1.5) * SPACING, this.group.position.z), lod.dinoDist);
       s.rig.pose(_pose);
       const refusal = this.state(s.def);
-      s.button.setState(refusal === null ? 'ready' : 'locked', formatCash(shopPrice(s.def.id)));
-      s.button.update(dt, time, camera, 3.5);
+      s.button.setState(refusal === null ? 'ready' : 'locked');
+      s.button.update(dt, time, camera, 3.24);
     }
   }
 

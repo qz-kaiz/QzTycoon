@@ -12,6 +12,8 @@ export type ButtonState = 'ready' | 'locked';
 export interface ButtonInfo {
   title: string;
   body: string;
+  price?: string;
+  effect?: string;
   /** Shown as the call to action ("Click or E to claim") or the reason it's locked. */
   action: string;
   state: ButtonState;
@@ -35,6 +37,8 @@ export interface HoverButtonOptions {
   anchor?: THREE.Object3D;
 }
 
+/** Keep interaction markers out of the title screen's camera. */
+export const BUTTON_LAYER = 1;
 const RADIUS = 0.95;
 const READY_RIM = new THREE.Color(PALETTE.gold);
 const DANGER_RIM = new THREE.Color(0xff3a4a);
@@ -54,8 +58,9 @@ export class HoverButton {
   hovered = false;
   private readonly coin = new THREE.Group();
   private readonly rimMat: THREE.MeshStandardMaterial;
-  private readonly faceMat: THREE.MeshStandardMaterial;
+  private readonly faceMat: THREE.MeshBasicMaterial;
   private readonly faceTex: THREE.CanvasTexture;
+  private readonly beam: THREE.Mesh;
   private readonly beamMat: THREE.MeshBasicMaterial;
   private readonly phase = Math.random() * Math.PI * 2;
   private lift = 0;
@@ -74,20 +79,24 @@ export class HoverButton {
     // Cylinder cap UVs are a quarter-turn off once the coin is stood up; turn the art upright.
     this.faceTex.center.set(0.5, 0.5);
     this.faceTex.rotation = Math.PI / 2;
-    this.faceMat = new THREE.MeshStandardMaterial({ map: this.faceTex, roughness: 0.5, emissive: 0xffffff, emissiveMap: this.faceTex, emissiveIntensity: opts.toneDown ? 0.08 : 0.25 });
+    this.faceMat = new THREE.MeshBasicMaterial({ map: this.faceTex, toneMapped: false });
     this.drawFace();
 
     const body = new THREE.Mesh(new THREE.CylinderGeometry(RADIUS, RADIUS, 0.32, 36), [this.rimMat, this.faceMat, this.faceMat]);
     body.rotation.x = Math.PI / 2; // caps face ±Z; the root turns to face the camera
     const rim = new THREE.Mesh(new THREE.TorusGeometry(RADIUS, 0.1, 8, 36), this.rimMat);
-    body.castShadow = true;
+    // The coin always faces the viewer. Omit the back cap and the shadow pass.
+    body.geometry.setDrawRange(0, 36 * 9);
+    body.layers.set(BUTTON_LAYER);
+    rim.layers.set(BUTTON_LAYER);
     this.coin.add(body, rim);
     this.root.add(this.coin);
 
     // Faint light beam down to the ground so buttons are easy to spot from afar.
     this.beamMat = new THREE.MeshBasicMaterial({ color: PALETTE.gold, transparent: true, opacity: 0.18, depthWrite: false });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.25, 1, 8, 1, true), this.beamMat);
+    const beam = this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.25, 1, 8, 1, true), this.beamMat);
     beam.name = 'beam';
+    beam.layers.set(BUTTON_LAYER);
     this.root.add(beam);
 
     this.hitTarget = new THREE.Mesh(new THREE.SphereGeometry(RADIUS * 1.35 * (opts.size ?? 1), 10, 8), new THREE.MeshBasicMaterial({ visible: false }));
@@ -149,7 +158,13 @@ export class HoverButton {
       sx *= 1 + 0.25 * k;
       sy *= 1 - 0.35 * k;
     }
-    const sz = this.opts.size ?? 1;
+    const wp = this.root.getWorldPosition(_v);
+    // In a tight tunnel a closed portal can pass between the camera and dwarf.
+    // Limit the artwork's projected size without moving its anchor or hit target.
+    const near = this.state === 'locked' && !this.hovered
+      ? THREE.MathUtils.clamp(camera.position.distanceTo(wp) / 12, 0.25, 1)
+      : 1;
+    const sz = (this.opts.size ?? 1) * near;
     this.coin.scale.set(sx * sz, sy * sz, this.scale * sz);
     let shake = 0;
     if (this.shakeT > 0) {
@@ -159,7 +174,6 @@ export class HoverButton {
     this.coin.position.x = shake;
 
     // Turn to face the camera around Y.
-    const wp = this.root.getWorldPosition(_v);
     const parentYaw = this.root.parent ? this.root.parent.getWorldQuaternion(_q) : null;
     const yaw = Math.atan2(camera.position.x - wp.x, camera.position.z - wp.z);
     this.root.rotation.y = yaw - (parentYaw ? _e.setFromQuaternion(parentYaw, 'YXZ').y : 0);
@@ -173,7 +187,7 @@ export class HoverButton {
       this.rimMat.emissiveIntensity = Math.max(this.rimMat.emissiveIntensity, k * 1.4);
     }
     // Beam from the ground (local y = -y) to the coin.
-    const beam = this.root.getObjectByName('beam')!;
+    const beam = this.beam;
     beam.scale.set(1, Math.max(0.01, y - 0.9), 1);
     beam.position.y = -(y - 0.9) / 2 - 0.9;
     this.beamMat.opacity = this.state === 'ready' ? 0.18 : 0.06;
@@ -181,27 +195,32 @@ export class HoverButton {
 
   private drawFace(): void {
     const c = this.faceTex.image as HTMLCanvasElement;
-    c.width = c.height = 256;
+    c.width = c.height = 384;
     const g = c.getContext('2d')!;
+    g.scale(1.5, 1.5);
     const ready = this.state === 'ready';
     g.fillStyle = ready ? (this.opts.danger ? '#d92b3a' : '#ff8a2a') : '#6f6f6f';
     g.fillRect(0, 0, 256, 256);
-    g.fillStyle = ready ? (this.opts.danger ? '#ff6b78' : '#ffb15e') : '#8a8a8a';
+    const face = g.createLinearGradient(0, 14, 0, 232);
+    face.addColorStop(0, ready ? (this.opts.danger ? '#ffa0a4' : '#ffed93') : '#dfd5cf');
+    face.addColorStop(1, ready ? (this.opts.danger ? '#df2e46' : '#ff9924') : '#76687d');
+    g.fillStyle = face;
     g.beginPath();
     g.arc(128, 128, 112, 0, Math.PI * 2);
     g.fill();
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    if (!ready && this.opts.keepIconWhenLocked) g.globalAlpha = 0.55;
+    if (!ready && this.opts.keepIconWhenLocked) g.globalAlpha = 0.8;
     g.font = '96px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
     g.fillText(ready || this.opts.keepIconWhenLocked ? this.opts.icon : '🔒', 128, 104);
     g.globalAlpha = 1;
-    g.font = '900 44px system-ui, sans-serif';
-    g.lineWidth = 8;
-    g.strokeStyle = ready ? (this.opts.danger ? '#5a0f18' : '#8a3b12') : '#3d3d3d';
-    g.strokeText(this.label, 128, 190);
-    g.fillStyle = '#fff';
-    g.fillText(this.label, 128, 190);
+    g.fillStyle = ready ? (this.opts.danger ? '#661b32' : '#78350f') : '#3a3046';
+    g.beginPath();
+    g.roundRect(26, 150, 204, 64, 30);
+    g.fill();
+    g.font = '900 46px "Trebuchet MS", system-ui, sans-serif';
+    g.fillStyle = '#fff9ea';
+    g.fillText(this.label, 128, 185, 178);
     this.faceTex.needsUpdate = true;
   }
 
@@ -211,6 +230,7 @@ export class HoverButton {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh) mesh.geometry.dispose();
     });
+    (this.hitTarget.material as THREE.Material).dispose();
     this.rimMat.dispose();
     this.faceMat.dispose();
     this.faceTex.dispose();

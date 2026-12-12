@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PLOT_BUTTON_HEIGHT, PLOT_SIZE, plotLayout, type PlotStateShape } from '@qztycoon/shared';
 import { HoverButton, type ButtonInfo } from './HoverButton';
+import { block, mat, cyl, C } from './blocks';
 import { PALETTE } from './palette';
 import { PlotDinos } from './PlotDinos';
 import { Barn } from './Barn';
@@ -8,7 +9,7 @@ import { PlotStations, type StationsContext } from './PlotStations';
 import type { Fx } from './Fx';
 import { createBorders, type Borders } from './borders';
 import { bakeStatic, isFlaggedStatic, type Baked } from './bake';
-import { lod } from '../logic/lod';
+import { isFar, lod } from '../logic/lod';
 
 /** Distance (blocks) beyond which a plot's animated machine parts are neither updated nor drawn. Set from the quality setting. */
 export const plotLod = { liveDist: 80 };
@@ -49,6 +50,7 @@ export class PlotView {
   private baked: Baked | null = null;
   private bakedKey = -1;
   private wantKey = -1;
+  private far = false;
   private firstBake = true;
   private bakeWait = 0;
   private localVersion = 0;
@@ -112,8 +114,10 @@ export class PlotView {
 
     // Corner pillars topped with glowing lava lanterns.
     const pillarGeo = track(new THREE.BoxGeometry(0.8, 1.6, 0.8));
-    const capGeo = track(new THREE.BoxGeometry(0.55, 0.55, 0.55));
     this.lanternMat = track(new THREE.MeshStandardMaterial({ color: PALETTE.lavaHot, emissive: PALETTE.lava, emissiveIntensity: 1.6 }));
+    const caps = track(new THREE.InstancedMesh(track(new THREE.OctahedronGeometry(0.47)), this.lanternMat, 4));
+    let corner = 0;
+    this.group.add(caps);
     for (const [x, z] of [
       [-HALF, -HALF],
       [HALF, -HALF],
@@ -123,10 +127,15 @@ export class PlotView {
       const pillar = new THREE.Mesh(pillarGeo, curbMat);
       pillar.position.set(x, 0.8, z);
       pillar.castShadow = true;
-      const cap = new THREE.Mesh(capGeo, this.lanternMat);
-      cap.position.set(x, 1.85, z);
-      cap.rotation.y = Math.PI / 4;
-      this.group.add(pillar, cap);
+      caps.setMatrixAt(corner++, m.makeScale(0.85, 1.28, 0.85).setPosition(x, 2.03, z));
+      this.group.add(pillar,
+        block(1.04, 0.32, 1.04, mat(C.stoneDark), x, 0.2, z),
+        block(0.98, 0.18, 0.98, mat(C.copper), x, 1.53, z),
+        cyl(0.25, 0.64, 0.32, mat(0x453044), x, 2.58, z, 6),
+        cyl(0.06, 0.19, 0.22, mat(C.gold), x, 2.84, z, 6));
+      for (const side of [-1, 1]) {
+        this.group.add(block(0.1, 0.94, 0.1, mat(C.ironDark), x + 0.36 * side, 2, z + 0.36 * side, 0));
+      }
     }
 
     // Name sign beside the entrance, facing the volcano.
@@ -143,11 +152,20 @@ export class PlotView {
     this.signTex = track(new THREE.CanvasTexture(document.createElement('canvas')));
     this.signTex.colorSpace = THREE.SRGBColorSpace;
     const signFace = track(new THREE.MeshStandardMaterial({ map: this.signTex, roughness: 0.8 }));
-    const board = new THREE.Mesh(track(new THREE.BoxGeometry(2.8, 1.25, 0.14)), [woodMat, woodMat, woodMat, woodMat, woodMat, signFace]);
-    // Box face 5 is -Z: the side facing the volcano.
+    const board = new THREE.Mesh(track(new THREE.BoxGeometry(2.8, 1.25, 0.14)), woodMat);
+    const lettering = new THREE.Mesh(track(new THREE.PlaneGeometry(2.8, 1.25)), signFace);
+    lettering.position.set(signX, 1.75, -HALF - 0.675);
+    lettering.rotation.y = Math.PI;
+    this.group.add(lettering);
     board.position.set(signX, 1.75, -HALF - 0.6);
     board.castShadow = true;
     this.group.add(board);
+    // Brass fittings and a terracotta rain hood frame the painted sign.
+    this.group.add(block(3.18, 0.21, 0.52, mat(C.brick), signX, 2.48, -HALF - 0.6));
+    for (const side of [-1, 1]) {
+      this.group.add(block(0.36, 0.56, 0.36, mat(C.stoneDark), signX + 1.1 * side, 0.28, -HALF - 0.6));
+      this.group.add(block(0.12, 0.12, 0.24, mat(C.gold), signX + 1.27 * side, 1.76, -HALF - 0.6));
+    }
 
     // Banner pole on the other side of the entrance; the flag shows the owner's color.
     const poleX = gap / 2 + 1.2;
@@ -157,6 +175,11 @@ export class PlotView {
     const knob = new THREE.Mesh(track(new THREE.SphereGeometry(0.17, 10, 8)), this.lanternMat);
     knob.position.set(poleX, 4.65, -HALF - 0.4);
     this.group.add(pole, knob);
+    for (const side of [-1, 1]) {
+      const marker = block(0.16, 0.04, 1.3, this.trimMat, side * 0.5, 0.15, -HALF + 0.58, 0);
+      marker.rotation.y = -side * 0.88;
+      this.group.add(marker);
+    }
     const flagGeo = track(new THREE.BoxGeometry(1.8, 1.1, 0.06, 6, 1, 1));
     flagGeo.translate(0.9, 0, 0); // hinge at the pole
     this.flagMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, flatShading: true }));
@@ -211,8 +234,13 @@ export class PlotView {
   }
 
   setState(s: PlotStateShape): void {
+    // Production patches touch the vault and furnace regularly. Only ownership changes
+    // affect the sign, trim or barn. Station changes carry their own structure version.
+    const prev = this.state;
     this.state = { ...s };
-    this.redraw();
+    if (prev.ownerId !== s.ownerId || prev.ownerColor !== s.ownerColor ||
+        prev.ownerName !== s.ownerName || prev.reserved !== s.reserved) this.redraw();
+    this.bordersOn = !!s.ownerName && Array.from(s.owned ?? []).includes('borders');
     this.stations.setState(s);
   }
 
@@ -240,8 +268,6 @@ export class PlotView {
     this.trimMat.emissive.setHex(owned ? this.state.ownerColor : 0x000000);
     this.trimMat.emissiveIntensity = owned ? 0.35 : 0;
     this.drawSign();
-    this.bordersOn = !!this.state.ownerName && Array.from(this.state.owned ?? []).includes('borders');
-    this.borders.group.visible = this.bordersOn;
     this.borders.setColor(this.state.ownerColor || 0x6cc8ff);
   }
 
@@ -289,7 +315,8 @@ export class PlotView {
     this.ghost.rotation.y = flutter;
     this.updateLod(dt, camera);
     this.stations.update(dt, time, camera);
-    this.barn.update(dt, time, camera);
+    this.barn.button.root.visible = this.barn.group.visible && (!this.far || this.ctx.myPlot() === this.index);
+    if (this.barn.button.root.visible) this.barn.update(dt, time, camera);
     if (this.borders.group.visible) this.borders.update(time, this.ctx.myPlot() === this.index);
     this.lanternMat.emissiveIntensity = 1.4 + Math.sin(time * 2 + this.index) * 0.3;
   }
@@ -298,8 +325,7 @@ export class PlotView {
   private updateLod(dt: number, camera: THREE.Camera): void {
     this.group.getWorldPosition(_wp);
     const d2 = (camera.position.x - _wp.x) ** 2 + (camera.position.z - _wp.z) ** 2;
-    const far = lod.enabled && d2 > plotLod.liveDist * plotLod.liveDist;
-    let baking = false;
+    this.far = isFar(this.far, d2, plotLod.liveDist);
     const key = this.stations.structureVersion * 4096 + this.localVersion;
     if (key !== this.wantKey) {
       this.wantKey = key;
@@ -321,7 +347,6 @@ export class PlotView {
       const now = performance.now();
       if (this.bakeWait <= 0 && this.stations.settled && now - lastBakeAt > 25) {
         lastBakeAt = now;
-        baking = true;
         this.stations.setFar(false); // far machines are hidden: show them for the merge
         this.firstBake = false;
         this.staticSet.clear();
@@ -331,9 +356,9 @@ export class PlotView {
         this.bakedKey = this.wantKey;
       }
     }
-    this.stations.setFar(far);
-    this.borders.group.visible = this.bordersOn && !far;
-    void baking;
+    // Keep the original model on screen until its replacement is ready.
+    this.stations.setFar(this.far && !!this.baked);
+    this.borders.group.visible = this.bordersOn && !this.far;
   }
 
   /** Dev hook: how many meshes are baked and how many baked meshes replace them. */

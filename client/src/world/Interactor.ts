@@ -15,6 +15,9 @@ export class Interactor {
   private readonly buttons = new Set<HoverButton>();
   private readonly ray = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
+  private readonly targets: THREE.Mesh[] = [];
+  private readonly hits: THREE.Intersection[] = [];
+  private readonly wp = new THREE.Vector3();
   private pointerInside = false;
   private down: { x: number; y: number; t: number } | null = null;
   private clickQueued = false;
@@ -39,10 +42,14 @@ export class Interactor {
 
   add(b: HoverButton): void {
     this.buttons.add(b);
+    this.byTarget.set(b.hitTarget, b);
   }
+
+  private readonly byTarget = new Map<THREE.Object3D, HoverButton>();
 
   remove(b: HoverButton): void {
     this.buttons.delete(b);
+    this.byTarget.delete(b.hitTarget);
     if (this.hovered === b) this.setHovered(null, false);
   }
 
@@ -56,8 +63,8 @@ export class Interactor {
       this.clickQueued = this.useQueued = false;
       return null;
     }
-    const candidates: HoverButton[] = [];
-    const wp = new THREE.Vector3();
+    const { targets, hits, wp } = this;
+    targets.length = hits.length = 0;
     let nearest: HoverButton | null = null;
     let nearestDist = Infinity;
     for (const b of this.buttons) {
@@ -65,7 +72,7 @@ export class Interactor {
       b.anchor.getWorldPosition(wp);
       const d = Math.hypot(wp.x - player.x, wp.z - player.z);
       if (d > BUTTON_RANGE) continue;
-      candidates.push(b);
+      targets.push(b.hitTarget);
       if (d < nearestDist) {
         nearestDist = d;
         nearest = b;
@@ -74,14 +81,11 @@ export class Interactor {
 
     let next: HoverButton | null = null;
     let byPointer = false;
-    if (this.pointerInside && candidates.length > 0) {
+    if (this.pointerInside && targets.length > 0) {
       this.ray.setFromCamera(this.ndc, this.camera);
-      const hit = this.ray.intersectObjects(
-        candidates.map((b) => b.hitTarget),
-        false,
-      )[0];
+      const hit = this.ray.intersectObjects(targets, false, hits)[0];
       if (hit) {
-        next = candidates.find((b) => b.hitTarget === hit.object) ?? null;
+        next = this.byTarget.get(hit.object) ?? null;
         byPointer = !!next;
       }
     }
@@ -94,12 +98,13 @@ export class Interactor {
   }
 
   private setHovered(b: HoverButton | null, byPointer: boolean): void {
+    if (b === this.hovered && byPointer === this.hoveredByPointer) return;
     this.hoveredByPointer = byPointer;
+    this.canvas.style.cursor = b && byPointer ? 'pointer' : '';
     if (b === this.hovered) return;
     this.hovered?.setHovered(false);
     this.hovered = b;
     b?.setHovered(true);
-    this.canvas.style.cursor = b && byPointer ? 'pointer' : '';
   }
 
   private onMove = (e: PointerEvent) => {

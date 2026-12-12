@@ -8,6 +8,7 @@ import {
   WORLD_RADIUS,
   isOnPlot,
 } from '@qztycoon/shared';
+import { Inst, Tracker, createMotes, rng } from './decor';
 import { PALETTE } from './palette';
 import { createSky } from './sky';
 import { createVolcano } from './volcano';
@@ -18,18 +19,6 @@ export interface Island {
   /** Meshes the camera may not pass through. */
   colliders: THREE.Object3D[];
   update(time: number, camera: THREE.Camera): void;
-}
-
-/** Small deterministic PRNG so the island looks the same for everyone. */
-function rng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 function nearAnyPlot(x: number, z: number, pad = 1.5): boolean {
@@ -214,6 +203,29 @@ export function createIsland(scene: THREE.Scene): Island {
   rocks.receiveShadow = true;
   root.add(rocks);
 
+  // Succulent rosettes in the basalt. Leaf and flower colours share one batch.
+  const tracker = new Tracker();
+  const plants = new Inst(new THREE.OctahedronGeometry(1), new THREE.MeshStandardMaterial({
+    flatShading: true, roughness: 0.82,
+  }), 720, root, tracker);
+  for (let i = 0; i < 120; i++) {
+    const a = rand() * Math.PI * 2;
+    const d = VOLCANO_RADIUS + 3 + rand() * (WORLD_RADIUS - VOLCANO_RADIUS - 2);
+    const x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (nearAnyPlot(x, z) || Math.abs(d - SPAWN_RADIUS) < 1.5) continue;
+    const r = 0.35 + rand() * 0.5;
+    for (let j = 0; j < 5; j++) {
+      const yaw = a + j * Math.PI * 0.4;
+      plants.add(x + Math.sin(yaw) * r * 0.46, r * 0.34, z + Math.cos(yaw) * r * 0.46,
+        r * 0.24, r * 0.74, r * 0.22, yaw, j % 2 ? 0x83b655 : 0x3c926d, 0.95);
+    }
+    plants.add(x, r * 0.67, z, r * 0.25, r * 0.5, r * 0.25, a, i % 2 ? 0xffb436 : 0xff7555);
+  }
+  plants.done();
+  const sparks = createMotes(tracker, root, {
+    count: 110, radius: 21, color: 0xffab48, size: 0.44, minY: 0.5, maxY: 9, seed: 314, blink: true,
+  });
+
   // ---- Volcano
   const volcano = createVolcano();
   root.add(volcano.group);
@@ -224,6 +236,7 @@ export function createIsland(scene: THREE.Scene): Island {
     update(time, camera) {
       updateSky(camera);
       volcano.update(time);
+      sparks.update(time);
       foamMat.opacity = 0.45 + Math.sin(time * 1.2) * 0.2;
       foam.scale.setScalar(1 + Math.sin(time * 1.2) * 0.006);
     },
