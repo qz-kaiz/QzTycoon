@@ -44,7 +44,7 @@ export function EmberPanel({ embers, embersEarned, emberItems, found, hat, onBuy
               <div class={styles.cardDesc}>{c.def.description}</div>
               <div class={styles.cardEffect}>{c.def.kind === 'hat' ? `Hat · ${c.def.price} Embers` : c.def.effect}</div>
               <button class={styles.buy} disabled={!c.canBuy} onClick={() => onBuy(c.def.id)}>
-                {c.state === 'owned' ? '✓ Owned' : c.label}
+                {c.state === 'owned' ? '✓ Owned' : c.canBuy ? c.label : `🔥 ${c.def.price} · ${c.label}`}
               </button>
             </div>
           ))}

@@ -22,7 +22,7 @@ import { MAX_INGOTS, describeCarried, carriedTotal, ingotPileCount, pileOre, pil
 import { boxGeo, C, mat, toGhost } from './blocks';
 import { probeStatic } from './bake';
 import { HoverButton, type ButtonInfo } from './HoverButton';
-import { BELT_LENGTH, BELT_Y, beltPointAt, beltStartFor } from './machines/belt';
+import { BELT_LENGTH, BELT_SPEED, BELT_Y, beltPointAt, beltStartFor } from './machines/belt';
 import { buildModelFor, slotModelId } from './machines/registry';
 import type { MachineModel } from './machines/types';
 import { buildVault } from './machines/vault';
@@ -90,12 +90,13 @@ const POP_S = 0.35;
 interface SlotEntry {
   id: string;
   model: MachineModel;
-  pop: { t: number; children: THREE.Object3D[]; delay: number[] } | null;
+  pop: { t: number; base: THREE.Vector3[]; children: THREE.Object3D[]; delay: number[] } | null;
 }
 
 interface UpgradeButton {
   def: UpgradeDef;
   button: HoverButton;
+  holder: THREE.Group;
   ghost: MachineModel | null;
   ghostOn: boolean;
 }
@@ -432,8 +433,9 @@ export class PlotStations {
       if (animate) {
         const children = model.group.children.slice();
         const base = children.map((c) => c.scale.clone());
-        void base;
-        entry.pop = { t: 0, children, delay: children.map((c, i) => (c.position.y * 0.05 + i * 0.012) % 0.5) };
+        // Build from the ground up. Keep pieces on the same course close together.
+        const delay = children.map((c, i) => Math.min(0.48, Math.max(0, c.position.y) * 0.064) + (i % 4) * 0.019);
+        entry.pop = { t: 0, base, children, delay };
         for (const c of children) c.scale.setScalar(0.001);
       }
       if (this.far) model.group.visible = false;
@@ -451,6 +453,7 @@ export class PlotStations {
       this.pile.setColorAt(i, this.col.setHex(ORES[pileOre(this.vaultValue, i)].color));
     }
     this.pile.count = n;
+    this.pile.computeBoundingSphere();
     this.pile.instanceMatrix.needsUpdate = true;
     if (this.pile.instanceColor) this.pile.instanceColor.needsUpdate = true;
     this.pileShown = n;
@@ -507,6 +510,7 @@ export class PlotStations {
     for (const [id, ub] of this.upgradeBtns) {
       if (wantIds.has(id)) continue;
       this.ctx.removeButton(ub.button);
+      ub.holder.removeFromParent();
       ub.button.dispose();
       if (ub.ghost) {
         ub.ghost.group.removeFromParent();
@@ -519,6 +523,7 @@ export class PlotStations {
       const slot = PLOT_SLOTS[def.slot]!;
       const ub: UpgradeButton = {
         def,
+        holder: new THREE.Group(),
         ghost: null,
         ghostOn: false,
         button: new HoverButton({
@@ -530,7 +535,7 @@ export class PlotStations {
           size: BUTTON_SIZE,
         }),
       };
-      const holder = new THREE.Group();
+      const { holder } = ub;
       holder.position.set(slot.x, 0, slot.z);
       holder.add(ub.button.root);
       this.group.add(holder);
@@ -558,8 +563,10 @@ export class PlotStations {
     const st = this.ctx.stats();
     const view = upgradeButtonView(def, buyRefusal(def.id, this.owned, st.mined, st.cash, this.islands), st.mined);
     return {
-      title: `${def.name}  ${formatCash(def.price)}`,
-      body: `${def.description} (${def.effect})`,
+      title: def.name,
+      price: formatCash(def.price),
+      body: def.description,
+      effect: def.effect,
       action: view.action,
       state: view.state,
     };
@@ -576,12 +583,14 @@ export class PlotStations {
   setFar(far: boolean): void {
     if (far === this.far) return;
     this.far = far;
+    this.pile.visible = this.blocks.visible = !far;
     for (const e of this.slots.values()) e.model.group.visible = !far;
   }
 
   update(dt: number, time: number, camera: THREE.Camera): void {
     if (!this.claimed) return;
     const mine = this.ctx.isMine();
+    if (this.far && !mine && !this.stealBtn.root.visible) return;
     for (const [slot, e] of this.slots) {
       if (this.far) continue;
       e.model.update?.(dt, time);
@@ -593,16 +602,18 @@ export class PlotStations {
         for (let i = 0; i < p.children.length; i++) {
           const k = Math.min(1, Math.max(0, (p.t - p.delay[i]!) / POP_S));
           if (k < 1) done = false;
-          const s = k <= 0 ? 0.001 : 1 + 2.2 * Math.pow(k - 1, 3) + 1.4 * Math.pow(k - 1, 2);
-          p.children[i]!.scale.setScalar(Math.max(0.001, s));
+          const rise = Math.max(0.001, 1 + 2.6 * (k - 1) ** 3 + 1.6 * (k - 1) ** 2);
+          const width = Math.max(0.001, 1 - (1 - k) ** 4);
+          const base = p.base[i]!;
+          p.children[i]!.scale.set(base.x * width, base.y * rise, base.z * width);
         }
         if (done) {
-          for (const c of p.children) c.scale.setScalar(1);
+          for (let i = 0; i < p.children.length; i++) p.children[i]!.scale.copy(p.base[i]!);
           e.pop = null;
         }
       }
     }
-    this.updateBlocks(dt);
+    if (!this.far) this.updateBlocks(dt);
     if (this.stealBtn.root.visible) {
       this.stealBtn.setState(this.vaultValue >= 1 && this.ctx.canSteal() ? 'ready' : 'locked');
       this.stealBtn.update(dt, time, camera, 3.2);
@@ -665,7 +676,7 @@ export class PlotStations {
       this.blocks.count = 0;
       return;
     }
-    const speed = 2.4;
+    const speed = BELT_SPEED;
     for (let i = 0; i < this.blockCount; i++) {
       this.blockS[i]! += speed * dt;
       if (this.blockS[i]! >= BELT_LENGTH) {
@@ -695,6 +706,7 @@ export class PlotStations {
     }
     for (const ub of this.upgradeBtns.values()) {
       this.ctx.removeButton(ub.button);
+      ub.holder.removeFromParent();
       ub.button.dispose();
       ub.ghost?.dispose?.();
     }

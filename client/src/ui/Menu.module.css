@@ -1,11 +1,26 @@
-.overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: auto; background: radial-gradient(ellipse at center, rgba(40, 20, 10, 0.15), rgba(30, 14, 8, 0.6)); }
-.column { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(92vw, 380px); }
-.title { margin: 0; font-size: 56px; font-weight: 900; letter-spacing: 1px; color: #fff4e0; text-shadow: 0 4px 0 #8a3b12, 0 8px 18px rgba(0, 0, 0, 0.45); }
-.title span { color: #ff8a2a; }
-.card { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 18px; background: #2b2024f2; border: 3px solid #ffffff22; border-radius: 22px; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.35); color: #fff; }
+.overlay {
+  position: absolute; inset: 0; overflow-y: auto; pointer-events: auto; display: flex;
+  background: linear-gradient(90deg, #1a0e26bb, #27133538 67%, transparent), linear-gradient(transparent 72%, #20112488);
+}
+.column { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(91vw, 400px); padding: 24px 0 36px; margin: auto 0 auto clamp(26px, 9vw, 180px); }
+.title { margin: 0; font: 1000 clamp(40px, 11.5vw, 62px)/1.05 system-ui, sans-serif; letter-spacing: -3px; color: #fff7d9; -webkit-text-stroke: 7px #3b1e25; paint-order: stroke fill; text-shadow: 0 5px #9c4b22, 0 9px #3b1e25, 0 13px 18px #1f10276b; }
+.title span { color: #ffbb41; }
+.card { width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 21px; background: var(--panel); border: 3px solid var(--rim); border-radius: 26px; box-shadow: var(--panel-shadow); color: var(--cream); animation: enter .32s var(--ease); }
+@keyframes enter { from { opacity: 0; translate: 0 10px; } }
+@media (max-width: 800px) {
+  .overlay { background: #180d2666; }
+  .column { margin: auto; }
+}
+@media (max-height: 680px) {
+  .card { padding: 14px; gap: 7px; }
+  .column { padding: 10px 0 14px; gap: 8px; }
+  .column .title { font-size: 40px; }
+  .column .tagline { margin-top: 3px; font-size: 14px; }
+  .card .field input { font-size: 16px; padding: 7px 10px; }
+}
 .tabs { display: flex; gap: 6px; background: #00000040; border-radius: 14px; padding: 4px; }
 .tab, .tabOn { flex: 1; border: 0; border-radius: 11px; padding: 9px 4px; font: inherit; font-weight: 800; cursor: pointer; color: #fff; background: transparent; opacity: 0.7; }
-.tabOn { background: #ff7a1a; opacity: 1; box-shadow: 0 3px 0 #a64608; }
+.tabOn { background: var(--honey); color: var(--button-ink); opacity: 1; box-shadow: 0 3px 0 #a64608; }
 .field { display: flex; flex-direction: column; gap: 4px; font-weight: 700; font-size: 14px; }
 .field input { font: inherit; font-size: 17px; padding: 10px 12px; border-radius: 12px; border: 3px solid #ffffff22; background: #1a1316; color: #fff; outline: none; }
 .field input:focus { border-color: #ff9a3c; }
@@ -17,7 +32,7 @@
 .strengthBar { flex: 1; height: 8px; border-radius: 4px; background: #ffffff1c; overflow: hidden; }
 .strengthBar div { height: 100%; transition: width 0.2s, background 0.2s; }
 .error { background: #ee426633; border: 2px solid #ee4266aa; border-radius: 12px; padding: 8px 10px; font-weight: 700; font-size: 14px; }
-.primary { font: inherit; font-size: 20px; font-weight: 900; color: #fff; background: #ff7a1a; border: 0; border-radius: 16px; padding: 12px; cursor: pointer; box-shadow: 0 5px 0 #a64608; transition: transform 0.08s, box-shadow 0.08s; }
+.primary { font: inherit; font-size: 20px; font-weight: 900; color: var(--button-ink); background: var(--honey); border: 2px solid #ffe2a0; border-radius: 16px; padding: 12px; cursor: pointer; box-shadow: 0 5px 0 #a64608; transition: transform 0.08s, box-shadow 0.08s; }
 .primary:active:not(:disabled) { transform: translateY(4px) scale(0.98); box-shadow: 0 1px 0 #a64608; }
 .primary:disabled { opacity: 0.5; cursor: default; }
 .link { font: inherit; font-weight: 700; background: none; border: 0; color: #f3d9c4; cursor: pointer; text-decoration: underline; opacity: 0.8; }
@@ -25,6 +40,6 @@
 .welcome { margin: 0; font-size: 20px; text-align: center; }
 .centered { margin: 0; text-align: center; font-weight: 700; }
 
-.tagline { margin: -8px 0 4px; font-size: 17px; font-weight: 800; color: #ffe2b0; text-shadow: 0 2px 0 #0007; text-align: center; }
+.tagline { margin: 0 0 4px; font-size: 17px; font-weight: 800; color: #fff3d3; text-shadow: 0 2px 3px #251022, 0 0 10px #251022; text-align: center; }
 .title { animation: titleIn 0.5s cubic-bezier(0.3, 1.6, 0.5, 1); }
 @keyframes titleIn { from { transform: translateY(-14px) scale(0.92); opacity: 0; } }

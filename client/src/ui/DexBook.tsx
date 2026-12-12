@@ -23,12 +23,18 @@ export interface DexBookProps {
 export function DexBook({ dinos, fossils, found: everOwned = [], ride, onClose }: DexBookProps) {
   const [rarity, setRarity] = useState<Rarity | 'all'>('all');
   const [selected, setSelected] = useState<string | null>(null);
-  const groups = useMemo(() => groupDex(dinos, fossils, rarity, everOwned), [dinos, fossils, rarity, everOwned]);
-  const total = groups.reduce((s, g) => s + g.entries.length, 0);
+  const [foundOnly, setFoundOnly] = useState(false);
   const all = useMemo(() => groupDex(dinos, fossils, 'all', everOwned), [dinos, fossils, everOwned]);
   const found = all.reduce((s, g) => s + g.found, 0);
   const count = all.reduce((s, g) => s + g.entries.length, 0);
-  const sel = useMemo(() => all.flatMap((g) => g.entries).find((e) => e.def.id === selected) ?? null, [all, selected]);
+  const groups = useMemo(() => all.map((g) => ({
+    ...g,
+    entries: g.entries.filter((e) => (!foundOnly || e.found) && (rarity === 'all' || e.def.rarity === rarity)),
+  })), [all, foundOnly, rarity]);
+  const sel = useMemo(() => {
+    const entries = groups.flatMap((g) => g.entries);
+    return entries.find((e) => e.def.id === selected) ?? entries.find((e) => e.found) ?? entries[0];
+  }, [groups, selected]);
   return (
     <div class={`${styles.panel} ${styles.book}`} role="dialog" aria-label="Dino-dex">
       <div class={styles.head}>
@@ -47,12 +53,13 @@ export function DexBook({ dinos, fossils, found: everOwned = [], ride, onClose }
         </button>
       </div>
       <div class={styles.filters}>
-        <button class={rarity === 'all' ? styles.chipOn : styles.chip} onClick={() => setRarity('all')}>
+        <button aria-pressed={rarity === 'all'} class={rarity === 'all' ? styles.chipOn : styles.chip} onClick={() => setRarity('all')}>
           All
         </button>
         {RARITIES.map((r) => (
           <button
             key={r}
+            aria-pressed={rarity === r}
             class={rarity === r ? styles.chipOn : styles.chip}
             style={rarity === r ? { background: hex(RARITY_INFO[r].color) } : { borderColor: hex(RARITY_INFO[r].color) }}
             onClick={() => setRarity(r)}
@@ -60,10 +67,13 @@ export function DexBook({ dinos, fossils, found: everOwned = [], ride, onClose }
             {RARITY_INFO[r].name}
           </button>
         ))}
+        <button class={foundOnly ? styles.chipOn : styles.chip} aria-pressed={foundOnly} onClick={() => setFoundOnly(!foundOnly)}>
+          {foundOnly ? '✓ ' : ''}Found only
+        </button>
       </div>
       <div class={styles.bookBody}>
         <div class={`${styles.scroll} ${styles.dexList}`}>
-          {total === 0 && <p class={styles.empty}>Nothing in this rarity.</p>}
+          {!sel && <p class={styles.empty}>No matches. Try a different filter.</p>}
           {groups.map(
             (g) =>
               g.entries.length > 0 && (
@@ -74,14 +84,14 @@ export function DexBook({ dinos, fossils, found: everOwned = [], ride, onClose }
                   <RewardLine island={g.island} found={everOwned} />
                   <div class={styles.grid}>
                     {g.entries.map((e) => (
-                      <DexCell key={e.def.id} e={e} on={selected === e.def.id} onSelect={() => setSelected(e.def.id)} />
+                      <DexCell key={e.def.id} e={e} on={sel?.def.id === e.def.id} onSelect={() => setSelected(e.def.id)} />
                     ))}
                   </div>
                 </section>
               ),
           )}
         </div>
-        <Detail entry={sel} ride={ride} />
+        {sel && <Detail key={sel.def.id} entry={sel} ride={ride} />}
       </div>
     </div>
   );
@@ -104,7 +114,7 @@ function RewardLine({ island, found }: { island: (typeof ISLAND_IDS)[number]; fo
 function DexCell({ e, on, onSelect }: { e: DexEntry; on: boolean; onSelect(): void }) {
   const info = RARITY_INFO[e.def.rarity];
   return (
-    <button class={`${styles.cell} ${on ? styles.cellOn : ''} ${e.found ? '' : styles.cellDark}`} onClick={onSelect} style={e.found ? { borderColor: hex(info.color) } : undefined}>
+    <button aria-pressed={on} class={`${styles.cell} ${on ? styles.cellOn : ''} ${e.found ? '' : styles.cellDark}`} onClick={onSelect} style={e.found ? { borderColor: hex(info.color) } : undefined}>
       <DinoThumb def={e.def} silhouette={!e.found} size={64} />
       <span class={styles.cellName}>{e.found ? e.def.name : '???'}</span>
       {e.found && e.copies > 0 && <span class={styles.cellLvl}>Lv {e.copies}</span>}
@@ -112,8 +122,7 @@ function DexCell({ e, on, onSelect }: { e: DexEntry; on: boolean; onSelect(): vo
   );
 }
 
-function Detail({ entry, ride }: { entry: DexEntry | null; ride: RideInfo }) {
-  if (!entry) return <div class={styles.detail}><p class={styles.empty}>Pick an entry to read about it.</p></div>;
+function Detail({ entry, ride }: { entry: DexEntry; ride: RideInfo }) {
   const d: DinoDef = entry.def;
   if (!entry.found) {
     return (

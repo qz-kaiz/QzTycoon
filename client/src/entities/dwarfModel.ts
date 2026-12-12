@@ -27,7 +27,7 @@ export function loadDwarf(): Promise<DwarfTemplate> {
   return pending;
 }
 
-/** A per-player copy. The "Tunic" material is cloned so it can take the player's color. */
+/** Keep the warm orange body and sleeves. Cuffs and hem match the player's plot. */
 export function instantiateDwarf(t: DwarfTemplate, tunicColor: number): { root: THREE.Object3D; tunic: THREE.MeshStandardMaterial | null } {
   const root = cloneSkeleton(t.scene);
   let tunic: THREE.MeshStandardMaterial | null = null;
@@ -35,7 +35,7 @@ export function instantiateDwarf(t: DwarfTemplate, tunicColor: number): { root: 
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     const mat = mesh.material as THREE.MeshStandardMaterial;
-    if (mat.name === 'Tunic') {
+    if (mat.name === 'Tunic' && (mesh.name.startsWith('Cuff') || mesh.name === 'Hem')) {
       tunic ??= mat.clone();
       tunic.color.setHex(tunicColor);
       mesh.material = tunic;

@@ -110,9 +110,9 @@ export function qualityParams(q: Quality): QualityParams {
     case 'low':
       return { pixelRatioCap: 1, shadows: 'off', shadowMapSize: 1024, density: 0.35, plotLiveDist: 28, dinoDetailDist: 12, dwarfDetailDist: 20, shadowRange: 24 };
     case 'medium':
-      return { pixelRatioCap: 1.5, shadows: 'on', shadowMapSize: 2048, density: 0.7, plotLiveDist: 40, dinoDetailDist: 20, dwarfDetailDist: 30, shadowRange: 34 };
+      return { pixelRatioCap: 1.5, shadows: 'on', shadowMapSize: 1536, density: 0.7, plotLiveDist: 40, dinoDetailDist: 20, dwarfDetailDist: 30, shadowRange: 26 };
     default:
-      return { pixelRatioCap: 2, shadows: 'big', shadowMapSize: 4096, density: 1, plotLiveDist: 75, dinoDetailDist: 45, dwarfDetailDist: 55, shadowRange: 54 };
+      return { pixelRatioCap: 2, shadows: 'big', shadowMapSize: 2048, density: 1, plotLiveDist: 75, dinoDetailDist: 45, dwarfDetailDist: 55, shadowRange: 38 };
   }
 }
 

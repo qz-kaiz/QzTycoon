@@ -13,7 +13,8 @@ export function boxGeo(w: number, h: number, d: number, bevel = 0.06): THREE.Buf
   let g = geoCache.get(key);
   if (!g) {
     const r = Math.min(bevel, w / 2.2, h / 2.2, d / 2.2);
-    g = new RoundedBoxGeometry(w, h, d, 2, r);
+    // One bevel segment gives a broad highlight with 108 triangles instead of 300.
+    g = r > 0 ? new RoundedBoxGeometry(w, h, d, 1, r) : new THREE.BoxGeometry(w, h, d);
     geoCache.set(key, g);
   }
   return g;
@@ -112,6 +113,7 @@ export const C = {
 export function toGhost(root: THREE.Object3D): void {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
+    if ((o as THREE.Light).isLight) o.visible = false;
     if (m.isMesh) {
       m.material = ghostMat;
       m.castShadow = false;

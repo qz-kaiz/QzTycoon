@@ -11,6 +11,7 @@ export interface OwnerPose {
   rotY: number;
 }
 
+const poseScratch = { walk: 0, phase: 0, time: 0, look: 0, hop: 0 };
 const FOLLOW_MAX_SPEED = 13;
 const TELEPORT_DIST = 24;
 const WIGGLE_S = 0.45;
@@ -300,7 +301,12 @@ export class Squads {
         m.rig.root.rotation.y = m.heading;
         m.rig.root.rotation.x = -rear * 0.4;
         m.rig.lod(lodD2(m.x, m.z), lod.dinoDist);
-        m.rig.pose({ walk: m.walk, phase: m.phase, time: time + i, look: 0, hop });
+        poseScratch.walk = m.walk;
+        poseScratch.phase = m.phase;
+        poseScratch.time = time + i;
+        poseScratch.hop = hop;
+        poseScratch.look = m.atk || m.walk > 0.15 ? 0 : NaN;
+        m.rig.pose(poseScratch);
       }
     }
   }

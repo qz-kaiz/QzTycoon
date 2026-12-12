@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeStatic } from '../bake';
 import { block, C, cyl, mat } from '../blocks';
 import type { MachineModel } from './types';
 
@@ -23,6 +24,9 @@ export function buildWasher(): MachineModel {
     arm.add(block(0.5, 0.2, 0.55, mat(C.leather), 0, 1.4, 0, 0.04));
     wheel.add(arm);
   }
+  const paddles = bakeStatic(wheel, () => true);
+  wheel.userData.noBake = true;
+  if (paddles) wheel.add(paddles.group);
   g.add(wheel);
   // Bubbles.
   for (const [x, z] of [
@@ -36,6 +40,9 @@ export function buildWasher(): MachineModel {
     group: g,
     update(_dt, time) {
       wheel.rotation.z = -time * 1.3;
+    },
+    dispose() {
+      paddles?.dispose();
     },
   };
 }

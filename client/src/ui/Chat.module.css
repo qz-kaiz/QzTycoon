@@ -7,7 +7,13 @@
 .name { font-weight: 900; text-shadow: 0 1px 0 rgba(0, 0, 0, 0.5); }
 .form { pointer-events: auto; }
 .input { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; font-weight: 600; padding: 9px 12px; border-radius: 12px; border: 3px solid #ff9a3c; background: #1a1316f2; color: #fff; outline: none; }
-.hint { font-size: 12px; opacity: 0.65; padding-left: 4px; }
+.hint { align-self: flex-start; font-size: 12px; padding: 5px 9px; color: var(--cream); background: var(--glass); border: 1px solid var(--edge); border-radius: 10px; }
+.chat:not(.open) { width: min(375px, calc(50vw - 190px)); }
+.chat.open { z-index: 14; }
+@media (max-width: 660px) {
+  .chat { bottom: 88px; width: min(68vw, 375px); }
+  .chat:not(.open) { width: 62vw; }
+}
 .open .hint { display: none; }
 @keyframes lineIn { from { transform: translateX(-6px); opacity: 0; } }
 @keyframes fadeAway { to { opacity: 0; } }

@@ -1,3 +1,4 @@
+import { bakeStatic, isFlaggedStatic } from './bake';
 import * as THREE from 'three';
 import { ISLAND_CENTERS, PORTALS, PORTAL_BY_ID, PORTAL_RANGE, REGIONS, type PortalDef, type RegionId } from '@qztycoon/shared';
 
@@ -92,6 +93,11 @@ export function createCaveEntrance(portal: PortalDef): CaveEntrance {
   // Centre the structure so the opening sits on the portal point, pulled slightly into the slope.
   group.position.set(portal.x - Math.sin(a) * 0.3, 0, portal.z - Math.cos(a) * 0.3);
 
+  const arch = bakeStatic(group, isFlaggedStatic);
+  if (arch) {
+    group.add(arch.group);
+    disposables.push(arch);
+  }
   return {
     group,
     update(time) {

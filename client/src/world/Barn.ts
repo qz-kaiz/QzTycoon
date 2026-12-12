@@ -95,6 +95,29 @@ export class Barn {
       g.add(edge);
     }
     g.add(block(0.2, 0.14, 3.3, wood, 0, 3.06, 0, 0.04));
+    // Scalloped shingle courses follow the roof pitch. Trim both gables so the
+    // barn remains recognisable from the conveyor side of a busy plot.
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < 3; row++) {
+        const x = 0.32 + row * 0.55;
+        const shingle = block(0.76, 0.13, 3.32, mat(row % 2 ? 0x543440 : 0x693849),
+          side * x, 3.29 - x * Math.tan(slope), 0, 0.055);
+        shingle.rotation.z = -side * (slope - 0.06);
+        g.add(shingle);
+      }
+      for (const end of [-1, 1]) {
+        const verge = block(2.18, 0.17, 0.12, trim, side * 0.86, 2.57, end * 1.67, 0.04);
+        verge.rotation.z = -side * slope;
+        g.add(verge);
+      }
+      g.add(block(0.1, 0.82, 1.04, wood, side * 1.63, 1.1, 0));
+      g.add(block(0.12, 0.64, 0.88, mat(0xffac47, 0.7), side * 1.64, 1.1, 0));
+      g.add(block(0.16, 0.74, 0.09, trim, side * 1.66, 1.1, 0, 0));
+      g.add(block(0.16, 0.09, 0.97, trim, side * 1.66, 1.1, 0, 0));
+    }
+    g.add(block(0.28, 0.23, 3.55, mat(C.copper), 0, 3.21, 0));
+    g.add(block(1.4, 1.18, 0.09, wood, 0, 1.08, -1.43));
+    for (let j = -1; j <= 1; j++) g.add(block(0.34, 0.94, 0.11, mat(0xffb755, 0.52), j * 0.41, 1.08, -1.46));
     // Dino-head sign above the doors: a chunky green head with snout, eyes, teeth and back spikes.
     const sign = new THREE.Group();
     sign.add(block(1.0, 0.62, 0.5, green, 0, 0, 0, 0.1));

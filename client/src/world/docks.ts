@@ -1,3 +1,4 @@
+import { bakeStatic, isFlaggedStatic } from './bake';
 import * as THREE from 'three';
 import { DOCK_RANGE, ISLANDS, ISLAND_CENTERS, ISLAND_REGIONS, type IslandId } from '@qztycoon/shared';
 import { block, cyl, mat } from './blocks';
@@ -112,6 +113,14 @@ export function createDock(island: IslandId, ctx: DockContext): Dock {
   const mooring = block(0.07, 0.07, 3.2, rope, 2.6, DECK_Y + 0.35, 20.2, 0.02);
   mooring.rotation.y = -0.55;
   group.add(mooring);
+
+  // Bake in separate local frames so the hull still rocks and the pennant flutters.
+  boat.userData.noBake = true;
+  const deck = bakeStatic(group, isFlaggedStatic);
+  delete boat.userData.noBake;
+  const hullBake = bakeStatic(boat, (mesh) => mesh !== flag && isFlaggedStatic(mesh));
+  if (deck) group.add(tracker.track(deck).group);
+  if (hullBake) boat.add(tracker.track(hullBake).group);
 
   // Sail button.
   const here = ISLAND_REGIONS[island].surface;

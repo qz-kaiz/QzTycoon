@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lod } from '../logic/lod';
 
 /** Small deterministic PRNG so every client sees the same islands. */
 export function rng(seed: number): () => number {
@@ -46,7 +47,7 @@ export class Inst {
   ) {
     tracker.track(geo);
     this.mesh = new THREE.InstancedMesh(geo, material, cap);
-    this.mesh.frustumCulled = false;
+    // These batches are static once filled. Three can cull both camera and shadow passes.
     this.mesh.castShadow = shadow;
     this.mesh.receiveShadow = true;
     this.mesh.count = 0;
@@ -78,6 +79,7 @@ export class Inst {
   }
   done(): void {
     this.mesh.count = this.n;
+    this.mesh.computeBoundingSphere();
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
@@ -138,7 +140,9 @@ export function createMotes(tracker: Tracker, parent: THREE.Object3D, opts: { co
   return {
     points,
     update(time) {
-      for (let i = 0; i < opts.count; i++) {
+      const count = Math.round(opts.count * lod.density);
+      geo.setDrawRange(0, count);
+      for (let i = 0; i < count; i++) {
         const t = time * 0.35 + ph[i]!;
         pos[i * 3] = base[i * 3]! + Math.sin(t * 1.3) * 1.6;
         pos[i * 3 + 1] = base[i * 3 + 1]! + Math.sin(t * 0.9 + 1.7) * 0.7;

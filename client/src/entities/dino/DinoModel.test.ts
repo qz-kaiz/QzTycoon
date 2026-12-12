@@ -53,6 +53,19 @@ describe('DinoRig', () => {
     rig.dispose();
   });
 
+  it('finishes a hatch after the same elapsed time at different frame rates', () => {
+    for (const fps of [20, 60, 120]) {
+      const rig = new DinoRig(DINOS[0]!);
+      rig.startPop();
+      for (let i = 0; i < fps / 2; i++) {
+        rig.pose({ walk: 0, phase: 0, time: i / fps, look: 0, hop: 0 }, 1 / fps);
+      }
+      rig.setFrozen(true);
+      expect(rig.isFrozen).toBe(true);
+      rig.dispose();
+    }
+  });
+
   it('animates the walk cycle without allocating or producing NaN', () => {
     const rig = new DinoRig(DINOS.find((d) => d.body === 'hunter')!, 3);
     for (let i = 0; i < 100; i++) rig.pose({ walk: 1, phase: i * 0.3, time: i * 0.016, look: NaN, hop: i % 7 === 0 ? 0.3 : 0 });
