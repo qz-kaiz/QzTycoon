@@ -296,7 +296,7 @@ export class DinoRig {
     this.inner.scale.setScalar(0.001);
   }
 
-  pose(p: Pose): void {
+  pose(p: Pose, dt = 0): void {
     if (this.frozen) {
       // Only the body lift of a hop is kept; the rest of the animation is skipped while frozen.
       // A cheap stand-in for the walk: bob and sway the whole mesh.
@@ -314,44 +314,55 @@ export class DinoRig {
     const idle = 1 - w;
     const t = p.time + this.seed;
     if (this.popT < 1) {
-      this.popT = Math.min(1, this.popT + 0.016 / 0.45);
+      this.popT = Math.min(1, this.popT + dt / 0.45);
       const k = this.popT - 1;
       this.inner.scale.setScalar(Math.max(0.001, this.popBase * (1 + 2.6 * k * k * k + 1.6 * k * k)));
     }
     const baseY = this.cached.groundY + (sp.hover ?? 0);
-    let y = baseY;
+    const bounce = Math.sin(p.phase);
+    const tuck = Math.min(1, p.hop * 2.4);
+    const breath = Math.sin(t * 2.3) * idle;
+    const stretch = 0.016 * breath + tuck * 0.045;
+    r.body.scale.set(1 - stretch * 0.4, 1 + stretch, 1 - stretch * 0.4);
+    let y = baseY + this.cached.groundY * stretch;
     if (sp.flyer) {
       y += Math.sin(t * 2.2) * 0.12 + 0.1 + w * 0.1;
     } else {
-      y += Math.abs(Math.sin(p.phase)) * 0.07 * w + Math.sin(t * 2) * 0.012 * idle;
+      y += Math.abs(bounce) * 0.115 * w + breath * 0.014;
     }
     r.body.position.y = y + p.hop / (this.baseScale * (this.level >= DINO_BIG_LEVEL ? BIG_SCALE : 1));
     r.body.rotation.z = sp.swimmer ? Math.sin(p.phase) * 0.14 * w + Math.sin(t * 1.2) * 0.03 : Math.sin(p.phase) * 0.035 * w;
-    r.body.rotation.x = sp.flyer ? 0.12 * w : 0;
+    r.body.rotation.x = sp.flyer ? 0.12 * w : Math.sin(p.phase * 2) * 0.028 * w - tuck * 0.075;
+    r.body.rotation.y = (sp.swimmer ? 0.125 : 0.035) * bounce * w;
     // Legs and arms swing.
     for (let i = 0; i < r.legs.length; i++) {
       const l = sp.legs[i]!;
-      r.legs[i]!.rotation.x = Math.sin(p.phase + l.phase) * sp.stride * w + (sp.flyer ? 0.5 : 0);
+      const step = p.phase + l.phase;
+      const leg = r.legs[i]!;
+      leg.rotation.x = Math.sin(step) * sp.stride * w + (sp.flyer ? 0.5 : 0) + tuck * 0.35;
+      leg.position.y = l.at[1] + 0.11 * Math.max(0, Math.cos(step)) * w;
     }
     for (let i = 0; i < r.arms.length; i++) {
       const l = sp.arms[i]!;
-      r.arms[i]!.rotation.x = Math.sin(p.phase + l.phase) * sp.stride * 0.6 * w + Math.sin(t * 2.4 + i) * 0.08 * idle - (p.hop > 0 ? 0.6 : 0);
+      r.arms[i]!.rotation.x = Math.sin(p.phase + l.phase) * sp.stride * 0.6 * w + Math.sin(t * 2.4 + i) * 0.08 * idle - tuck * 0.6;
     }
     // Wings flap (fast while hovering, slower on a glide).
     for (let i = 0; i < r.wings.length; i++) {
       const s = sp.wings[i]!.side ?? 1;
-      r.wings[i]!.rotation.z = s * (Math.sin(t * (9 + w * 3)) * 0.55 + 0.1);
+      r.wings[i]!.rotation.z = s * (Math.sin(t * 9 + p.phase * 0.48) * 0.55 + 0.1);
     }
     if (r.tail) {
       const sway = Math.sin(t * 1.6) * 0.14 * idle + Math.sin(p.phase * 0.5 + 1) * 0.3 * w;
       r.tail.rotation.y = sway;
       r.tail.rotation.x = sp.swimmer ? Math.sin(t * 1.4) * 0.05 : -0.04 + Math.sin(p.phase) * 0.04 * w;
-      if (r.tailTip) r.tailTip.rotation.y = sway * 0.9 + Math.sin(t * 2.3 - 0.8) * 0.08;
+      if (r.tailTip) r.tailTip.rotation.y = sway * 0.5 + Math.sin(p.phase * 0.5 + 0.28) * 0.26 * w + Math.sin(t * 2.3 - 0.8) * 0.12 * idle;
     }
     if (r.head) {
       const gaze = Number.isNaN(p.look) ? Math.sin(t * 0.7) * 0.45 * idle + Math.sin(t * 1.9) * 0.1 : p.look;
       r.head.rotation.y = Math.max(-1.0, Math.min(1.0, gaze));
-      r.head.rotation.x = Math.sin(t * 1.1 + 2) * 0.05 - (p.hop > 0 ? 0.28 : 0) + Math.sin(p.phase * 2) * 0.03 * w;
+      const curious = Math.max(0, Math.sin(t * 0.95)) ** 6 * idle;
+      r.head.rotation.z = 0.16 * curious * Math.sin(t * 1.45) - bounce * 0.035 * w;
+      r.head.rotation.x = Math.sin(t * 1.1 + 2) * 0.05 - tuck * 0.28 + Math.sin(p.phase * 2 - 0.75) * 0.055 * w - curious * 0.095;
     }
     if (this.sparks.length) {
       for (let i = 0; i < this.sparks.length; i++) {

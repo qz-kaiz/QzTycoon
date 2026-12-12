@@ -50,6 +50,13 @@ export class PlayerView {
   private readonly tool = new THREE.Group();
   private toolMesh: THREE.Object3D | null = null;
   private toolTier = 0;
+  private stride = 0;
+  private gait = 0;
+  private landing = 1;
+  private inAir = false;
+  private readonly eyes: { part: THREE.Object3D; height: number; y: number }[] = [];
+  private readonly blinkOffset = Math.random() * 4;
+  private readonly mountPose = { walk: 0, phase: 0, time: 0, look: 0, hop: 0 };
   private swingT = 0;
   private swingKind: WeaponId = 'pickaxe';
   private swingDur = 0.32;
@@ -106,8 +113,14 @@ export class PlayerView {
       this.tunic = tunic;
       this.rider.add(root);
       this.model = root;
-      this.legL = root.getObjectByName('leg.L') ?? null;
-      this.legR = root.getObjectByName('leg.R') ?? null;
+      // GLTFLoader removes periods from Blender node names.
+      this.legL = root.getObjectByName('legL') ?? null;
+      this.legR = root.getObjectByName('legR') ?? null;
+      root.traverse((part) => {
+        if (/^(Eye|Iris|Pupil|Sparkle)[LR]$/.test(part.name)) {
+          this.eyes.push({ part, height: part.scale.y, y: part.position.y });
+        }
+      });
       this.mixer = new THREE.AnimationMixer(root);
       for (const clip of t.clips) {
         const action = this.mixer.clipAction(clip);
@@ -214,6 +227,9 @@ export class PlayerView {
     this.hat?.update?.(performance.now() / 1000);
     this.animateTool(dt);
     this.animateMount(dt, speed, airborne);
+    if (this.inAir && !airborne) this.landing = 0;
+    this.inAir = airborne;
+    this.landing = Math.min(1, this.landing + dt / 0.26);
     if (this.bubble) {
       const left = this.bubble.until - performance.now();
       if (left <= 0) this.clearBubble();
@@ -237,14 +253,45 @@ export class PlayerView {
     const walk = this.actions.get('Walk');
     if (walk) walk.timeScale = THREE.MathUtils.clamp(speed / PLAYER_WALK_SPEED, 0.5, 1.3) * WALK_RATE_AT_FULL_SPEED;
     this.mixer.update(dt);
+    const time = performance.now() * 0.001 + this.blinkOffset;
+    // Compress the eyes and their highlights together, leaving the glasses in place.
+    const open = 1 - 0.94 * Math.max(0, 1 - Math.abs((time % 4.3) - 2) / 0.096);
+    for (const eye of this.eyes) {
+      eye.part.scale.y = eye.height * open;
+      eye.part.position.y = 0.43 + (eye.y - 0.43) * open;
+    }
+    if (!riding) this.bodyMotion(dt, speed, time, d);
     // Sit in the saddle: legs forward (after the clip has posed the bones).
     this.sitBlend += ((riding ? 1 : 0) - this.sitBlend) * (1 - Math.exp(-dt * 10));
     if (this.sitBlend > 0.01 && this.legL && this.legR) {
-      this.legL.rotation.x = -1.35 * this.sitBlend;
-      this.legR.rotation.x = -1.35 * this.sitBlend;
+      this.legL.rotation.x = Math.PI - 1.35 * this.sitBlend;
+      this.legR.rotation.x = Math.PI - 1.35 * this.sitBlend;
       this.legL.rotation.z = 0.12 * this.sitBlend;
       this.legR.rotation.z = -0.12 * this.sitBlend;
     }
+  }
+
+  /** Secondary motion on the visual group only. Keep the network pose and name tag steady. */
+  private bodyMotion(dt: number, speed: number, time: number, turn: number): void {
+    const target = this.inAir ? 0 : Math.min(1, speed / PLAYER_WALK_SPEED);
+    this.gait += (target - this.gait) * (1 - Math.exp(-dt * 10));
+    this.stride += speed * dt * 1.7;
+    const sway = Math.sin(this.stride) * this.gait;
+    const breath = Math.sin(time * 2.3) * (1 - this.gait);
+    const impact = Math.sin(Math.PI * this.landing * 1.6) * (1 - this.landing);
+    const t = 1 - this.swingT;
+    const peak = this.swingKind === 'hammer' ? 0.74 : 0.6;
+    const wind = Math.sin(Math.PI * Math.min(1, t / peak));
+    const strike = Math.sin(Math.PI * Math.max(0, Math.min(1, (t - peak + 0.12) / (1.12 - peak))));
+    const weight = this.swingKind === 'crossbow' ? 0.2 : this.swingKind === 'hammer' ? 1.3 : 1;
+    const squash = impact * 0.14 + strike * weight * 0.047 - breath * 0.009;
+    this.rider.scale.set(1 + squash * 0.45, 1 - squash, 1 + squash * 0.45);
+    this.rider.position.y = Math.abs(sway) * 0.037;
+    this.rider.rotation.set(
+      0.052 * this.gait + (strike * 0.15 - wind * 0.085) * weight,
+      (wind - strike) * 0.17 * weight,
+      sway * 0.027 - THREE.MathUtils.clamp(turn, -1, 1) * this.gait * 0.07,
+    );
   }
 
   private freezeModel(): void {
@@ -264,7 +311,10 @@ export class PlayerView {
     const kind = this.swingKind;
     if (this.swingT > 0) {
       this.swingT = Math.max(0, this.swingT - dt / this.swingDur);
-      if (this.swingT === 0) this.finishSwing();
+      if (this.swingT === 0) {
+        this.fireImpact(true, kind);
+        this.finishSwing();
+      }
     }
     const t = this.swingT > 0 ? 1 - this.swingT : -1;
     // Resting pose per weapon.
@@ -289,7 +339,7 @@ export class PlayerView {
         } else {
           const u = Math.min(1, (t - 0.35) / 0.4);
           const e = u * u;
-          ang = -1.4 + 2.6 * e - (t > 0.75 ? ((t - 0.75) / 0.25) * 0.5 : 0);
+          ang = -1.4 + 2.6 * e - (t > 0.75 ? ((t - 0.75) / 0.25) * 1.7 : 0);
           lift = 0.3 * (1 - e);
         }
         this.fireImpact(t > 0.6, kind);
@@ -308,7 +358,7 @@ export class PlayerView {
           const e = u * u;
           ang = -2.65 + 3.55 * e;
           lift = 0.9 * (1 - e);
-          if (t > 0.9) ang -= ((t - 0.9) / 0.1) * 0.2;
+          if (t > 0.9) ang -= ((t - 0.9) / 0.1) * 1.25;
         }
         this.fireImpact(t > 0.74, kind);
       } else {
@@ -411,7 +461,7 @@ export class PlayerView {
     if (!def) {
       this.rider.position.set(0, 0, 0);
       this.rider.scale.setScalar(1);
-      this.rider.rotation.x = 0;
+      this.rider.rotation.set(0, 0, 0);
       this.setLabelLift(0);
       return;
     }
@@ -458,12 +508,17 @@ export class PlayerView {
     const walk = THREE.MathUtils.clamp(speed / (full * 0.55), 0, 1);
     this.mountPhase += speed * dt * 1.5 / Math.max(0.6, rig.worldScale * 3.2);
     const t = performance.now() / 1000;
-    rig.pose({ walk, phase: this.mountPhase, time: t, look: 0, hop: airborne ? 0.3 : 0 });
+    const pose = this.mountPose;
+    pose.walk = walk;
+    pose.phase = this.mountPhase;
+    pose.time = t;
+    pose.hop = airborne ? 0.3 : 0;
+    rig.pose(pose);
     // Gentle bob in the saddle that follows the stride.
     const bob = Math.abs(Math.sin(this.mountPhase)) * 0.07 * walk + Math.sin(t * 2) * 0.012;
     this.rider.position.y = this.seatY - SIT_DROP + bob;
     this.rider.position.z = this.seatZ;
-    this.rider.rotation.x = Math.sin(this.mountPhase) * 0.03 * walk;
+    this.rider.rotation.set(Math.sin(this.mountPhase) * 0.03 * walk, 0, -0.035 * walk * Math.cos(this.mountPhase));
   }
 
   /** Show the pickaxe of this tier (1..4) in the hand. */

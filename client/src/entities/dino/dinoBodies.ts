@@ -67,10 +67,11 @@ export function paletteFor(def: DinoDef): Pal {
 }
 
 function eyes(b: PartBuilder, y: number, z: number, spread: number, r: number): void {
+  r *= 1.12;
   b.pair((s) => {
     b.ball(r, r * 1.08, r * 0.82, s * spread, y, z, 0xffffff);
-    b.ball(r * 0.58, r * 0.66, r * 0.4, s * (spread + r * 0.14), y - r * 0.04, z + r * 0.62, EYE_DARK);
-    b.ball(r * 0.2, r * 0.22, r * 0.15, s * (spread + r * 0.24), y + r * 0.26, z + r * 0.9, 0xffffff);
+    b.ball(r * 0.64, r * 0.73, r * 0.4, s * (spread + r * 0.14), y - r * 0.04, z + r * 0.62, EYE_DARK);
+    b.ball(r * 0.23, r * 0.25, r * 0.17, s * (spread + r * 0.24), y + r * 0.26, z + r * 0.9, 0xffffff);
   });
 }
 
@@ -193,12 +194,12 @@ function raptor(p: Pal): Spec {
   spine(t, p, 0.34, 0.62, 4, 0.13);
   const h = new PartBuilder();
   h.ball(0.2, 0.22, 0.28, 0, 0, 0.05, p.main);
-  h.box(0.46, 0.4, 0.5, 0, 0.2, 0.26, p.main, undefined, 0.14);
+  h.ball(0.31, 0.3, 0.35, 0, 0.22, 0.19, p.main);
   h.box(0.3, 0.24, 0.46, 0, 0.1, 0.65, p.main, undefined, 0.09);
   h.box(0.28, 0.1, 0.5, 0, -0.04, 0.55, p.belly, undefined, 0.04);
   for (let i = 0; i < 3; i++) h.cone(0.07, 0.34 - i * 0.05, 0, 0.45, 0.06 - i * 0.12, p.accent, { rx: -0.6 });
   h.pair((s) => h.box(0.04, 0.04, 0.03, s * 0.07, 0.17, 0.89, p.dark, undefined, 0.01));
-  eyes(h, 0.3, 0.32, 0.23, 0.13);
+  eyes(h, 0.31, 0.435, 0.192, 0.125);
   const arm = (s: 1 | -1, i: number): Limb => {
     const a = new PartBuilder();
     a.box(0.09, 0.34, 0.09, 0, -0.1, 0.12, p.main, { rx: 1.0 }, 0.04);
