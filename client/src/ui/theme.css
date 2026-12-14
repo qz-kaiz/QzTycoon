@@ -1,0 +1,39 @@
+/* Shared surfaces, focus rings and motion for the HUD, login and in-world cards. */
+:root {
+  --cream: #fff5df;
+  --muted: #dfcfc6;
+  --gold: #ffd16b;
+  --mint: #7af1ca;
+  --ink: #271929;
+  --panel: linear-gradient(155deg, #523344 0, #342334 36%, #231b2c 95%);
+  --rim: #a97258;
+  --panel-shadow: inset 0 2px #ffdfa429, 0 0 0 3px #271826, 0 8px 0 #170e20b8, 0 22px 54px #120c205c;
+  --glass: linear-gradient(155deg, #493144f7, #241b2cf7);
+  --edge: #ffdcaa55;
+  --lift: inset 0 1px #fff4cc19, 0 3px 0 #20132699, 0 6px 12px #170d201a;
+  --honey: linear-gradient(#ffe191, #ffb237 70%, #ff9829);
+  --button-ink: #502509;
+  --ease: cubic-bezier(.2, .82, .28, 1.19);
+  --gutter: clamp(8px, 1.2vw, 18px);
+}
+#hud, body {
+  font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#hud { color: var(--cream); }
+#hud :where(button, input, select) { touch-action: manipulation; }
+#hud :where(button) {
+  transition: transform .14s var(--ease), filter .14s, border-color .14s, background-color .14s;
+}
+#hud button:enabled:hover { filter: brightness(1.13); }
+#hud button:enabled:active { scale: .97; }
+#hud :focus-visible { outline: 3px solid #9affeb; outline-offset: 3px; }
+#hud * { scrollbar-width: thin; scrollbar-color: #be8564 #24192b; }
+#hud kbd { font-family: inherit; }
+@media (prefers-reduced-motion: reduce) {
+  #hud *, #hud *::before, #hud *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

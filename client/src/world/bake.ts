@@ -55,24 +55,84 @@ export function isBakeable(o: THREE.Object3D): o is THREE.Mesh {
   return !m.transparent && !(m as THREE.MeshStandardMaterial).map && (m as THREE.MeshStandardMaterial).opacity === 1;
 }
 
-/**
- * Merge the static, bakeable meshes under `root` into vertex-coloured meshes, in `root`'s local space.
- * Subtrees with `userData.noBake` and invisible subtrees are skipped; `isLive` excludes animated meshes.
- */
-export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) => boolean): Baked | null {
+const distantSurface = new THREE.MeshStandardMaterial({ roughness: 0.75 });
+
+/** A far plot keeps the silhouette, roof pitch, ore colours and glowing trim, but
+ * doesn't send hundreds of tiny bevels through both the main and shadow passes.
+ * Built alongside the normal bake from the same world matrices, never on a camera move. */
+export function distantPlot(root: THREE.Group, sources: readonly THREE.Mesh[]) {
+  const group = new THREE.Group();
+  const inverse = root.matrixWorld.clone().invert();
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  const local = new THREE.Matrix4();
+  const placement = new THREE.Matrix4();
+  const blocks: THREE.Mesh[] = [];
+  const round: THREE.Mesh[] = [];
+  for (const mesh of sources) {
+    const geo = mesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    geo.boundingBox!.getSize(size);
+    if (Math.max(size.x, size.y, size.z) < 0.24) continue;
+    (geo instanceof THREE.CylinderGeometry || geo instanceof THREE.SphereGeometry ? round : blocks).push(mesh);
+  }
+  const batches: THREE.InstancedMesh[] = [];
+  function add(parts: THREE.Mesh[], geo: THREE.BufferGeometry): void {
+    const count = parts.length;
+    const batch = new THREE.InstancedMesh(geo, bakedMat(distantSurface), count);
+    const color = new THREE.InstancedBufferAttribute(new Float32Array(3 * count), 3);
+    const emit = new THREE.InstancedBufferAttribute(new Float32Array(3 * count), 3);
+    geo.setAttribute('color', color);
+    geo.setAttribute('emit', emit);
+    for (let i = 0; i < count; i++) {
+      const mesh = parts[i]!;
+      const bounds = mesh.geometry.boundingBox!;
+      bounds.getCenter(center);
+      bounds.getSize(size);
+      local.makeScale(size.x, size.y, size.z).setPosition(center);
+      batch.setMatrixAt(i, placement.multiplyMatrices(inverse, mesh.matrixWorld).multiply(local));
+      const m = mesh.material as THREE.MeshStandardMaterial;
+      color.setXYZ(i, m.color.r, m.color.g, m.color.b);
+      const e = m.emissiveIntensity;
+      emit.setXYZ(i, m.emissive.r * e, m.emissive.g * e, m.emissive.b * e);
+    }
+    batch.computeBoundingSphere();
+    batch.castShadow = batch.receiveShadow = true;
+    group.add(batch);
+    batches.push(batch);
+  }
+  if (blocks.length) add(blocks, new THREE.BoxGeometry());
+  if (round.length) add(round, new THREE.CylinderGeometry(0.47, 0.5, 1, 7));
+  return {
+    group,
+    dispose() {
+      group.removeFromParent();
+      for (const batch of batches) {
+        batch.geometry.dispose();
+        batch.dispose();
+      }
+    },
+  };
+}
+
+/** Merge static geometry in root space, skipping invisible and noBake subtrees. */
+export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) => boolean, distant = false): Baked | null {
   root.updateWorldMatrix(true, true);
   INV.copy(root.matrixWorld).invert();
-  const buckets = new Map<string, { mat: THREE.MeshStandardMaterial; cast: boolean; receive: boolean; geos: THREE.BufferGeometry[] }>();
+  const buckets = new Map<string, { mat: THREE.MeshStandardMaterial; cast: boolean; receive: boolean; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }>();
   const sources: THREE.Mesh[] = [];
   const visit = (o: THREE.Object3D): void => {
     if (!o.visible || o.userData.noBake) return;
     if (isBakeable(o) && isStatic(o)) {
       const src = o.material as THREE.MeshStandardMaterial;
-      const baked = bakedMat(src);
+      // At actor LOD distances a single matte finish is enough. Keep markings and glow.
+      const baked = bakedMat(distant ? distantSurface : src);
       const key = `${baked.uuid}|${o.castShadow ? 1 : 0}${o.receiveShadow ? 1 : 0}`;
       let b = buckets.get(key);
-      if (!b) buckets.set(key, (b = { mat: baked, cast: o.castShadow, receive: o.receiveShadow, geos: [] }));
-      const g = o.geometry.clone();
+      if (!b) buckets.set(key, (b = { mat: baked, cast: o.castShadow, receive: o.receiveShadow, geos: [], meshes: [] }));
+      // BufferGeometry.copy avoids re-running the procedural constructors (notably RoundedBoxGeometry).
+      const g = new THREE.BufferGeometry().copy(o.geometry);
+      g.morphAttributes = {};
       g.deleteAttribute('uv');
       g.deleteAttribute('uv1');
       if (!g.index) {
@@ -85,11 +145,14 @@ export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) =>
       g.applyMatrix4(SCRATCH);
       const n = g.attributes.position!.count;
       const colors = new Float32Array(n * 3);
+      // Wild dinos and other pre-coloured models tint their material per vertex.
+      // Preserve this tint when freezing the pose at a distance.
+      const tint = src.vertexColors && g.getAttribute('color');
       COL.copy(src.color);
       for (let i = 0; i < n; i++) {
-        colors[i * 3] = COL.r;
-        colors[i * 3 + 1] = COL.g;
-        colors[i * 3 + 2] = COL.b;
+        colors[i * 3] = COL.r * (tint ? tint.getX(i) : 1);
+        colors[i * 3 + 1] = COL.g * (tint ? tint.getY(i) : 1);
+        colors[i * 3 + 2] = COL.b * (tint ? tint.getZ(i) : 1);
       }
       g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       const emit = new Float32Array(n * 3);
@@ -103,13 +166,13 @@ export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) =>
       }
       g.setAttribute('emit', new THREE.BufferAttribute(emit, 3));
       b.geos.push(g);
-      sources.push(o);
+      b.meshes.push(o);
       return;
     }
     for (const c of o.children) visit(c);
   };
   visit(root);
-  if (sources.length === 0) return null;
+  if (buckets.size === 0) return null;
   const group = new THREE.Group();
   group.name = 'baked';
   const owned: THREE.BufferGeometry[] = [];
@@ -117,6 +180,7 @@ export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) =>
     const merged = mergeGeometries(b.geos, false);
     for (const g of b.geos) g.dispose();
     if (!merged) continue;
+    sources.push(...b.meshes);
     merged.computeBoundingSphere();
     owned.push(merged);
     const mesh = new THREE.Mesh(merged, b.mat);
@@ -125,12 +189,20 @@ export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) =>
     mesh.matrixAutoUpdate = false;
     group.add(mesh);
   }
-  for (const s of sources) s.visible = false;
+  // Hidden descendants still participate in Three's world-matrix walk.
+  const auto = sources.map((s) => s.matrixAutoUpdate);
+  for (const s of sources) {
+    s.visible = false;
+    s.matrixAutoUpdate = false;
+  }
   return {
     group,
     sources,
     dispose() {
-      for (const s of sources) s.visible = true;
+      sources.forEach((s, i) => {
+        s.visible = true;
+        s.matrixAutoUpdate = auto[i]!;
+      });
       group.removeFromParent();
       for (const g of owned) g.dispose();
     },
@@ -140,7 +212,7 @@ export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) =>
 /** Does this flag-free standard material count as plot decor that never changes (see PlotView)? */
 export function isFlaggedStatic(o: THREE.Mesh): boolean {
   const m = o.material as THREE.Material | THREE.Material[];
-  return !Array.isArray(m) && m.userData.bake === true;
+  return !o.userData.machinePart && !Array.isArray(m) && m.userData.bake === true;
 }
 
 /**
@@ -154,6 +226,8 @@ export function probeStatic(model: { group: THREE.Group; update?(dt: number, tim
     if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
   });
   const stay = new Set(meshes);
+  // The material flag describes decor only. A moving piston also uses shared materials.
+  for (const mesh of meshes) mesh.userData.machinePart = true;
   if (!model.update && !model.setActive) return stay;
   const matKey = (mesh: THREE.Mesh): string => {
     const m = mesh.material as THREE.MeshStandardMaterial | THREE.Material[];

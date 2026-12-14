@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { DINOS, PLOT_ROAM_MAX, PLOT_SIZE, dinoPower } from '@qztycoon/shared';
-import { PLOT_AVOID, ROAM_MARGIN, angleDiff, dexProgress, fossilToast, gainBanner, groupDex, labRows, pickRoamTarget, topDinos } from './dinos';
+import { PLOT_AVOID, ROAM_MARGIN, angleDiff, dexProgress, filterDex, fossilToast, gainBanner, groupDex, labRows, pickRoamTarget, topDinos } from './dinos';
+
+it('searches only discovered names and meanings without altering island progress', () => {
+  const [a, b] = [DINOS[0]!, DINOS[1]!];
+  const all = groupDex({}, { [a.id]: 1 }, 'all', [b.id]);
+  const search = (s: string) => filterDex(all, 'all', false, s).flatMap(g => g.entries.map(e => e.def.id));
+  expect(search(`  ${a.name.toUpperCase()} `)).toContain(a.id);
+  expect(search(b.meaning)).toContain(b.id);
+  expect(search(DINOS[2]!.name)).not.toContain(DINOS[2]!.id);
+  expect(filterDex(all, a.rarity, true, 'no match').map(g => g.found)).toEqual(all.map(g => g.found));
+  expect(search('')).toHaveLength(DINOS.length);
+});
 
 function lcg(seed: number): () => number {
   let a = seed;

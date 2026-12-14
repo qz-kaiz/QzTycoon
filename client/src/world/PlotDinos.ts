@@ -51,6 +51,7 @@ class Actor {
   hopT = 0;
   hopCooldown = 0;
   spawnDelay = 0;
+  glow: THREE.Mesh | null = null;
   acc = 0;
   camD2 = 0;
   look = NaN;
@@ -176,10 +177,11 @@ export class PlotDinos {
     this.roamList.sort((x, y) => y.power - x.power || (x.id < y.id ? -1 : 1));
     a.rig.dispose();
     this.actors.delete(a.id);
-    barnDoor(this.target);
     this.setDinos(this.roamList, false);
     const n = this.actors.get(coming.id);
     if (n) {
+      // setDinos also uses the target scratch point. Exit at the door, not that random point.
+      barnDoor(this.target);
       n.x = this.target.x;
       n.z = this.target.z;
       n.heading = BARN.rotY;
@@ -238,12 +240,13 @@ export class PlotDinos {
       rig.root.position.set(a.x, 0, a.z);
       rig.root.rotation.y = a.heading;
       const glow = rarityGlow(def.rarity);
-      if (glow > 0 && PlotDinos.glowOn) {
+      if (glow > 0) {
         const disc = new THREE.Mesh(glowGeo, glowMat(RARITY_INFO[def.rarity].color, glow));
         disc.position.y = 0.04;
         disc.scale.setScalar(0.9 + Math.min(2.4, rig.length) * 0.9);
         disc.renderOrder = 2;
         disc.userData.noBake = true;
+        a.glow = disc;
         rig.root.add(disc);
       }
       rig.root.userData.noBake = true;
@@ -285,8 +288,10 @@ export class PlotDinos {
         rig.root.visible = false;
         continue;
       }
-      const e = rig.root.matrixWorld.elements;
-      a.camD2 = lodD2(e[12]!, e[14]!);
+      // The rig's matrixWorld is one frame old (identity on spawn). Transform
+      // the current local position through the plot instead.
+      this.v.copy(rig.root.position).applyMatrix4(this.group.matrixWorld);
+      a.camD2 = lodD2(this.v.x, this.v.z);
       // Quality sets how far dinos are drawn at all (2.5 times the distance they are posed at); the fog hides them anyway.
       if (lod.enabled && a.camD2 > (lod.dinoDist * 2.5) ** 2) {
         rig.root.visible = false;
@@ -294,6 +299,7 @@ export class PlotDinos {
       }
       rig.root.visible = true;
       rig.lod(a.camD2, lod.dinoDist);
+      if (a.glow) a.glow.visible = PlotDinos.glowOn && !rig.isFrozen;
       a.acc += dt;
       const far = a.camD2 > NEAR * NEAR;
       if (far && (this.frame + i) % 4 !== 0) continue;
@@ -396,7 +402,7 @@ export class PlotDinos {
     _pose.time = time;
     _pose.look = a.look;
     _pose.hop = hop;
-    a.rig.pose(_pose);
+    a.rig.pose(_pose, dt);
   }
 
   /** Pick the roomiest of a few random spots, so the herd spreads out instead of piling up. */

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lod } from '../logic/lod';
 
 /** Small deterministic PRNG so every client sees the same islands. */
 export function rng(seed: number): () => number {
@@ -18,6 +19,7 @@ const _e = new THREE.Euler(0, 0, 0, 'YXZ');
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _c = new THREE.Color();
+const _end = new THREE.Color();
 
 /** Collects things to dispose when a world piece is removed. */
 export class Tracker {
@@ -46,7 +48,7 @@ export class Inst {
   ) {
     tracker.track(geo);
     this.mesh = new THREE.InstancedMesh(geo, material, cap);
-    this.mesh.frustumCulled = false;
+    // These batches are static once filled. Three can cull both camera and shadow passes.
     this.mesh.castShadow = shadow;
     this.mesh.receiveShadow = true;
     this.mesh.count = 0;
@@ -73,14 +75,34 @@ export class Inst {
     _q.setFromEuler(_e.set(rx, ry, rz));
     _m.compose(_p.set(x, y, z), _q, _s.set(sx, sy, sz));
     this.mesh.setMatrixAt(this.n, _m);
-    this.mesh.setColorAt(this.n, _c.setHex(c1).lerp(new THREE.Color(c2), t));
+    this.mesh.setColorAt(this.n, _c.setHex(c1).lerp(_end.setHex(c2), t));
     this.n++;
   }
   done(): void {
     this.mesh.count = this.n;
+    this.mesh.computeBoundingSphere();
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
+}
+
+/** Bend just the tips of the shared low-poly leaf, leaving every root in place.
+ * The instances' different orientations and scales vary the direction of the sway. */
+export function leafBreeze(batch: Inst, amount: number): (time: number) => void {
+  const position = batch.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const rest = position.clone();
+  position.setUsage(THREE.DynamicDrawUsage);
+  const affected: number[] = [];
+  for (let i = 0; i < position.count; i++) if (position.getY(i) > 0) affected.push(i);
+  if (batch.mesh.boundingSphere) batch.mesh.boundingSphere.radius += amount * 2;
+  let last = -Infinity;
+  return time => {
+    if (time >= last && time - last < 1 / (12 + 18 * lod.density)) return;
+    last = time;
+    const bend = amount * (0.7 * Math.sin(time * 1.8) + 0.3 * Math.sin(time * 3.2));
+    for (const i of affected) position.setX(i, rest.getX(i) + bend * rest.getY(i));
+    position.needsUpdate = true;
+  };
 }
 
 export interface Circle2 {
@@ -138,7 +160,9 @@ export function createMotes(tracker: Tracker, parent: THREE.Object3D, opts: { co
   return {
     points,
     update(time) {
-      for (let i = 0; i < opts.count; i++) {
+      const count = Math.round(opts.count * lod.density);
+      geo.setDrawRange(0, count);
+      for (let i = 0; i < count; i++) {
         const t = time * 0.35 + ph[i]!;
         pos[i * 3] = base[i * 3]! + Math.sin(t * 1.3) * 1.6;
         pos[i * 3 + 1] = base[i * 3 + 1]! + Math.sin(t * 0.9 + 1.7) * 0.7;

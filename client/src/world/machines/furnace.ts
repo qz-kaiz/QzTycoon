@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ball, block, C, mat } from '../blocks';
+import { ball, block, C, cyl, mat } from '../blocks';
 import type { MachineModel } from './types';
 
 interface Look {
@@ -36,12 +36,33 @@ export function buildFurnace(tier: number): MachineModel {
   mouth.castShadow = false;
   g.add(mouth);
   g.add(block(look.w * 0.62, 0.22, 0.3, trim, 0, 0.4 + look.h * 0.38 + look.h * 0.3, -d / 2 - 0.05));
+  // A deep firebox with a copper surround, fire bars and a bed of coals.
+  const front = -d / 2;
+  const brass = mat(C.copper);
+  const grate = mat(0x382638);
+  const span = look.w * 0.25;
+  for (const side of [-1, 1]) {
+    g.add(block(0.18, look.h * 0.59, 0.26, brass, side * (span + 0.09), 0.4 + look.h * 0.38, front - 0.1));
+    g.add(block(0.28, look.h, 0.28, trim, side * (look.w / 2 - 0.19), 0.4 + look.h / 2, front, 0.05));
+    for (let i = 0; i < 3; i++) {
+      g.add(block(0.18, 0.13, d * 0.56, brass, side * (look.w / 2 - 0.08), 0.8 + i * 0.37, 0));
+    }
+  }
+  g.add(block(look.w * 0.64, 0.19, 0.54, grate, 0, 0.4 + look.h * 0.15, front - 0.21));
+  for (let i = -2; i <= 2; i++) {
+    g.add(block(0.08, look.h * 0.23, 0.12, grate, i * span * 0.38, 0.4 + look.h * 0.26, front - 0.22, 0.025));
+    g.add(cyl(0, 0.13, 0.26 + (i % 2 === 0 ? 0.15 : 0), mat(0xffb537, 1.35),
+      i * span * 0.38, 0.4 + look.h * 0.34, front - 0.17, 5));
+  }
   // Chimneys with a lava cap.
   const capMat = mat(look.glow, 0.7);
   for (let i = 0; i < look.chimneys; i++) {
     const x = look.chimneys === 1 ? 0.5 : -look.w * 0.28 + (i / (look.chimneys - 1)) * look.w * 0.56;
     const ch = look.h + 0.9 + (i % 2) * 0.35;
     g.add(block(0.62, ch, 0.62, trim, x, 0.7 + look.h + ch / 2 - 0.2, 0.35));
+    for (const y of [look.h + 0.96, look.h + ch + 0.27]) {
+      g.add(block(0.77, 0.17, 0.77, brass, x, y, 0.35, 0.04));
+    }
     g.add(block(0.78, 0.18, 0.78, capMat, x, 0.7 + look.h + ch - 0.1, 0.35, 0.05));
   }
   // Ore chute on the left where the conveyor arrives.
@@ -58,7 +79,7 @@ export function buildFurnace(tier: number): MachineModel {
     sunRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.1, 6, 20), sunMat);
     sunRing.position.set(0, 0.7 + look.h + 2.7, 0.35);
     g.add(sunRing);
-    g.add(block(0.5, 0.5, 0.5, new THREE.MeshStandardMaterial({ color: 0xfff6c8, emissive: 0xffe9a0, emissiveIntensity: 1.8, flatShading: true }), 0, 0.7 + look.h + 2.7, 0.35, 0.15));
+    g.add(block(0.5, 0.5, 0.5, mat(0xfff6c8, 1.8), 0, 0.7 + look.h + 2.7, 0.35, 0.15));
     for (const sx of [-1, 1]) g.add(ball(0.3, sunMat, sx * look.w * 0.58, 0.9 + look.h * 0.6, -d * 0.1));
   }
   return {
@@ -78,6 +99,7 @@ export function buildFurnace(tier: number): MachineModel {
     dispose() {
       mouthMat.dispose();
       sunMat.dispose();
+      sunRing?.geometry.dispose();
     },
   };
 }

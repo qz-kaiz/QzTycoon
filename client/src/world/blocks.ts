@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /**
  * Shared kit for code-built machines: beveled blocks with flat shading. Geometries and materials
@@ -13,7 +14,8 @@ export function boxGeo(w: number, h: number, d: number, bevel = 0.06): THREE.Buf
   let g = geoCache.get(key);
   if (!g) {
     const r = Math.min(bevel, w / 2.2, h / 2.2, d / 2.2);
-    g = new RoundedBoxGeometry(w, h, d, 2, r);
+    // One bevel segment gives a broad highlight with 108 triangles instead of 300.
+    g = r > 0 ? new RoundedBoxGeometry(w, h, d, 1, r) : new THREE.BoxGeometry(w, h, d);
     geoCache.set(key, g);
   }
   return g;
@@ -108,14 +110,33 @@ export const C = {
   teal: 0x3bceac,
 } as const;
 
-/** Give every mesh of a group the ghost material (shared geometry stays untouched). */
-export function toGhost(root: THREE.Object3D): void {
-  root.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (m.isMesh) {
-      m.material = ghostMat;
-      m.castShadow = false;
-      m.receiveShadow = false;
+/** Snapshot the visible pieces in local space. One transparent draw, no preview
+ * lights, shadows or duplicate parts from baked moving assemblies. */
+export function ghostPreview(root: THREE.Object3D) {
+  root.updateWorldMatrix(true, true);
+  const inverse = root.matrixWorld.clone().invert();
+  const parts: THREE.BufferGeometry[] = [];
+  const local = new THREE.Matrix4();
+  const instance = new THREE.Matrix4();
+  root.traverseVisible((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const instances = o instanceof THREE.InstancedMesh ? o.count : 1;
+    for (let i = 0; i < instances; i++) {
+      local.multiplyMatrices(inverse, o.matrixWorld);
+      if (o instanceof THREE.InstancedMesh) {
+        o.getMatrixAt(i, instance);
+        local.multiply(instance);
+      }
+      const source: THREE.BufferGeometry = o.geometry;
+      const g = source.index ? source.toNonIndexed() : new THREE.BufferGeometry().copy(source);
+      for (const name of Object.keys(g.attributes)) {
+        if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+      }
+      parts.push(g.applyMatrix4(local));
     }
   });
+  const group = new THREE.Group();
+  const merged = parts.length ? mergeGeometries(parts) : null;
+  if (merged) group.add(new THREE.Mesh(merged, ghostMat));
+  return { group, dispose: () => merged?.dispose() };
 }

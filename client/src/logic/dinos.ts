@@ -119,6 +119,18 @@ export interface DexGroup {
   found: number;
 }
 
+/** Keep the full island discovery totals, and never match against a silhouette's name. */
+export function filterDex(groups: readonly DexGroup[], rarity: Rarity | 'all', foundOnly: boolean, search: string): DexGroup[] {
+  const query = search.trim().toLowerCase();
+  return groups.map(g => ({
+    ...g,
+    entries: g.entries.filter(e =>
+      (!foundOnly || e.found) && (rarity === 'all' || e.def.rarity === rarity) &&
+      (!query || (e.found && (e.def.name.toLowerCase().includes(query) || e.def.meaning.toLowerCase().includes(query)))),
+    ),
+  }));
+}
+
 /** Found = owned now, or has dug-up pieces, or was ever owned (a stolen dino stays found). */
 export function isFound(copies: number, pieces: number, everOwned = false): boolean {
   return copies > 0 || pieces > 0 || everOwned;

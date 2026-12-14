@@ -55,15 +55,16 @@ export function createBorders(): Borders {
   posts.forEach((p, i) => caps.setMatrixAt(i, m.makeTranslation(p.x, 1.9, p.z)));
   group.add(caps);
 
-  // Top line and wall panels (the front has a gap for the gate).
+  // All five panels share their pulse. Batch each layer once, including the split at the gate.
+  wallMat.forceSinglePass = gateMat.forceSinglePass = true;
+  const lines = new THREE.InstancedMesh(track(new THREE.BoxGeometry(1, 0.1, 0.1)), lineMat, 5);
+  const walls = new THREE.InstancedMesh(track(new THREE.PlaneGeometry(1, 1.4)), wallMat, 5);
+  group.add(lines, walls);
+  let panel = 0;
   const seg = (len: number, x: number, z: number, rotY: number) => {
-    const line = new THREE.Mesh(track(new THREE.BoxGeometry(len, 0.1, 0.1)), lineMat);
-    line.position.set(x, 1.55, z);
-    line.rotation.y = rotY;
-    const wall = new THREE.Mesh(track(new THREE.PlaneGeometry(len, 1.4)), wallMat);
-    wall.position.set(x, 0.85, z);
-    wall.rotation.y = rotY;
-    group.add(line, wall);
+    m.makeRotationY(rotY).scale(new THREE.Vector3(len, 1, 1));
+    lines.setMatrixAt(panel, m.setPosition(x, 1.55, z));
+    walls.setMatrixAt(panel++, m.setPosition(x, 0.85, z));
   };
   const full = FENCE_HALF * 2;
   const fl = FENCE_HALF - GATE_HALF - 0.4;
@@ -103,6 +104,8 @@ export function createBorders(): Borders {
       group.removeFromParent();
       inst.dispose();
       caps.dispose();
+      lines.dispose();
+      walls.dispose();
       for (const d of disposables) d.dispose();
     },
   };

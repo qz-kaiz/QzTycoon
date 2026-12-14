@@ -11,8 +11,9 @@ import {
   rockLayout,
   type IslandId,
 } from '@qztycoon/shared';
-import { Inst, Tracker, createMotes, rng, type Circle2, type Motes } from './decor';
+import { Inst, Tracker, createMotes, leafBreeze, rng, type Circle2, type Motes } from './decor';
 import { createGiantTree, createSunkenTemple, type Landmark } from './landmarks';
+import { bakeStatic, isFlaggedStatic } from './bake';
 import { block, mat } from './blocks';
 import { createSky, type SkyColors } from './sky';
 
@@ -54,10 +55,10 @@ export const OUTER_LOOKS: Record<OuterId, Look> = {
     sea: 0x3a8574,
     shallow: 0x6fb09a,
     sand: 0x9a8a5a,
-    ground: 0x56603a,
+    ground: 0x43644e,
     patches: [0x4a5530, 0x3a4528, 0x6a6a3a, 0x42603a],
     sky: { top: 0x6c8f8a, horizon: 0xc8d4a0, fog: 0xa4b8a0 },
-    fogNear: 34,
+    fogNear: 49,
     fogFar: 150,
   },
 };
@@ -233,17 +234,22 @@ export function createOuterIsland(island: OuterId): OuterIsland {
     });
     // Palms around the beach (outside the walkable circle).
     const palmTrunks = new Inst(new THREE.CylinderGeometry(0.22, 0.34, 1, 6), tracker.track(new THREE.MeshStandardMaterial({ color: 0x9a7448, flatShading: true })), 20, isle, tracker, true);
-    const fronds = new Inst(new THREE.BoxGeometry(0.55, 0.08, 2.6), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true })), 120, isle, tracker, true);
+    const fronds = new Inst(new THREE.OctahedronGeometry(1), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true })), 216, isle, tracker, true);
     for (let i = 0; i < 18; i++) {
       const a = (i / 18) * Math.PI * 2 + rand() * 0.2;
       const d = R + 2.8 + rand() * 3.5;
       const h = 4.5 + rand() * 2.5;
       const x = Math.cos(a) * d;
       const z = Math.sin(a) * d;
-      palmTrunks.add(x, h / 2 - 0.4, z, 1, h, 1, 0, undefined, 0, 0.12 * (i % 2 ? 1 : -1));
+      const tilt = 0.12 * (i % 2 ? 1 : -1);
+      const tip = x - Math.sin(tilt) * h * 0.5;
+      palmTrunks.add(x, h / 2 - 0.4, z, 1, h, 1, 0, undefined, 0, tilt);
       for (let k = 0; k < 6; k++) {
         const fa = (k / 6) * Math.PI * 2 + rand() * 0.4;
-        fronds.addMix(x + Math.cos(fa) * 1.1, h - 0.4, z + Math.sin(fa) * 1.1, 1, 1, 1, -fa + Math.PI / 2, 0x3a8a3a, 0x7ec24f, rand(), 0.5, 0);
+        const yaw = Math.PI / 2 - fa;
+        const tone = rand();
+        fronds.addMix(tip + Math.cos(fa) * 0.8, h - 0.18, z + Math.sin(fa) * 0.8, 0.55, 0.18, 1.22, yaw, 0x21865a, 0x94c850, tone, -0.29);
+        fronds.addMix(tip + Math.cos(fa) * 2.04, h - 0.48, z + Math.sin(fa) * 2.04, 0.45, 0.14, 1.07, yaw, 0x449841, 0xc5df63, tone, 0.7);
       }
     }
     palmTrunks.done();
@@ -260,6 +266,7 @@ export function createOuterIsland(island: OuterId): OuterIsland {
       }
     });
     fern.done();
+    updates.push(leafBreeze(fern, 0.22));
     const bushes = new Inst(new THREE.IcosahedronGeometry(1, 0), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.95 })), 70, isle, tracker, true);
     place(70, 9, R - 3, 1.2, (x, z) => {
       const s = 0.8 + rand() * 0.9;
@@ -318,12 +325,15 @@ export function createOuterIsland(island: OuterId): OuterIsland {
       const r = 2.2 + rand() * 2.8;
       if (!clearAt(clear, x, z, r)) return;
       poolList.push({ x, z, r });
-      pools.add(x, 0.05, z, r, 1, r * (0.7 + rand() * 0.3), rand() * 3, undefined, -Math.PI / 2);
+        // CircleGeometry is an XY disc before its rotation onto the ground.
+        pools.add(x, 0.05, z, r, r * (0.85 + rand() * 0.15), 1, rand() * 3, undefined, -Math.PI / 2);
     });
     pools.done();
-    const pads = new Inst(new THREE.CircleGeometry(0.5, 8), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 })), 90, isle, tracker);
+    const pads = new Inst(new THREE.CircleGeometry(0.5, 10, 0.17, Math.PI * 2 - 0.34), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -3 })), 90, isle, tracker);
     const reedsBox = new Inst(new THREE.BoxGeometry(0.07, 1, 0.07), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1 })), 420, isle, tracker);
     const tips = new Inst(new THREE.CylinderGeometry(0.07, 0.07, 0.4, 5), tracker.track(new THREE.MeshStandardMaterial({ color: 0x4a3220, flatShading: true })), 140, isle, tracker);
+    const reedMatrix = new THREE.Matrix4();
+    const reedTip = new THREE.Vector3();
     for (const p of poolList) {
       for (let k = 0; k < 6; k++) {
         const a = rand() * Math.PI * 2;
@@ -336,8 +346,13 @@ export function createOuterIsland(island: OuterId): OuterIsland {
         const h = 1.1 + rand() * 1.3;
         const x = p.x + Math.cos(a) * d;
         const z = p.z + Math.sin(a) * d;
-        reedsBox.addMix(x, h / 2, z, 1, h, 1, 0, 0x6f8a3a, 0xb0a460, rand(), (rand() - 0.5) * 0.25, (rand() - 0.5) * 0.25);
-        if (k % 4 === 0) tips.add(x, h - 0.1, z, 1, 1, 1);
+        const tone = rand(), rx = (rand() - 0.5) * 0.25, rz = (rand() - 0.5) * 0.25;
+        reedsBox.addMix(x, h / 2, z, 1, h, 1, 0, 0x6f8a3a, 0xb0a460, tone, rx, rz);
+        if (k % 4 === 0) {
+          reedsBox.mesh.getMatrixAt(reedsBox.count - 1, reedMatrix);
+          reedTip.set(0, 0.5, 0).applyMatrix4(reedMatrix);
+          tips.add(reedTip.x, reedTip.y, reedTip.z, 1, 1, 1, 0, undefined, rx, rz);
+        }
       }
     }
     place(60, 8, R - 3, 1.0, (x, z) => {
@@ -345,6 +360,7 @@ export function createOuterIsland(island: OuterId): OuterIsland {
       reedsBox.addMix(x, h / 2, z, 1, h, 1, 0, 0x6f8a3a, 0xb0a460, rand(), (rand() - 0.5) * 0.25, (rand() - 0.5) * 0.25);
     });
     pads.done();
+    updates.push(t => { pads.mesh.position.y = 0.012 * Math.sin(t * 1.6); });
     reedsBox.done();
     tips.done();
 
@@ -387,7 +403,18 @@ export function createOuterIsland(island: OuterId): OuterIsland {
         br.position.z = Math.sin(k * 1.7) * 0.5;
         br.rotation.set(Math.sin(k * 1.3) * 0.9, k * 1.7, Math.cos(k * 1.9) * 1.0);
         t.add(br);
-        t.add(block(0.18, 1.1, 0.18, barkLight, br.position.x * 2.2, y - 0.4 - k * 0.6, br.position.z * 2.2, 0.05)).rotation.z = 0.7;
+        const twig = block(0.18, 1.1, 0.18, barkLight, br.position.x * 2.2, y - 0.4 - k * 0.6, br.position.z * 2.2, 0.05);
+        twig.rotation.z = 0.7;
+        t.add(twig);
+        // Draped moss and tiny clusters of luminous shelf fungus.
+        const fringe = block(0.34, 1.45, 0.36, mat(0x528557), twig.position.x, twig.position.y - 0.82, twig.position.z, 0.15);
+        t.add(fringe);
+        for (let j = 0; j < 2; j++) {
+          const shelf = block(0.86 - j * 0.26, 0.12, 0.6, mat(0x58d4aa, 0.32),
+            Math.cos(k * 1.7) * 0.65, k + 1.4 + j * 0.32, Math.sin(k * 1.7) * 0.65, 0.055);
+          shelf.rotation.y = -k * 1.7;
+          t.add(shelf);
+        }
       }
       isle.add(t);
     }
@@ -404,7 +431,8 @@ export function createOuterIsland(island: OuterId): OuterIsland {
 
     // Low mist: two big translucent discs that drift slowly.
     const mistTex = tracker.track(mistTexture());
-    const mistMat = tracker.track(new THREE.MeshBasicMaterial({ map: mistTex, color: 0xcfe0c8, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }));
+    const mistMat = tracker.track(new THREE.MeshBasicMaterial({ map: mistTex, color: 0xcfe0c8, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }));
+    mistMat.forceSinglePass = true;
     const mists: THREE.Mesh[] = [];
     for (const y of [0.7, 1.7]) {
       const mist = new THREE.Mesh(tracker.track(new THREE.CircleGeometry(R + 6, 32)), mistMat);
@@ -419,6 +447,11 @@ export function createOuterIsland(island: OuterId): OuterIsland {
       mists[1]!.rotation.z = t * 0.02;
     });
   }
+
+  // Batch the still timber, pond rim, stone trim and snags. The canopy,
+  // lights, animated water and temple orb keep their original transforms.
+  const scenery = bakeStatic(isle, isFlaggedStatic);
+  if (scenery) isle.add(tracker.track(scenery).group);
 
   const background = new THREE.Color(look.sky.fog);
   const fog = new THREE.Fog(look.sky.fog, look.fogNear, look.fogFar);

@@ -6,7 +6,7 @@ import type { MachineModel } from './types';
 const STRIPE = 1.2;
 let beltTex: THREE.CanvasTexture | null = null;
 let beltMat: THREE.MeshStandardMaterial | null = null;
-const planeCache = new Map<number, THREE.PlaneGeometry>();
+let ribbon: THREE.BufferGeometry | null = null;
 
 function beltMaterial(): THREE.MeshStandardMaterial {
   if (!beltMat) {
@@ -16,7 +16,15 @@ function beltMaterial(): THREE.MeshStandardMaterial {
     const g = c.getContext('2d')!;
     g.fillStyle = '#3b3a42';
     g.fillRect(0, 0, 64, 32);
-    g.fillStyle = '#55535e';
+    g.fillStyle = '#282334';
+    g.fillRect(0, 0, 2, 32);
+    g.fillRect(32, 0, 2, 32);
+    g.fillStyle = '#918698';
+    for (const y of [2, 28]) {
+      g.fillRect(6, y, 3, 2);
+      g.fillRect(38, y, 3, 2);
+    }
+    g.fillStyle = '#e7af63';
     g.beginPath();
     g.moveTo(8, 4);
     g.lineTo(32, 16);
@@ -33,17 +41,34 @@ function beltMaterial(): THREE.MeshStandardMaterial {
   return beltMat;
 }
 
-/** Plane whose UVs repeat once per STRIPE blocks of length. */
-function beltPlane(len: number): THREE.PlaneGeometry {
-  const key = Math.round(len * 100);
-  let g = planeCache.get(key);
-  if (!g) {
-    g = new THREE.PlaneGeometry(len, BELT_WIDTH);
-    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
-    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (len / STRIPE));
-    planeCache.set(key, g);
+/** Share the edge at each right-angle turn so the arrows flow around it without overlapping planes. */
+export function beltRibbon(): THREE.BufferGeometry {
+  if (ribbon) return ribbon;
+  const vertices: number[] = [];
+  const uv: number[] = [];
+  const indices: number[] = [];
+  let distance = 0;
+  for (let i = 0; i < BELT_POINTS.length; i++) {
+    const p = BELT_POINTS[i]!;
+    const prev = BELT_POINTS[i - 1] ?? p;
+    const next = BELT_POINTS[i + 1] ?? p;
+    distance += Math.hypot(p.x - prev.x, p.z - prev.z);
+    const dx = Math.sign(next.x - prev.x);
+    const dz = Math.sign(next.z - prev.z);
+    for (const side of [-1, 1]) {
+      const w = side * BELT_WIDTH / 2;
+      vertices.push(p.x - dz * w, BELT_Y, p.z + dx * w);
+      uv.push(distance / STRIPE, side === 1 ? 0 : 1);
+    }
+    const j = i * 2;
+    if (i) indices.push(j - 2, j - 1, j, j, j - 1, j + 1);
   }
-  return g;
+  ribbon = new THREE.BufferGeometry();
+  ribbon.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  ribbon.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  ribbon.setIndex(indices);
+  ribbon.computeVertexNormals();
+  return ribbon;
 }
 
 /**
@@ -54,7 +79,10 @@ export function buildConveyor(slotX: number, slotZ: number): MachineModel {
   const g = new THREE.Group();
   const frame = mat(C.ironDark);
   const leg = mat(C.iron);
-  const bm = beltMaterial();
+  const top = new THREE.Mesh(beltRibbon(), beltMaterial());
+  top.position.set(-slotX, 0, -slotZ);
+  top.receiveShadow = true;
+  g.add(top);
   for (let i = 1; i < BELT_POINTS.length; i++) {
     const a = BELT_POINTS[i - 1]!;
     const b = BELT_POINTS[i]!;
@@ -65,15 +93,21 @@ export function buildConveyor(slotX: number, slotZ: number): MachineModel {
     const seg = new THREE.Group();
     seg.position.set(cx, 0, cz);
     seg.rotation.y = yaw;
-    const top = new THREE.Mesh(beltPlane(len), bm);
-    top.rotation.x = -Math.PI / 2;
-    top.position.y = BELT_Y;
-    top.receiveShadow = true;
-    seg.add(top);
-    seg.add(block(len, 0.24, 0.16, frame, 0, BELT_Y - 0.1, BELT_WIDTH / 2 + 0.06, 0.04));
-    seg.add(block(len, 0.24, 0.16, frame, 0, BELT_Y - 0.1, -BELT_WIDTH / 2 - 0.06, 0.04));
+    // Both corners turn the same way. Stop the inside rail short and extend the outside rail.
+    for (const s of [-1, 1]) {
+      const z = s * (BELT_WIDTH / 2 + 0.06);
+      const start = i > 1 ? -z : 0;
+      const end = i < BELT_POINTS.length - 1 ? -z : 0;
+      seg.add(block(len + start + end, 0.24, 0.16, frame, (end - start) / 2, BELT_Y - 0.1, z, 0.04));
+    }
     for (let t = 0.5; t < len; t += 3) {
-      for (const s of [-1, 1]) seg.add(block(0.18, BELT_Y - 0.1, 0.18, leg, t - len / 2, (BELT_Y - 0.1) / 2, s * (BELT_WIDTH / 2 + 0.06), 0.03));
+      for (const s of [-1, 1]) {
+        const x = t - len / 2;
+        const z = s * (BELT_WIDTH / 2 + 0.06);
+        seg.add(block(0.2, BELT_Y - 0.1, 0.2, leg, x, (BELT_Y - 0.1) / 2, z, 0.03));
+        seg.add(block(0.32, 0.28, 0.22, mat(C.copper), x, BELT_Y - 0.1, z, 0.04));
+        seg.add(block(0.1, 0.1, 0.26, mat(C.gold), x, BELT_Y - 0.1, z, 0));
+      }
     }
     g.add(seg);
   }

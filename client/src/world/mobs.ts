@@ -166,6 +166,7 @@ function buildGolem(): Model {
 function buildWild(species: string): Model {
   const def = DINO_BY_ID.get(species) ?? DINOS[0]!;
   const rig = new DinoRig(def, 1);
+  const pose = { walk: 0, phase: 0, time: 0, look: NaN, hop: 0 };
   const root = new THREE.Group();
   root.add(rig.root);
   return {
@@ -175,7 +176,11 @@ function buildWild(species: string): Model {
     animate(walk, attack, time, phase, hop = 0) {
       const a = attack > 0 ? Math.sin(attack * Math.PI) : 0;
       rig.root.position.z = a * 0.7;
-      rig.pose({ walk, phase, time, look: NaN, hop: Math.max(hop, a * 0.35) });
+      pose.walk = walk;
+      pose.phase = phase;
+      pose.time = time;
+      pose.hop = Math.max(hop, a * 0.35);
+      rig.pose(pose);
     },
     dispose: () => rig.dispose(),
   };
@@ -491,7 +496,7 @@ export class MobField {
       a.far = calm && isFar(a.far, lodD2(a.pose.x, a.pose.z), lod.dinoDist);
       if (a.far) {
         if (!a.bake) {
-          a.bake = bakeStatic(a.model.root, () => true);
+          a.bake = bakeStatic(a.model.root, () => true, true);
           if (a.bake) a.model.root.add(a.bake.group);
         }
         if (a.bake) continue;

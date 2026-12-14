@@ -7,10 +7,10 @@ export interface SceneLights {
 }
 
 export function addLights(scene: THREE.Scene): SceneLights {
-  const hemi = new THREE.HemisphereLight(0xbfefff, 0x4a3b36, 1.1);
+  const hemi = new THREE.HemisphereLight(0xfff4e2, 0xa08aba, 1.48);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xffe2b0, 2.6);
+  const sun = new THREE.DirectionalLight(0xffe1ae, 2.3);
   sun.position.set(50, 80, 30);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -22,6 +22,7 @@ export function addLights(scene: THREE.Scene): SceneLights {
   cam.bottom = -e;
   cam.near = 10;
   cam.far = 220;
+  sun.shadow.radius = 2;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.05;
   scene.add(sun);

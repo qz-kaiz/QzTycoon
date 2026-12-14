@@ -12,7 +12,7 @@ export function isFar(wasFar: boolean, d2: number, dist: number): boolean {
 
 /** Shared per-frame state: where the camera is and how far the quality setting lets detail reach. */
 /** `enabled` false (dev: ?lod=off) turns every distance switch, the plot bake and the following shadow box off, for before/after measurements. */
-export const lod = { x: 0, z: 0, dinoDist: 60, dwarfDist: 70, plotDist: 95, enabled: true };
+export const lod = { x: 0, z: 0, dinoDist: 60, dwarfDist: 70, plotDist: 95, density: 1, enabled: true };
 
 export function setLodCamera(x: number, z: number): void {
   lod.x = x;

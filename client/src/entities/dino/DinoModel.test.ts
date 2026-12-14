@@ -33,6 +33,35 @@ describe('DinoRig', () => {
     });
   }
 
+  it('blinks independently on shared heads and freezes with open eyes in one draw', () => {
+    const a = new DinoRig(DINOS[0]!);
+    const b = new DinoRig(DINOS[0]!);
+    const eyes = (rig: DinoRig) => {
+      let blink = -1;
+      rig.root.traverseVisible((o) => {
+        if (o instanceof THREE.Mesh && o.morphTargetInfluences) blink = o.morphTargetInfluences[0]!;
+      });
+      return blink;
+    };
+    let max = 0;
+    for (let i = 1; i < 320; i++) {
+      a.pose({ walk: 0, phase: 0, time: i / 60, look: 0, hop: 0 });
+      max = Math.max(max, eyes(a));
+    }
+    expect(max).toBeGreaterThan(0.95);
+    expect(eyes(b)).toBe(0);
+    a.setFrozen(true);
+    a.setLevel(DINO_SHINY_LEVEL);
+    let draws = 0;
+    a.root.traverseVisible((o) => { if (o instanceof THREE.Mesh) draws++; });
+    expect(draws).toBe(1);
+    expect(eyes(a)).toBe(-1);
+    a.setFrozen(false);
+    expect(eyes(a)).toBe(0);
+    a.dispose();
+    b.dispose();
+  });
+
   it('scales with the species and gets bigger at the big level', () => {
     const def = DINOS[0]!;
     const small = new DinoRig(def, 1);
@@ -51,6 +80,19 @@ describe('DinoRig', () => {
     rig.setLevel(2);
     expect(sparkles()).toBe(0);
     rig.dispose();
+  });
+
+  it('finishes a hatch after the same elapsed time at different frame rates', () => {
+    for (const fps of [20, 60, 120]) {
+      const rig = new DinoRig(DINOS[0]!);
+      rig.startPop();
+      for (let i = 0; i < fps / 2; i++) {
+        rig.pose({ walk: 0, phase: 0, time: i / fps, look: 0, hop: 0 }, 1 / fps);
+      }
+      rig.setFrozen(true);
+      expect(rig.isFrozen).toBe(true);
+      rig.dispose();
+    }
   });
 
   it('animates the walk cycle without allocating or producing NaN', () => {

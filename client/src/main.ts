@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import './ui/theme.css';
 import { render, h } from 'preact';
 import {
   InviteBook,
@@ -18,7 +19,7 @@ import {
   type PlayerInfo,
   type TagBox,
 } from './logic/social';
-import { defaultSocial, type SocialActions, type SocialHud } from './ui/Social';
+import type { SocialActions, SocialHud } from './ui/Social';
 import type { MinimapFrame } from './ui/Minimap';
 import { LEADERBOARD_IDS, LEADERBOARD_PERIODS, LEADERBOARD_INFO, type LeaderboardId, type LeaderboardPeriod, type LeaderboardMessage } from '@qztycoon/shared';
 import {
@@ -39,7 +40,6 @@ import {
   SQUAD_STYLE_BY_BODY,
   RARITY_INFO,
   plotLayout,
-  clampToIsland,
   formatCash,
   piecesNeeded,
   shopDay,
@@ -49,7 +49,6 @@ import {
   MOBS,
   MOB_SPAWNS,
   PORTALS,
-  PORTAL_RANGE,
   REGIONS,
   ISLAND_CENTERS,
   PLOT_SLOTS,
@@ -71,7 +70,6 @@ import {
   rockLayout,
   canRide,
   type WeaponId,
-  VAULT_THEFT_SHARE,
   maxHp as maxHpFor,
   mineLayer,
   strength as strengthFor,
@@ -79,9 +77,9 @@ import {
   type RegionId,
   type AccountInfo,
   type ChatMessage,
-  type PlotStateShape,
   CRATER_ORIGIN,
   CRATER_RADIUS,
+  UPGRADE_BY_ID,
   UPGRADES,
   hasGrandForge,
   speciesOfIsland,
@@ -92,6 +90,7 @@ import { Input } from './engine/input';
 import { addLights, followSun } from './engine/lights';
 import { createRenderer, handleResize, renderLimits } from './engine/renderer';
 import { loadDwarf } from './entities/dwarfModel';
+import { MenuScene } from './world/MenuScene';
 import { PlayerView } from './entities/PlayerView';
 import { AuthApiError, authApi, loadToken, saveToken } from './net/auth';
 import { backoffMs } from './net/backoff';
@@ -117,7 +116,7 @@ import { GameMenu, LoadingCard, type MenuView } from './ui/GameMenu';
 import { DEFAULT_SETTINGS, loadSettings, qualityParams, sanitizeSettings, saveSettings, type Settings } from './logic/settings';
 import { TUTORIAL_IDS, newSticky, observe, resolveTutorial, tipText, type TutorialState, type TutorialView } from './logic/tutorial';
 import { Menu, type MenuScreen } from './ui/Menu';
-import { cheapestAffordable, clearArrowOfBars, edgeArrow, pushOutOfCircles, ROCK_COLLIDE_RADIUS, type EdgeArrow, type OreCounts } from './logic/econ';
+import { clearArrowOfBars, edgeArrow, pushOutOfCircles, ROCK_COLLIDE_RADIUS, type EdgeArrow, type OreCounts } from './logic/econ';
 import { EdgeArrowEl, WarningOverlay, centerOf, confetti, flyCoins } from './ui/fx';
 import { Fx } from './world/Fx';
 import { Interactor } from './world/Interactor';
@@ -127,7 +126,7 @@ import { PlotView, plotLod } from './world/PlotView';
 import { createShowcase, type Showcase } from './dev/showcase';
 import { createStress } from './dev/stress';
 import { PerfMeter } from './logic/perf';
-import { rumbleScale, shakeImpulse, warningGlow, skyTintLevel, ashLevel, dustInterval, rarityGlow, reviveDelay, revivePlan, damageScale } from './logic/momentFx';
+import { rumbleScale, shakeImpulse, warningGlow, skyTintLevel, ashLevel, dustInterval, reviveDelay, revivePlan, damageScale } from './logic/momentFx';
 import { MomentFx } from './world/MomentFx';
 import { lod, setLodCamera } from './logic/lod';
 import { createMine, type Mine } from './world/mine';
@@ -156,13 +155,11 @@ import {
   type Push,
   type PushPose,
 } from './logic/endgame';
-import { HoverButton } from './world/HoverButton';
+import { BUTTON_LAYER, HoverButton } from './world/HoverButton';
 import { FENCE_HALF } from './world/borders';
 import {
-  canSwing,
   classifyHit,
   damageText,
-  decideAttack,
   isMineRegion,
   lowHpVignette,
   plotAt,
@@ -170,7 +167,6 @@ import {
   pvpStatus,
   type HitCandidate,
 } from './logic/combat';
-import { PALETTE } from './world/palette';
 import { WeaponFx } from './world/WeaponFx';
 import { defaultWeaponHud } from './ui/WeaponBar';
 import {
@@ -303,6 +299,7 @@ function applySettings(): void {
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
   }
+  lod.density = q.density;
   fx.density = q.density;
   eruptionFx.density = q.density;
   moments.density = q.density;
@@ -480,13 +477,20 @@ function labSummary(): { pieces: number; sets: number; dust: number } {
 let myPlot = -1;
 let myColor: number = PLAYER_COLORS[0];
 const plotViews: PlotView[] = [];
+const stationStats = {
+  get cash() { return myCash; },
+  get carried() { return myCarried; },
+  get mined() { return myMined; },
+  get capacity() { return capacity(); },
+};
 for (let i = 0; i < PLOT_COUNT; i++) {
   const view = new PlotView(i, {
     myPlot: () => myPlot,
     myColor: () => myColor,
     claim: (index) => net?.claimPlot(index),
     openSquad: () => openPanel('squad'),
-    stats: () => ({ cash: myCash, carried: myCarried, mined: myMined, capacity: capacity(), lab: labSummary() }),
+    stats: () => stationStats,
+    labSummary,
     openLab: () => openPanel('lab'),
     askReforge: () => setHud({ eg: setEg({ confirm: reforgeEstimate(myCash, plotVault[myPlot] ?? 0, myOwned) }) }),
     steal: (plot) => {
@@ -634,8 +638,14 @@ function syncEndgameHud(now: number): void {
 }
 /** Buying: a ring and a dust puff where the new machine lands (the machine itself scales in with an overshoot). */
 function buyFx(view: PlotView, id: string): void {
-  const bp = view.stations.buttonWorld(id, _v) ?? _v.set(myPos.x, 0, myPos.z);
-  moments.ring(bp.x, 0.15, bp.z, 0xffd23f, 2.2, 0.5);
+  const def = UPGRADE_BY_ID.get(id);
+  if (!def || myRegion !== 'volcano') return;
+  // Remote purchases have no local button. The slot survives the patch that removes it.
+  const bp = view.stations.slotWorld(def.slot, 0, _v);
+  const color = def.dropperOre ? ORES[def.dropperOre].color : 0xffd23f;
+  moments.ring(bp.x, 0.15, bp.z, color, 2.2, 0.5);
+  moments.flash(bp.x, 1.3, bp.z, 0xffc05c, 3.6, 0.42);
+  fx.burst(bp.x, 0.65, bp.z, 0xffec99, 11, 2.6, 0.13, 0.82);
   moments.dust(bp.x, 0.4, bp.z, true);
 }
 /** The finish of a revive (or a gift): flash, shock rings, confetti in the rarity colour, the dino hops. */
@@ -2030,7 +2040,7 @@ function updateEruption(dt: number, time: number, now: number): void {
     if (eruptionClock.known) onPhaseChange(prevPhase, phase);
     prevPhase = phase;
   }
-  eruptionFx.update(dt, time, phase, eruptionClock.cycle, eruptionClock.openElapsedMs(now), myRegion === 'volcano');
+  eruptionFx.update(dt, time, phase, eruptionClock.cycle, eruptionClock.openElapsedMs(now), myRegion === 'volcano', camera);
   if (myRegion === 'volcano_mine') crack.update(dt, time, phase);
   // Screen glow and sky tint on every surface and mine; ash only where the volcano's smoke reaches (the island and its mine).
   const total = phase === 'warning' ? ERUPTION_WARNING_MS : 0;
@@ -2109,7 +2119,7 @@ function updateArrow(): void {
     if (tutorialView.id !== 'upgrade') return;
   }
   const plot = plotViews[myPlot];
-  const up = plot && net && meView && myRegion === 'volcano' ? cheapestAffordable(myOwned, myMined, myCash, myIslands) : null;
+  const up = plot && net && meView && myRegion === 'volcano' ? plot.stations.cheapest : null;
   if (!plot || !up) return edgeArrowEl.hide();
   plot.stations.slotWorld(up.slot, 4, _v);
   _v2.copy(_v).project(camera);
@@ -2408,8 +2418,12 @@ const socialActions: SocialActions = {
   onRespond: (from, accept) => {
     inviteBook.remove(from);
     if (net) {
-      if (accept) for (const step of acceptSteps(myPartyId() !== '')) step === 'leave' ? net.partyLeave() : net.partyRespond(from, true);
-      else net.partyRespond(from, false);
+      if (accept) {
+        for (const step of acceptSteps(myPartyId() !== '')) {
+          if (step === 'leave') net.partyLeave();
+          else net.partyRespond(from, true);
+        }
+      } else net.partyRespond(from, false);
     }
     syncSocial(true);
   },
@@ -2438,6 +2452,7 @@ const vel = { x: 0, z: 0 };
 const pose: Pose = { x: 0, y: 0, z: 0, rotY: 0 };
 let last = performance.now();
 let menuYaw = 0;
+let menuScene: MenuScene | null = null;
 
 const perfMeter = new PerfMeter();
 function frame(): void {
@@ -2445,6 +2460,13 @@ function frame(): void {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
 
+  const portrait = !net && !showcase && screen.kind !== 'hidden' && innerWidth > 800;
+  if (portrait) camera.layers.disable(BUTTON_LAYER);
+  else camera.layers.enable(BUTTON_LAYER);
+  if (!portrait && menuScene) {
+    menuScene.dispose();
+    menuScene = null;
+  }
   if (net && meView) {
     followCam.orbit(input.consumeYaw(), input.consumePitch());
     followCam.zoom(input.consumeZoom());
@@ -2501,6 +2523,9 @@ function frame(): void {
   } else {
     if (showcase) {
       showcase.update(dt, now / 1000, camera);
+    } else if (portrait) {
+      menuScene ??= new MenuScene(scene);
+      menuScene.update(camera, dt, now / 1000);
     } else {
       // Menu backdrop: slow orbit around the island.
       menuYaw += dt * 0.08;
@@ -2559,13 +2584,13 @@ function frame(): void {
   rockField.update(dt, camera);
   fx.update(dt);
   moments.update(dt);
-  for (let i = 0; i < plotViews.length; i++) {
+  if (vis.plots) for (let i = 0; i < plotViews.length; i++) {
     const v = plotViews[i]!;
     v.update(dt, time, camera);
     v.dinos.update(dt, time, camera.position, ownerLocal(i));
   }
   tickShiny(time);
-  dinoShop.update(dt, time, camera);
+  if (vis.shop) dinoShop.update(dt, time, camera);
   boneFx.update(dt);
   interactor.active = !!(net && meView) && panel === 'none' && !myKo && gameMenu === null;
   const hovered = interactor.update(net && meView ? myPos : null);

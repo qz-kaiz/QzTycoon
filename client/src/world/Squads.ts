@@ -11,6 +11,7 @@ export interface OwnerPose {
   rotY: number;
 }
 
+const poseScratch = { walk: 0, phase: 0, time: 0, look: 0, hop: 0 };
 const FOLLOW_MAX_SPEED = 13;
 const TELEPORT_DIST = 24;
 const WIGGLE_S = 0.45;
@@ -204,7 +205,11 @@ export class Squads {
       r.x += r.dx * 11 * dt;
       r.z += r.dz * 11 * dt;
       r.rig.root.position.set(r.x, 0, r.z);
-      r.rig.pose({ walk: 1, phase: r.t * 22, time, look: 0, hop: 0 });
+      poseScratch.walk = 1;
+      poseScratch.phase = r.t * 22;
+      poseScratch.time = time;
+      poseScratch.look = poseScratch.hop = 0;
+      r.rig.pose(poseScratch);
       if (r.t > 1.1) {
         r.done(r.x, r.z);
         r.rig.dispose();
@@ -299,8 +304,17 @@ export class Squads {
         m.rig.root.position.set(px, py, pz);
         m.rig.root.rotation.y = m.heading;
         m.rig.root.rotation.x = -rear * 0.4;
+        // Bank through turns, then settle level as the squad catches up.
+        const bank = Math.sin(Math.atan2(faceX, faceZ) - m.heading) * m.walk;
+        const lean = m.rig.def.body === 'flyer' ? 0.36 : 0.11;
+        m.rig.root.rotation.z += (-bank * lean - m.rig.root.rotation.z) * (1 - Math.exp(-9 * dt));
         m.rig.lod(lodD2(m.x, m.z), lod.dinoDist);
-        m.rig.pose({ walk: m.walk, phase: m.phase, time: time + i, look: 0, hop });
+        poseScratch.walk = m.walk;
+        poseScratch.phase = m.phase;
+        poseScratch.time = time + i;
+        poseScratch.hop = hop;
+        poseScratch.look = m.atk || m.walk > 0.15 ? 0 : NaN;
+        m.rig.pose(poseScratch);
       }
     }
   }
