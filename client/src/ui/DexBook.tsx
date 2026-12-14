@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { RARITIES, RARITY_INFO, dinoPower, type DinoDef, type Rarity } from '@qztycoon/shared';
 import { ISLAND_IDS } from '@qztycoon/shared';
 import { dexReward } from '../logic/endgame';
 import endStyles from './Endgame.module.css';
-import { groupDex, type DexEntry } from '../logic/dinos';
+import { filterDex, groupDex, type DexEntry } from '../logic/dinos';
 import { DinoThumb } from './DinoThumb';
 import { RideButton, type RideInfo } from './WeaponBar';
 import styles from './Dino.module.css';
@@ -24,13 +24,16 @@ export function DexBook({ dinos, fossils, found: everOwned = [], ride, onClose }
   const [rarity, setRarity] = useState<Rarity | 'all'>('all');
   const [selected, setSelected] = useState<string | null>(null);
   const [foundOnly, setFoundOnly] = useState(false);
+  const [query, setQuery] = useState('');
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [query, rarity, foundOnly]);
   const all = useMemo(() => groupDex(dinos, fossils, 'all', everOwned), [dinos, fossils, everOwned]);
   const found = all.reduce((s, g) => s + g.found, 0);
   const count = all.reduce((s, g) => s + g.entries.length, 0);
-  const groups = useMemo(() => all.map((g) => ({
-    ...g,
-    entries: g.entries.filter((e) => (!foundOnly || e.found) && (rarity === 'all' || e.def.rarity === rarity)),
-  })), [all, foundOnly, rarity]);
+  const groups = useMemo(() => filterDex(all, rarity, foundOnly, query), [all, foundOnly, rarity, query]);
+  const matches = groups.reduce((s, g) => s + g.entries.length, 0);
   const sel = useMemo(() => {
     const entries = groups.flatMap((g) => g.entries);
     return entries.find((e) => e.def.id === selected) ?? entries.find((e) => e.found) ?? entries[0];
@@ -52,7 +55,22 @@ export function DexBook({ dinos, fossils, found: everOwned = [], ride, onClose }
           ✕
         </button>
       </div>
-      <div class={styles.filters}>
+      <div class={styles.search}>
+        <input type="search" value={query} aria-label="Search discovered dinosaurs" placeholder="Search found names or meanings"
+          onInput={e => setQuery(e.currentTarget.value)}
+          onKeyDown={e => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (query) setQuery('');
+            else onClose();
+          }} />
+        <span role="status">{matches} shown</span>
+        {(query || foundOnly || rarity !== 'all') && (
+          <button class={styles.chip} onClick={() => { setQuery(''); setFoundOnly(false); setRarity('all'); }}>Reset</button>
+        )}
+      </div>
+      <div class={styles.filters} role="group" aria-label="Filter by rarity or discovery">
         <button aria-pressed={rarity === 'all'} class={rarity === 'all' ? styles.chipOn : styles.chip} onClick={() => setRarity('all')}>
           All
         </button>
@@ -72,8 +90,8 @@ export function DexBook({ dinos, fossils, found: everOwned = [], ride, onClose }
         </button>
       </div>
       <div class={styles.bookBody}>
-        <div class={`${styles.scroll} ${styles.dexList}`}>
-          {!sel && <p class={styles.empty}>No matches. Try a different filter.</p>}
+        <div ref={list} class={`${styles.scroll} ${styles.dexList}`}>
+          {!sel && <p class={styles.empty}>No matches. {query ? 'Search only includes dinos you’ve found.' : 'Try a different filter.'}</p>}
           {groups.map(
             (g) =>
               g.entries.length > 0 && (

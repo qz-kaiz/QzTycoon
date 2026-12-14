@@ -2,6 +2,10 @@ import styles from './Hud.module.css';
 
 /** Coins that arc from one screen point to another (cash counter <-> a 3D button). */
 export function flyCoins(from: { x: number; y: number }, to: { x: number; y: number }, count: number, onArrive?: () => void): void {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    onArrive?.();
+    return;
+  }
   for (let i = 0; i < count; i++) {
     const el = document.createElement('div');
     el.className = styles.coinFx!;
@@ -63,6 +67,7 @@ export function centerOf(id: string): { x: number; y: number } | null {
 
 /** A burst of falling confetti across the top of the screen (DOM bits, removed when done). */
 export function confetti(count = 70): void {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const colors = ['#ffd23f', '#ff6aa8', '#3bceac', '#7be07b', '#7af3ff', '#ff8a2a', '#b072ff'];
   for (let i = 0; i < count; i++) {
     const el = document.createElement('div');

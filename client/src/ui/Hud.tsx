@@ -110,31 +110,23 @@ export function shortNumber(n: number): string {
   return formatCash(n).replace('$', '');
 }
 
-/** Cash number that eases toward its target instead of jumping. */
+/** Keep the balance exact while the coin reacts to new income. */
 function CashCounter({ value }: { value: number }) {
-  const [shown, setShown] = useState(value);
-  const cur = useRef(value);
-  const [bump, setBump] = useState(0);
+  const previous = useRef(value);
+  const number = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const from = cur.current;
-    if (from === value) return;
-    if (value > from) setBump((b) => b + 1);
-    const start = performance.now();
-    const dur = Math.min(900, 250 + Math.abs(value - from) * 4);
-    let raf = 0;
-    const tick = () => {
-      const k = Math.min(1, (performance.now() - start) / dur);
-      const e = 1 - Math.pow(1 - k, 3);
-      cur.current = from + (value - from) * e;
-      setShown(cur.current);
-      if (k < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const gained = value > previous.current;
+    previous.current = value;
+    if (!gained || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const bump = number.current?.animate(
+      [{ transform: 'scale(1)' }, { transform: 'scale(1.09)' }, { transform: 'scale(1)' }],
+      { duration: 245, easing: 'ease-out' },
+    );
+    return () => bump?.cancel();
   }, [value]);
   return (
-    <span key={bump} class={styles.cashNum}>
-      {formatCash(shown)}
+    <span ref={number} class={styles.cashNum} title={`$${Math.floor(value).toLocaleString('en-US')}`}>
+      {formatCash(value)}
     </span>
   );
 }
@@ -214,7 +206,7 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
       <div class={styles.econ} data-hud-zone>
         <div class={styles.wallet}>
           <div class={styles.cash} id="cash-counter">
-            <span class={styles.coin}>$</span>
+            <span class={styles.coin} aria-hidden="true">◆</span>
             <CashCounter value={cash} />
           </div>
           <div class={styles.dinoRow}>
@@ -241,7 +233,7 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
           </div>
         </div>
         <div class={`${styles.pack} ${packed >= capacity ? styles.packFull : ''}`}>
-          <strong>🎒 {packed} / {capacity}</strong>
+          <strong>🎒 {packed} / {capacity}{packed >= capacity && ' · Full'}</strong>
           {ORE_IDS.filter((id) => (carried[id] ?? 0) > 0).map((id) => (
             <span key={id} class={styles.chip}>
               <i style={{ background: hex(ORES[id].color) }} />
@@ -250,7 +242,7 @@ export function Hud({ status, playerCount, name, plot, toasts, cash, carried, mi
           ))}
         </div>
         {discoveries.length > 0 && (
-          <div class={styles.progress}>
+          <div class={styles.progress} role="group" aria-label="Ore discoveries">
             {discoveries.map((d) => (
               <div key={d.ore} class={styles.discover}>
                 <span>{ORES[d.ore].name} {d.have}/{DISCOVER_COUNT}</span>

@@ -46,7 +46,7 @@
   .hpSub { display: none; }
   .slot { width: min(15vw, 64px); height: min(15vw, 64px); overflow: hidden; }
   .slots { gap: 4px; }
-  .boss { align-self: flex-end; width: 42vw; }
+  .boss { align-self: center; width: min(80vw, 380px); }
   .bossName { font-size: 15px; }
   .koTitle { font-size: 30px; }
 }

@@ -8,6 +8,10 @@ function part(name: string) {
   return el;
 }
 
+function updateText(el: HTMLElement, value: string): void {
+  if (el.textContent !== value) el.textContent = value;
+}
+
 /** Follow the coin each frame, but only reformat prices and measure the HUD on the slower UI tick. */
 export class InfoCard {
   private readonly el = part(styles.card!);
@@ -35,11 +39,11 @@ export class InfoCard {
 
   private refresh(button: HoverButton): void {
     const info = button.info();
-    this.title.textContent = info.title;
-    this.price.textContent = info.price ?? '';
-    this.effect.textContent = info.effect ?? '';
-    this.body.textContent = info.body;
-    this.action.textContent = info.action;
+    updateText(this.title, info.title);
+    updateText(this.price, info.price ?? '');
+    updateText(this.effect, info.effect ?? '');
+    updateText(this.body, info.body);
+    updateText(this.action, info.action);
     this.action.classList.toggle(styles.locked!, info.state === 'locked');
     this.width = this.el.offsetWidth;
     this.height = this.el.offsetHeight;
@@ -58,7 +62,7 @@ export class InfoCard {
 
   update(button: HoverButton | null, camera: THREE.Camera): void {
     if (button) button.root.getWorldPosition(this.v).project(camera);
-    if (!button || this.v.z > 1 || this.v.z < -1) {
+    if (!button || Math.abs(this.v.z) > 1 || Math.abs(this.v.x) > 1.1 || Math.abs(this.v.y) > 1.1) {
       if (this.shown) this.el.hidden = true;
       this.shown = null;
       return;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
   LEADERBOARD_INFO,
+  PARTY_MAX,
   type LeaderboardId,
   type LeaderboardMessage,
   type LeaderboardPeriod,
@@ -101,10 +102,10 @@ export function SocialColumn({ social, panel, actions, onPanel }: { social: Soci
   return (
     <div class={styles.right} data-hud-zone>
       <div class={styles.btns}>
-        <button class={`${styles.btn} ${panel === 'party' ? styles.btnOn : ''}`} onClick={() => onPanel(panel === 'party' ? 'none' : 'party')} title="Party (P)">
+        <button aria-expanded={panel === 'party'} class={`${styles.btn} ${panel === 'party' ? styles.btnOn : ''}`} onClick={() => onPanel(panel === 'party' ? 'none' : 'party')} title="Party (P)">
           👥 Party <kbd>P</kbd>
         </button>
-        <button class={`${styles.btn} ${social.minimap ? styles.btnOn : ''}`} onClick={actions.onToggleMap} title="Minimap (M)">
+        <button aria-pressed={social.minimap} class={`${styles.btn} ${social.minimap ? styles.btnOn : ''}`} onClick={actions.onToggleMap} title="Minimap (M)">
           🗺 Map <kbd>M</kbd>
         </button>
         <button class={`${styles.btn} ${panel === 'leaderboard' ? styles.btnOn : ''}`} onClick={() => onPanel(panel === 'leaderboard' ? 'none' : 'leaderboard')} title="Leaderboards (L)">
@@ -193,11 +194,14 @@ export function PlayerCard({ card, onInvite, onClose }: { card: PlayerCardData; 
 }
 
 export function PartyPanel({ social, onInvite, onLeave, onClose }: { social: SocialHud; onInvite(id: string): void; onLeave(): void; onClose(): void }) {
+  const others = social.everyone.filter(p => !p.party);
+  const available = others.filter(p => !p.action.disabled);
+  const waiting = others.filter(p => p.action.disabled);
   return (
     <div class={`${dinoStyles.panel} ${styles.pp}`} role="dialog" aria-label="Party">
       <div class={dinoStyles.head}>
         <div class={dinoStyles.title}>👥 Party</div>
-        {social.inParty && <span class={styles.count}>{social.members.length} members</span>}
+        <span class={styles.count}>{social.inParty ? `${social.members.length} / ${PARTY_MAX} members` : `Up to ${PARTY_MAX} players`}</span>
         <button class={dinoStyles.close} onClick={onClose} aria-label="Close">
           ✕
         </button>
@@ -210,9 +214,9 @@ export function PartyPanel({ social, onInvite, onLeave, onClose }: { social: Soc
               <div key={m.id} class={`${styles.row} ${m.ko ? styles.ko : ''}`}>
                 <span class={styles.swatch} style={{ background: css(m.color) }} />
                 <div class={styles.grow}>
-                  <div class={styles.rowName}>
-                    {m.name}
-                    {m.isSelf ? ' (you)' : ''} {m.ko && '💀 KO'}
+                  <div class={styles.member}>
+                    <span class={styles.rowName}>{m.name}{m.isSelf && ' (you)'}</span>
+                    <small>{m.ko ? '💀 KO' : `${Math.ceil(m.hp)} / ${m.maxHp} HP`}</small>
                   </div>
                   <div class={styles.hpTrack}>
                     <div class={styles.hpFill} style={{ width: `${m.ko ? 0 : Math.max(0, Math.min(100, (m.hp / Math.max(1, m.maxHp)) * 100))}%`, background: css(hpColor(m.hp / Math.max(1, m.maxHp))) }} />
@@ -228,22 +232,26 @@ export function PartyPanel({ social, onInvite, onLeave, onClose }: { social: Soc
         ) : (
           <div class={styles.empty}>Invite a dwarf below or click their name tag in the world.</div>
         )}
-        <div class={styles.sec}>Available players</div>
-        {social.everyone.length === 0 && <div class={styles.empty}>Nobody else is online right now.</div>}
-        {social.everyone.map((p) => (
-          <div key={p.id} class={styles.row}>
-            <div class={styles.grow}>
-              <div class={styles.rowName}>{p.name}</div>
-              <div class={styles.region}>
-                {p.regionName} · ⚡ {shortPower(p.power)}
-              </div>
-            </div>
-            <button class={`${styles.act} ${styles.small}`} disabled={p.action.disabled} title={p.action.reason} onClick={() => onInvite(p.id)}>
-              {p.action.label}
-            </button>
-          </div>
-        ))}
+        <div class={styles.sec}>Available players · {available.length}</div>
+        {others.length === 0 && <div class={styles.empty}>{social.inParty ? 'Everyone online is in your party.' : 'Nobody else is online right now.'}</div>}
+        {available.map(p => <InviteTarget key={p.id} player={p} onInvite={onInvite} />)}
+        {waiting.length > 0 && <div class={styles.sec}>Other players · {waiting.length}</div>}
+        {waiting.map(p => <InviteTarget key={p.id} player={p} onInvite={onInvite} />)}
       </div>
+    </div>
+  );
+}
+
+function InviteTarget({ player: p, onInvite }: { player: EveryoneRow; onInvite(id: string): void }) {
+  return (
+    <div class={styles.row}>
+      <div class={styles.grow}>
+        <div class={styles.rowName}>{p.name}</div>
+        <div class={styles.region}>{p.regionName} · ⚡ {shortPower(p.power)}</div>
+      </div>
+      <button class={`${styles.act} ${styles.small}`} disabled={p.action.disabled} title={p.action.reason} onClick={() => onInvite(p.id)}>
+        {p.action.label}
+      </button>
     </div>
   );
 }
