@@ -11,7 +11,7 @@ import {
   rockLayout,
   type IslandId,
 } from '@qztycoon/shared';
-import { Inst, Tracker, createMotes, rng, type Circle2, type Motes } from './decor';
+import { Inst, Tracker, createMotes, leafBreeze, rng, type Circle2, type Motes } from './decor';
 import { createGiantTree, createSunkenTemple, type Landmark } from './landmarks';
 import { bakeStatic, isFlaggedStatic } from './bake';
 import { block, mat } from './blocks';
@@ -266,6 +266,7 @@ export function createOuterIsland(island: OuterId): OuterIsland {
       }
     });
     fern.done();
+    updates.push(leafBreeze(fern, 0.22));
     const bushes = new Inst(new THREE.IcosahedronGeometry(1, 0), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.95 })), 70, isle, tracker, true);
     place(70, 9, R - 3, 1.2, (x, z) => {
       const s = 0.8 + rand() * 0.9;
@@ -324,12 +325,15 @@ export function createOuterIsland(island: OuterId): OuterIsland {
       const r = 2.2 + rand() * 2.8;
       if (!clearAt(clear, x, z, r)) return;
       poolList.push({ x, z, r });
-      pools.add(x, 0.05, z, r, 1, r * (0.7 + rand() * 0.3), rand() * 3, undefined, -Math.PI / 2);
+        // CircleGeometry is an XY disc before its rotation onto the ground.
+        pools.add(x, 0.05, z, r, r * (0.85 + rand() * 0.15), 1, rand() * 3, undefined, -Math.PI / 2);
     });
     pools.done();
-    const pads = new Inst(new THREE.CircleGeometry(0.5, 8), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 })), 90, isle, tracker);
+    const pads = new Inst(new THREE.CircleGeometry(0.5, 10, 0.17, Math.PI * 2 - 0.34), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -3 })), 90, isle, tracker);
     const reedsBox = new Inst(new THREE.BoxGeometry(0.07, 1, 0.07), tracker.track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1 })), 420, isle, tracker);
     const tips = new Inst(new THREE.CylinderGeometry(0.07, 0.07, 0.4, 5), tracker.track(new THREE.MeshStandardMaterial({ color: 0x4a3220, flatShading: true })), 140, isle, tracker);
+    const reedMatrix = new THREE.Matrix4();
+    const reedTip = new THREE.Vector3();
     for (const p of poolList) {
       for (let k = 0; k < 6; k++) {
         const a = rand() * Math.PI * 2;
@@ -342,8 +346,13 @@ export function createOuterIsland(island: OuterId): OuterIsland {
         const h = 1.1 + rand() * 1.3;
         const x = p.x + Math.cos(a) * d;
         const z = p.z + Math.sin(a) * d;
-        reedsBox.addMix(x, h / 2, z, 1, h, 1, 0, 0x6f8a3a, 0xb0a460, rand(), (rand() - 0.5) * 0.25, (rand() - 0.5) * 0.25);
-        if (k % 4 === 0) tips.add(x, h - 0.1, z, 1, 1, 1);
+        const tone = rand(), rx = (rand() - 0.5) * 0.25, rz = (rand() - 0.5) * 0.25;
+        reedsBox.addMix(x, h / 2, z, 1, h, 1, 0, 0x6f8a3a, 0xb0a460, tone, rx, rz);
+        if (k % 4 === 0) {
+          reedsBox.mesh.getMatrixAt(reedsBox.count - 1, reedMatrix);
+          reedTip.set(0, 0.5, 0).applyMatrix4(reedMatrix);
+          tips.add(reedTip.x, reedTip.y, reedTip.z, 1, 1, 1, 0, undefined, rx, rz);
+        }
       }
     }
     place(60, 8, R - 3, 1.0, (x, z) => {
@@ -351,6 +360,7 @@ export function createOuterIsland(island: OuterId): OuterIsland {
       reedsBox.addMix(x, h / 2, z, 1, h, 1, 0, 0x6f8a3a, 0xb0a460, rand(), (rand() - 0.5) * 0.25, (rand() - 0.5) * 0.25);
     });
     pads.done();
+    updates.push(t => { pads.mesh.position.y = 0.012 * Math.sin(t * 1.6); });
     reedsBox.done();
     tips.done();
 
@@ -422,6 +432,7 @@ export function createOuterIsland(island: OuterId): OuterIsland {
     // Low mist: two big translucent discs that drift slowly.
     const mistTex = tracker.track(mistTexture());
     const mistMat = tracker.track(new THREE.MeshBasicMaterial({ map: mistTex, color: 0xcfe0c8, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }));
+    mistMat.forceSinglePass = true;
     const mists: THREE.Mesh[] = [];
     for (const y of [0.7, 1.7]) {
       const mist = new THREE.Mesh(tracker.track(new THREE.CircleGeometry(R + 6, 32)), mistMat);

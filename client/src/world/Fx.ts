@@ -14,6 +14,8 @@ export class Fx {
   private readonly maxLife = new Float32Array(MAX);
   private readonly size = new Float32Array(MAX);
   private readonly grow = new Float32Array(MAX);
+  private readonly colors = new Uint32Array(MAX);
+  private active = false;
   /** 0..1 share of particles to spawn (graphics quality). */
   density = 1;
   private next = 0;
@@ -28,18 +30,14 @@ export class Fx {
     this.mesh = new THREE.InstancedMesh(this.geo, this.material, MAX);
     this.mesh.frustumCulled = false;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.s.set(0, 0, 0);
-    for (let i = 0; i < MAX; i++) {
-      this.m.compose(this.p, this.q, this.s);
-      this.mesh.setMatrixAt(i, this.m);
-      this.mesh.setColorAt(i, this.col.setHex(0xffffff));
-    }
+    this.mesh.count = 0;
+    this.mesh.visible = false;
     this.group.add(this.mesh);
   }
 
   /** Burst of `n` cubes at a point. `up` biases the launch upward; `grow` > 0 makes smoke-like puffs that swell. */
   burst(x: number, y: number, z: number, color: number, n: number, speed = 3, size = 0.18, life = 0.7, grow = 0): void {
-    this.col.setHex(color);
+    this.active = true;
     const count = this.density >= 1 ? n : Math.max(1, Math.round(n * this.density));
     for (let k = 0; k < count; k++) {
       const i = this.next;
@@ -55,9 +53,8 @@ export class Fx {
       this.life[i] = this.maxLife[i] = life * (0.7 + Math.random() * 0.5);
       this.size[i] = size * (0.6 + Math.random() * 0.8);
       this.grow[i] = grow;
-      this.mesh.setColorAt(i, this.col);
+      this.colors[i] = color;
     }
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
   /** Floating text that rises and fades ("+2 Copper"). */
@@ -88,12 +85,12 @@ export class Fx {
     this.texts.push({ sprite, tex, t: 0, y0: y, aspect: c.width / c.height, scale });
   }
 
-  update(dt: number): void {
-    let dirty = false;
+  private updateParticles(dt: number): void {
+    let live = 0;
     for (let i = 0; i < MAX; i++) {
       if (this.life[i]! <= 0) continue;
       this.life[i]! -= dt;
-      dirty = true;
+      if (this.life[i]! <= 0) continue;
       const k = Math.max(0, this.life[i]! / this.maxLife[i]!);
       if (this.grow[i]! === 0) this.vel[i * 3 + 1]! -= 12 * dt;
       this.px[i * 3]! += this.vel[i * 3]! * dt;
@@ -109,15 +106,19 @@ export class Fx {
       this.s.set(sz, sz, sz);
       this.p.set(this.px[i * 3]!, this.px[i * 3 + 1]!, this.px[i * 3 + 2]!);
       this.m.compose(this.p, this.q, this.s);
-      this.mesh.setMatrixAt(i, this.m);
-      if (this.life[i]! <= 0) {
-        this.s.set(0, 0, 0);
-        this.m.compose(this.p, this.q, this.s);
-        this.mesh.setMatrixAt(i, this.m);
-      }
+      this.mesh.setMatrixAt(live, this.m);
+      this.mesh.setColorAt(live++, this.col.setHex(this.colors[i]!));
     }
-    if (dirty) this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.count = live;
+    this.mesh.visible = this.active = live > 0;
+    if (live) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.mesh.instanceColor!.needsUpdate = true;
+    }
+  }
 
+  update(dt: number): void {
+    if (this.active) this.updateParticles(dt);
     for (let i = this.texts.length - 1; i >= 0; i--) {
       const t = this.texts[i]!;
       t.t += dt;

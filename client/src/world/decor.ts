@@ -19,6 +19,7 @@ const _e = new THREE.Euler(0, 0, 0, 'YXZ');
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _c = new THREE.Color();
+const _end = new THREE.Color();
 
 /** Collects things to dispose when a world piece is removed. */
 export class Tracker {
@@ -74,7 +75,7 @@ export class Inst {
     _q.setFromEuler(_e.set(rx, ry, rz));
     _m.compose(_p.set(x, y, z), _q, _s.set(sx, sy, sz));
     this.mesh.setMatrixAt(this.n, _m);
-    this.mesh.setColorAt(this.n, _c.setHex(c1).lerp(new THREE.Color(c2), t));
+    this.mesh.setColorAt(this.n, _c.setHex(c1).lerp(_end.setHex(c2), t));
     this.n++;
   }
   done(): void {
@@ -83,6 +84,25 @@ export class Inst {
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
+}
+
+/** Bend just the tips of the shared low-poly leaf, leaving every root in place.
+ * The instances' different orientations and scales vary the direction of the sway. */
+export function leafBreeze(batch: Inst, amount: number): (time: number) => void {
+  const position = batch.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const rest = position.clone();
+  position.setUsage(THREE.DynamicDrawUsage);
+  const affected: number[] = [];
+  for (let i = 0; i < position.count; i++) if (position.getY(i) > 0) affected.push(i);
+  if (batch.mesh.boundingSphere) batch.mesh.boundingSphere.radius += amount * 2;
+  let last = -Infinity;
+  return time => {
+    if (time >= last && time - last < 1 / (12 + 18 * lod.density)) return;
+    last = time;
+    const bend = amount * (0.7 * Math.sin(time * 1.8) + 0.3 * Math.sin(time * 3.2));
+    for (const i of affected) position.setX(i, rest.getX(i) + bend * rest.getY(i));
+    position.needsUpdate = true;
+  };
 }
 
 export interface Circle2 {

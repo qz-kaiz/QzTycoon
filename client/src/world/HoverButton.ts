@@ -40,6 +40,10 @@ export interface HoverButtonOptions {
 /** Keep interaction markers out of the title screen's camera. */
 export const BUTTON_LAYER = 1;
 const RADIUS = 0.95;
+const FACE = new THREE.CircleGeometry(RADIUS, 32);
+const RIM = new THREE.TorusGeometry(RADIUS, 0.115, 6, 32);
+const BEAM = new THREE.CylinderGeometry(0.06, 0.25, 1, 8, 1, true);
+const TARGET = new THREE.SphereGeometry(RADIUS * 1.35, 10, 8);
 const READY_RIM = new THREE.Color(PALETTE.gold);
 const DANGER_RIM = new THREE.Color(0xff3a4a);
 const LOCKED_RIM = new THREE.Color(0x8d8d8d);
@@ -76,17 +80,12 @@ export class HoverButton {
     this.rimMat = new THREE.MeshStandardMaterial({ color: opts.danger ? 0xff3a4a : PALETTE.gold, emissive: opts.danger ? 0xff3a4a : PALETTE.gold, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.35 });
     this.faceTex = new THREE.CanvasTexture(document.createElement('canvas'));
     this.faceTex.colorSpace = THREE.SRGBColorSpace;
-    // Cylinder cap UVs are a quarter-turn off once the coin is stood up; turn the art upright.
-    this.faceTex.center.set(0.5, 0.5);
-    this.faceTex.rotation = Math.PI / 2;
     this.faceMat = new THREE.MeshBasicMaterial({ map: this.faceTex, toneMapped: false });
     this.drawFace();
 
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(RADIUS, RADIUS, 0.32, 36), [this.rimMat, this.faceMat, this.faceMat]);
-    body.rotation.x = Math.PI / 2; // caps face ±Z; the root turns to face the camera
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(RADIUS, 0.1, 8, 36), this.rimMat);
-    // The coin always faces the viewer. Omit the back cap and the shadow pass.
-    body.geometry.setDrawRange(0, 36 * 9);
+    const body = new THREE.Mesh(FACE, this.faceMat);
+    body.position.z = 0.045;
+    const rim = new THREE.Mesh(RIM, this.rimMat);
     body.layers.set(BUTTON_LAYER);
     rim.layers.set(BUTTON_LAYER);
     this.coin.add(body, rim);
@@ -94,12 +93,13 @@ export class HoverButton {
 
     // Faint light beam down to the ground so buttons are easy to spot from afar.
     this.beamMat = new THREE.MeshBasicMaterial({ color: PALETTE.gold, transparent: true, opacity: 0.18, depthWrite: false });
-    const beam = this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.25, 1, 8, 1, true), this.beamMat);
+    const beam = this.beam = new THREE.Mesh(BEAM, this.beamMat);
     beam.name = 'beam';
     beam.layers.set(BUTTON_LAYER);
     this.root.add(beam);
 
-    this.hitTarget = new THREE.Mesh(new THREE.SphereGeometry(RADIUS * 1.35 * (opts.size ?? 1), 10, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    this.hitTarget = new THREE.Mesh(TARGET, new THREE.MeshBasicMaterial({ visible: false }));
+    this.hitTarget.scale.setScalar(opts.size ?? 1);
     this.root.add(this.hitTarget);
   }
 
@@ -177,6 +177,8 @@ export class HoverButton {
     const parentYaw = this.root.parent ? this.root.parent.getWorldQuaternion(_q) : null;
     const yaw = Math.atan2(camera.position.x - wp.x, camera.position.z - wp.z);
     this.root.rotation.y = yaw - (parentYaw ? _e.setFromQuaternion(parentYaw, 'YXZ').y : 0);
+    const horizontal = Math.hypot(camera.position.x - wp.x, camera.position.z - wp.z);
+    this.coin.rotation.x = -Math.atan2(camera.position.y - wp.y, horizontal);
 
     const pulse = this.state === 'ready' ? 0.35 + (Math.sin(time * 4 + this.phase) * 0.5 + 0.5) * 0.35 : 0.08;
     this.rimMat.emissiveIntensity = this.opts.toneDown ? (this.hovered ? 0.4 : 0.28) : this.hovered ? pulse + 0.3 : pulse;
@@ -188,8 +190,9 @@ export class HoverButton {
     }
     // Beam from the ground (local y = -y) to the coin.
     const beam = this.beam;
-    beam.scale.set(1, Math.max(0.01, y - 0.9), 1);
-    beam.position.y = -(y - 0.9) / 2 - 0.9;
+    const edge = RADIUS * sy * sz * Math.cos(this.coin.rotation.x);
+    beam.scale.set(1, Math.max(0.01, y - edge), 1);
+    beam.position.y = -(y + edge) / 2;
     this.beamMat.opacity = this.state === 'ready' ? 0.18 : 0.06;
   }
 
@@ -226,10 +229,6 @@ export class HoverButton {
 
   dispose(): void {
     this.root.removeFromParent();
-    this.root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) mesh.geometry.dispose();
-    });
     (this.hitTarget.material as THREE.Material).dispose();
     this.rimMat.dispose();
     this.faceMat.dispose();

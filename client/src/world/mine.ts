@@ -251,13 +251,15 @@ export function createMine(island: IslandId = 'volcano'): Mine {
 
   // ---- Boss arena: glowing ring and rune circle on the floor
   const ringMat = track(new THREE.MeshBasicMaterial({ color: T.lava, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+  ringMat.forceSinglePass = true;
   const bossZ = (MINE_LAYER_Z[1] + LENGTH) / 2 + 2;
   const ring = new THREE.Mesh(track(new THREE.RingGeometry(12.2, 13, 40)), ringMat);
   ring.rotation.x = -Math.PI / 2;
-  ring.position.set(0, 0.09, bossZ);
+  // Tile tops vary from 0.08 to 0.12. Keep both runes clear of the tallest.
+  ring.position.set(0, 0.14, bossZ);
   const ring2 = new THREE.Mesh(track(new THREE.RingGeometry(7.2, 7.6, 6)), ringMat);
   ring2.rotation.x = -Math.PI / 2;
-  ring2.position.set(0, 0.09, bossZ);
+  ring2.position.set(0, 0.14, bossZ);
   group.add(ring, ring2);
 
   // ---- Walls (tall, so the camera never sees past them) with jagged rocks on the inside
@@ -329,7 +331,7 @@ export function createMine(island: IslandId = 'volcano'): Mine {
   ] as const) {
     const pool = new THREE.Mesh(track(new THREE.CircleGeometry(r, 10)), poolMat);
     pool.rotation.x = -Math.PI / 2;
-    pool.position.set(x, 0.07, z);
+    pool.position.set(x, 0.13, z);
     group.add(pool);
     const rim = new THREE.Mesh(track(new THREE.TorusGeometry(r, 0.4, 5, 10)), mat(0x4a3a52));
     rim.rotation.x = Math.PI / 2;
@@ -342,7 +344,31 @@ export function createMine(island: IslandId = 'volcano'): Mine {
   const pillars = obstacles.filter((o) => o.r >= 2.5);
   const rocks = obstacles.filter((o) => o.r < 2.5);
   const rockGeo = track(new THREE.IcosahedronGeometry(1, 0));
-  const rockMat = track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1 }));
+  const rockMat = track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1, emissive: T.lavaHot }));
+  // Cut branching seams into the facets themselves. Instance-local coordinates
+  // follow the rock's rotation and the taper of each pillar all the way around.
+  rockMat.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vStone;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vStone = position;
+        #ifdef USE_INSTANCING
+          vStone.y += fract(instanceMatrix[3].z * 0.137);
+        #endif`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vStone;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float bend = abs(fract(vStone.y * 2.3) - 0.5) * 0.46
+                   + abs(fract(vStone.y * 5.7) - 0.5) * 0.17;
+        float seam = dot(vStone.xz, vec2(0.75, 0.66)) + bend - 0.21;
+        float fork = abs(seam + vStone.y * 0.58 - 0.33) * 1.6 + max(abs(vStone.y - 0.57) - 0.45, 0.0);
+        float veinDist = min(abs(seam), fork);
+        float aa = max(0.006, fwidth(veinDist) * 0.5);
+        float core = 1.0 - smoothstep(0.025 - aa, 0.025 + aa, veinDist);
+        float halo = 1.0 - smoothstep(0.02, 0.105, veinDist);
+        totalEmissiveRadiance *= 1.35 * core + 0.27 * halo;`);
+  };
+  rockMat.customProgramCacheKey = () => 'mine-veins';
   const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, rocks.length * 2));
   let rn = 0;
   for (const o of rocks) {
@@ -369,22 +395,6 @@ export function createMine(island: IslandId = 'volcano'): Mine {
   });
   pillarMesh.count = pillars.length;
   group.add(pillarMesh);
-  // Glowing cracks on every rock and pillar.
-  const crackGeo = track(new THREE.BoxGeometry(0.1, 1, 0.1));
-  const crackMat = track(new THREE.MeshBasicMaterial({ color: T.lavaHot }));
-  const allSolids = [...rocks.map((o) => ({ ...o, h: o.r * 2.2 })), ...pillars.map((o) => ({ ...o, h: 8 }))];
-  const cracks = new THREE.InstancedMesh(crackGeo, crackMat, allSolids.length * 3);
-  let cn = 0;
-  for (const o of allSolids) {
-    for (let k = 0; k < 3; k++) {
-      const a = rand() * Math.PI * 2;
-      const len = 1.2 + rand() * (o.h * 0.5);
-      p.set(o.x + Math.cos(a) * o.r * 0.9, 0.8 + rand() * (o.h * 0.6), o.z + Math.sin(a) * o.r * 0.9);
-      q.setFromEuler(e.set((rand() - 0.5) * 0.5, -a, (rand() - 0.5) * 0.6));
-      cracks.setMatrixAt(cn++, m.compose(p, q, s.set(1, len, 1)));
-    }
-  }
-  group.add(cracks);
 
   // ---- Crystals on the walls and around the boss chamber (three emissive colours)
   const crystalGeo = track(new THREE.OctahedronGeometry(0.5, 0));
@@ -486,7 +496,6 @@ export function createMine(island: IslandId = 'volcano'): Mine {
   const extraDispose: (() => void)[] = [];
   const inst = (geo: THREE.BufferGeometry, material: THREE.Material, count: number) => {
     const mesh = new THREE.InstancedMesh(track(geo), material, count);
-    mesh.frustumCulled = false;
     group.add(mesh);
     extraDispose.push(() => mesh.dispose());
     return mesh;
@@ -571,7 +580,9 @@ export function createMine(island: IslandId = 'volcano'): Mine {
     group.add(drops);
     extraUpdates.push((time) => {
       capMat.emissiveIntensity = 0.7 + Math.sin(time * 1.6) * 0.25;
-      for (let i = 0; i < DROPS; i++) {
+      const count = Math.round(DROPS * lod.density);
+      dropGeo.setDrawRange(0, count);
+      for (let i = 0; i < count; i++) {
         dropPos[i * 3 + 1]! -= dropSpd[i]! * dt;
         if (dropPos[i * 3 + 1]! < 0) dropPos[i * 3 + 1] = 14 + (i % 3);
       }
@@ -614,7 +625,8 @@ export function createMine(island: IslandId = 'volcano'): Mine {
       lastTime = time;
       lavaTex.offset.y = -time * 0.05;
       poolTex.offset.set(time * 0.02, -time * 0.03);
-      lavaMat.emissiveIntensity = 0.95 + Math.sin(time * 1.7) * 0.15;
+      lavaMat.emissiveIntensity = T.flowGlow * (1 + Math.sin(time * 1.7) * 0.15);
+      rockMat.emissiveIntensity = 0.96 + Math.sin(time * 2.1) * 0.19;
       poolMat.emissiveIntensity = lavaMat.emissiveIntensity;
       bossGlow.intensity = 130 + Math.sin(time * 2.1) * 25;
       ringMat.opacity = 0.6 + Math.sin(time * 2.6) * 0.25;
@@ -658,7 +670,6 @@ export function createMine(island: IslandId = 'volcano'): Mine {
       jag.dispose();
       rockMesh.dispose();
       pillarMesh.dispose();
-      cracks.dispose();
       flames.dispose();
       for (const f of extraDispose) f();
     },

@@ -8,7 +8,7 @@ import { Barn } from './Barn';
 import { PlotStations, type StationsContext } from './PlotStations';
 import type { Fx } from './Fx';
 import { createBorders, type Borders } from './borders';
-import { bakeStatic, isFlaggedStatic, type Baked } from './bake';
+import { bakeStatic, distantPlot, isFlaggedStatic, type Baked } from './bake';
 import { isFar, lod } from '../logic/lod';
 
 /** Distance (blocks) beyond which a plot's animated machine parts are neither updated nor drawn. Set from the quality setting. */
@@ -48,6 +48,7 @@ export class PlotView {
   private readonly borders: Borders;
   private bordersOn = false;
   private baked: Baked | null = null;
+  private distant: ReturnType<typeof distantPlot> | null = null;
   private bakedKey = -1;
   private wantKey = -1;
   private far = false;
@@ -74,7 +75,7 @@ export class PlotView {
     const tileSize = PLOT_SIZE / TILES;
     const tileGeo = track(new THREE.BoxGeometry(tileSize - 0.12, 0.12, tileSize - 0.12));
     const tileMat = track(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 }));
-    const tiles = new THREE.InstancedMesh(tileGeo, tileMat, TILES * TILES);
+    const tiles = track(new THREE.InstancedMesh(tileGeo, tileMat, TILES * TILES));
     const m = new THREE.Matrix4();
     const col = new THREE.Color();
     for (let i = 0; i < TILES; i++) {
@@ -240,8 +241,8 @@ export class PlotView {
     this.state = { ...s };
     if (prev.ownerId !== s.ownerId || prev.ownerColor !== s.ownerColor ||
         prev.ownerName !== s.ownerName || prev.reserved !== s.reserved) this.redraw();
-    this.bordersOn = !!s.ownerName && Array.from(s.owned ?? []).includes('borders');
     this.stations.setState(s);
+    this.bordersOn = !!s.ownerName && this.stations.hasBorders;
   }
 
   /** Re-evaluate things that depend on which plot is mine (call when myPlot changes). */
@@ -330,6 +331,8 @@ export class PlotView {
     if (key !== this.wantKey) {
       this.wantKey = key;
       this.baked?.dispose();
+      this.distant?.dispose();
+      this.distant = null;
       this.baked = null;
       this.bakedKey = -1;
       this.bakeWait = this.firstBake ? 0 : 0.35;
@@ -338,6 +341,8 @@ export class PlotView {
       // Dev switch: show the plain, unbaked plot.
       if (this.baked) {
         this.baked.dispose();
+        this.distant?.dispose();
+        this.distant = null;
         this.baked = null;
         this.bakedKey = -1;
         this.wantKey = -1;
@@ -352,12 +357,17 @@ export class PlotView {
         this.staticSet.clear();
         this.stations.staticMeshes(this.staticSet);
         this.baked = bakeStatic(this.group, (m) => this.staticSet.has(m) || isFlaggedStatic(m));
-        if (this.baked) this.group.add(this.baked.group);
+        if (this.baked) {
+          this.distant = distantPlot(this.group, this.baked.sources);
+          this.group.add(this.baked.group, this.distant.group);
+        }
         this.bakedKey = this.wantKey;
       }
     }
     // Keep the original model on screen until its replacement is ready.
-    this.stations.setFar(this.far && !!this.baked);
+    if (this.baked) this.baked.group.visible = !this.far;
+    if (this.distant) this.distant.group.visible = this.far;
+    this.stations.setFar(this.far && !!this.distant);
     this.borders.group.visible = this.bordersOn && !this.far;
   }
 
@@ -368,6 +378,7 @@ export class PlotView {
 
   dispose(): void {
     this.baked?.dispose();
+    this.distant?.dispose();
     this.stations.dispose();
     this.dinos.dispose();
     this.barn.dispose();

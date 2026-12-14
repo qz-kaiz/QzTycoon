@@ -8,7 +8,7 @@ import {
   WORLD_RADIUS,
   isOnPlot,
 } from '@qztycoon/shared';
-import { Inst, Tracker, createMotes, rng } from './decor';
+import { Inst, Tracker, createMotes, leafBreeze, rng } from './decor';
 import { PALETTE } from './palette';
 import { createSky } from './sky';
 import { createVolcano } from './volcano';
@@ -222,6 +222,7 @@ export function createIsland(scene: THREE.Scene): Island {
     plants.add(x, r * 0.67, z, r * 0.25, r * 0.5, r * 0.25, a, i % 2 ? 0xffb436 : 0xff7555);
   }
   plants.done();
+  const sway = leafBreeze(plants, 0.22);
   const sparks = createMotes(tracker, root, {
     count: 110, radius: 21, color: 0xffab48, size: 0.44, minY: 0.5, maxY: 9, seed: 314, blink: true,
   });
@@ -237,6 +238,7 @@ export function createIsland(scene: THREE.Scene): Island {
       updateSky(camera);
       volcano.update(time);
       sparks.update(time);
+      sway(time);
       foamMat.opacity = 0.45 + Math.sin(time * 1.2) * 0.2;
       foam.scale.setScalar(1 + Math.sin(time * 1.2) * 0.006);
     },

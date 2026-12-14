@@ -19,7 +19,7 @@ export class Interactor {
   private readonly hits: THREE.Intersection[] = [];
   private readonly wp = new THREE.Vector3();
   private pointerInside = false;
-  private down: { x: number; y: number; t: number } | null = null;
+  private down: { id: number; x: number; y: number; t: number } | null = null;
   private clickQueued = false;
   private useQueued = false;
   private hovered: HoverButton | null = null;
@@ -37,6 +37,7 @@ export class Interactor {
     canvas.addEventListener('pointerleave', this.onLeave);
     canvas.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointerup', this.onUp);
+    window.addEventListener('pointercancel', this.onCancel);
     window.addEventListener('keydown', this.onKey);
   }
 
@@ -81,7 +82,10 @@ export class Interactor {
 
     let next: HoverButton | null = null;
     let byPointer = false;
-    if (this.pointerInside && targets.length > 0) {
+    // Touch pointers leave immediately after pointerup, before the next frame.
+    if ((this.pointerInside || this.clickQueued) && targets.length > 0) {
+      this.camera.updateMatrixWorld();
+      for (const target of targets) target.updateWorldMatrix(true, false);
       this.ray.setFromCamera(this.ndc, this.camera);
       const hit = this.ray.intersectObjects(targets, false, hits)[0];
       if (hit) {
@@ -108,6 +112,7 @@ export class Interactor {
   }
 
   private onMove = (e: PointerEvent) => {
+    if (!e.isPrimary) return;
     const r = this.canvas.getBoundingClientRect();
     this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.pointerInside = true;
@@ -116,18 +121,23 @@ export class Interactor {
     this.pointerInside = false;
   };
   private onDown = (e: PointerEvent) => {
-    this.down = { x: e.clientX, y: e.clientY, t: performance.now() };
+    if (!e.isPrimary || e.button !== 0 || !this.active) return;
+    this.down = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
     this.onMove(e);
+  };
+  private onCancel = (e: PointerEvent) => {
+    if (this.down?.id === e.pointerId) this.down = null;
   };
   private onUp = (e: PointerEvent) => {
     const d = this.down;
+    if (!d || d.id !== e.pointerId) return;
     this.down = null;
-    if (!d) return;
     if (this.blockClick) {
       this.blockClick = false;
       return;
     }
-    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= CLICK_MAX_MOVE_PX && performance.now() - d.t <= CLICK_MAX_MS) {
+    if (e.target === this.canvas && Math.hypot(e.clientX - d.x, e.clientY - d.y) <= CLICK_MAX_MOVE_PX && performance.now() - d.t <= CLICK_MAX_MS) {
+      this.onMove(e);
       this.clickQueued = true;
     }
   };
@@ -141,6 +151,7 @@ export class Interactor {
     this.canvas.removeEventListener('pointerleave', this.onLeave);
     this.canvas.removeEventListener('pointerdown', this.onDown);
     window.removeEventListener('pointerup', this.onUp);
+    window.removeEventListener('pointercancel', this.onCancel);
     window.removeEventListener('keydown', this.onKey);
   }
 }

@@ -177,10 +177,11 @@ export class PlotDinos {
     this.roamList.sort((x, y) => y.power - x.power || (x.id < y.id ? -1 : 1));
     a.rig.dispose();
     this.actors.delete(a.id);
-    barnDoor(this.target);
     this.setDinos(this.roamList, false);
     const n = this.actors.get(coming.id);
     if (n) {
+      // setDinos also uses the target scratch point. Exit at the door, not that random point.
+      barnDoor(this.target);
       n.x = this.target.x;
       n.z = this.target.z;
       n.heading = BARN.rotY;
@@ -287,8 +288,10 @@ export class PlotDinos {
         rig.root.visible = false;
         continue;
       }
-      const e = rig.root.matrixWorld.elements;
-      a.camD2 = lodD2(e[12]!, e[14]!);
+      // The rig's matrixWorld is one frame old (identity on spawn). Transform
+      // the current local position through the plot instead.
+      this.v.copy(rig.root.position).applyMatrix4(this.group.matrixWorld);
+      a.camD2 = lodD2(this.v.x, this.v.z);
       // Quality sets how far dinos are drawn at all (2.5 times the distance they are posed at); the fog hides them anyway.
       if (lod.enabled && a.camD2 > (lod.dinoDist * 2.5) ** 2) {
         rig.root.visible = false;

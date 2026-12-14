@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   DINO_BY_ID,
+  DINO_MAX_LEVEL,
   DINO_SHOP_POS,
   RARITY_INFO,
   dinoLevel,
@@ -32,6 +33,10 @@ interface Slot {
   button: HoverButton;
   holder: THREE.Group;
   spin: number;
+  focus: number;
+  copies: number;
+  affordable: boolean;
+  bought: boolean;
 }
 
 const SPACING = 2.7;
@@ -176,7 +181,7 @@ export class DinoShop {
       bh.add(button.root);
       this.group.add(holder, bh);
       this.ctx.addButton(button);
-      this.slots.push({ def, rig, button, holder: bh, spin: i * 1.3 });
+      this.slots.push({ def, rig, button, holder: bh, spin: i * 1.3, focus: 0, copies: -1, affordable: false, bought: false });
       this.holders.push(holder);
     });
   }
@@ -190,7 +195,7 @@ export class DinoShop {
     const copies = dinoLevel(this.ctx.copies(def.id));
     const price = shopPrice(def.id);
     const r = RARITY_INFO[def.rarity];
-    const nextLevel = Math.min(10, copies + 1);
+    const nextLevel = Math.min(DINO_MAX_LEVEL, copies + 1);
     const power = dinoPower(def.id, nextLevel) - dinoPower(def.id, copies);
     const refusal = this.state(def);
     const owned = copies > 0 ? ` You own it (level ${copies}).` : '';
@@ -198,7 +203,8 @@ export class DinoShop {
       title: def.name,
       price: formatCash(price),
       body: `“${def.meaning}” · ${def.funFact}${owned}`,
-      effect: `${r.name} · +${power.toLocaleString('en-US')} power`,
+      effect: copies === DINO_MAX_LEVEL ? `${r.name} · Level ${copies}`
+        : `${r.name} · Lv ${nextLevel} · +${power.toLocaleString('en-US')} power`,
       action:
         refusal === null
           ? copies > 0
@@ -216,15 +222,35 @@ export class DinoShop {
   }
 
   update(dt: number, time: number, camera: THREE.Camera): void {
+    const boughtToday = this.ctx.boughtToday();
+    const cash = this.ctx.cash();
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i]!;
-      s.spin += dt * 0.7;
+      // Turn towards the visitor on hover and hold a three-quarter pose for inspection.
+      s.holder.getWorldPosition(_slot);
+      const focus = s.button.hovered;
+      s.focus += ((focus ? 1 : 0) - s.focus) * (1 - Math.exp(-dt * 9));
+      if (focus) {
+        const target = Math.atan2(camera.position.x - _slot.x, camera.position.z - _slot.z) - this.group.rotation.y + 0.55;
+        const turn = target - s.spin;
+        s.spin += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-dt * 7));
+      } else s.spin += dt * 0.7 * (1 - s.focus);
       s.rig.root.rotation.y = s.spin;
       _pose.time = time + i;
-      s.rig.lod(lodD2(this.group.position.x + (i - 1.5) * SPACING, this.group.position.z), lod.dinoDist);
+      _pose.look = s.focus > 0.01 ? -0.42 * s.focus : NaN;
+      s.rig.lod(lodD2(_slot.x, _slot.z), lod.dinoDist);
       s.rig.pose(_pose);
-      const refusal = this.state(s.def);
-      s.button.setState(refusal === null ? 'ready' : 'locked');
+      const copies = this.ctx.copies(s.def.id);
+      const affordable = cash >= shopPrice(s.def.id);
+      const bought = boughtToday.includes(s.def.id);
+      if (copies !== s.copies || affordable !== s.affordable || bought !== s.bought) {
+        s.copies = copies;
+        s.affordable = affordable;
+        s.bought = bought;
+        const refusal = this.state(s.def);
+        const label = refusal === 'already_bought' ? 'SOLD' : refusal === 'max_level' ? 'MAX' : formatCash(shopPrice(s.def.id));
+        s.button.setState(refusal === null ? 'ready' : 'locked', label);
+      }
       s.button.update(dt, time, camera, 3.24);
     }
   }
@@ -248,4 +274,5 @@ export class DinoShop {
   }
 }
 
+const _slot = new THREE.Vector3();
 const _pose: Pose = { walk: 0, phase: 0, time: 0, look: NaN, hop: 0 };

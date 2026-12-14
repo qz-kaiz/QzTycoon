@@ -89,16 +89,17 @@ export function buildGrandForge(): MachineModel {
     const r = 1.32 - (y - 6.35) * 0.086;
     g.add(cyl(r, r + 0.04, 0.19, gold, 0, y, 1, 8));
   }
-  const flames: THREE.Mesh[] = [];
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb347 });
-  const flameMat2 = new THREE.MeshBasicMaterial({ color: 0xff5a14 });
-  own.push(flameMat, flameMat2);
-  for (let i = 0; i < 6; i++) {
-    const f = new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), i % 2 ? flameMat : flameMat2);
-    f.position.set(0, 10.1, 1.0);
-    g.add(f);
-    flames.push(f);
-  }
+  const flameMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+  own.push(flameMat);
+  const flames = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.5), flameMat, 9);
+  flames.position.set(0, 9.9, 1);
+  flames.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.3, 0), 2.6);
+  flames.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  g.add(flames);
+  const flame = new THREE.Object3D();
+  const hot = new THREE.Color(0xffef82);
+  const ember = new THREE.Color(0xff471a);
+  const tint = new THREE.Color();
   const light = new THREE.PointLight(0xff7a1a, 60, 16, 1.5);
   light.position.set(0, 4, -3);
   g.add(light);
@@ -108,19 +109,27 @@ export function buildGrandForge(): MachineModel {
     update(_dt, time) {
       glow.emissiveIntensity = 1.3 + Math.sin(time * 3.1) * 0.35;
       light.intensity = 55 + Math.sin(time * 7) * 12;
-      flames.forEach((f, i) => {
-        const k = (time * 1.4 + i / flames.length) % 1;
-        const a = i * 1.05 + time * 0.8;
-        f.position.set(Math.cos(a) * 0.35 * (1 - k), 10.0 + k * 2.6, 1.0 + Math.sin(a) * 0.35 * (1 - k));
-        f.scale.setScalar(Math.max(0.05, (1 - k) * (0.9 + (i % 3) * 0.2)));
-        f.rotation.set(time * 2 + i, time * 3, 0);
-      });
+      for (let i = 0; i < flames.count; i++) {
+        const k = (time * 1.18 + i / flames.count) % 1;
+        const a = i * 2.4 + time * 0.8;
+        const width = (1 - k) * (0.85 + (i % 3) * 0.15);
+        const drift = k * k * 0.58;
+        flame.position.set(Math.cos(a) * 0.38 * (1 - k) + drift, k * 2.75, Math.sin(a) * 0.38 * (1 - k));
+        flame.scale.set(width, width * (1.85 + Math.sin(7 * time + i) * 0.45), width);
+        flame.rotation.set(0, time * 3 + i, -0.28 * k + Math.sin(a) * 0.18);
+        flame.updateMatrix();
+        flames.setMatrixAt(i, flame.matrix);
+        flames.setColorAt(i, tint.lerpColors(hot, ember, Math.min(1, k * 1.4)));
+      }
+      flames.instanceMatrix.needsUpdate = true;
+      flames.instanceColor!.needsUpdate = true;
     },
     setActive() {},
     dispose() {
       for (const m of own) m.dispose();
       light.dispose();
-      for (const f of flames) f.geometry.dispose();
+      flames.geometry.dispose();
+      flames.dispose();
     },
   };
 }

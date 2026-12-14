@@ -55,11 +55,68 @@ export function isBakeable(o: THREE.Object3D): o is THREE.Mesh {
   return !m.transparent && !(m as THREE.MeshStandardMaterial).map && (m as THREE.MeshStandardMaterial).opacity === 1;
 }
 
-/**
- * Merge the static, bakeable meshes under `root` into vertex-coloured meshes, in `root`'s local space.
- * Subtrees with `userData.noBake` and invisible subtrees are skipped; `isLive` excludes animated meshes.
- */
-export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) => boolean): Baked | null {
+const distantSurface = new THREE.MeshStandardMaterial({ roughness: 0.75 });
+
+/** A far plot keeps the silhouette, roof pitch, ore colours and glowing trim, but
+ * doesn't send hundreds of tiny bevels through both the main and shadow passes.
+ * Built alongside the normal bake from the same world matrices, never on a camera move. */
+export function distantPlot(root: THREE.Group, sources: readonly THREE.Mesh[]) {
+  const group = new THREE.Group();
+  const inverse = root.matrixWorld.clone().invert();
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  const local = new THREE.Matrix4();
+  const placement = new THREE.Matrix4();
+  const blocks: THREE.Mesh[] = [];
+  const round: THREE.Mesh[] = [];
+  for (const mesh of sources) {
+    const geo = mesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    geo.boundingBox!.getSize(size);
+    if (Math.max(size.x, size.y, size.z) < 0.24) continue;
+    (geo instanceof THREE.CylinderGeometry || geo instanceof THREE.SphereGeometry ? round : blocks).push(mesh);
+  }
+  const batches: THREE.InstancedMesh[] = [];
+  function add(parts: THREE.Mesh[], geo: THREE.BufferGeometry): void {
+    const count = parts.length;
+    const batch = new THREE.InstancedMesh(geo, bakedMat(distantSurface), count);
+    const color = new THREE.InstancedBufferAttribute(new Float32Array(3 * count), 3);
+    const emit = new THREE.InstancedBufferAttribute(new Float32Array(3 * count), 3);
+    geo.setAttribute('color', color);
+    geo.setAttribute('emit', emit);
+    for (let i = 0; i < count; i++) {
+      const mesh = parts[i]!;
+      const bounds = mesh.geometry.boundingBox!;
+      bounds.getCenter(center);
+      bounds.getSize(size);
+      local.makeScale(size.x, size.y, size.z).setPosition(center);
+      batch.setMatrixAt(i, placement.multiplyMatrices(inverse, mesh.matrixWorld).multiply(local));
+      const m = mesh.material as THREE.MeshStandardMaterial;
+      color.setXYZ(i, m.color.r, m.color.g, m.color.b);
+      const e = m.emissiveIntensity;
+      emit.setXYZ(i, m.emissive.r * e, m.emissive.g * e, m.emissive.b * e);
+    }
+    batch.computeBoundingSphere();
+    batch.castShadow = batch.receiveShadow = true;
+    group.add(batch);
+    batches.push(batch);
+  }
+  if (blocks.length) add(blocks, new THREE.BoxGeometry());
+  if (round.length) add(round, new THREE.CylinderGeometry(0.47, 0.5, 1, 7));
+  return {
+    group,
+    dispose() {
+      group.removeFromParent();
+      for (const batch of batches) {
+        batch.geometry.dispose();
+        batch.dispose();
+      }
+    },
+  };
+}
+
+/** Merge static geometry in root space, skipping invisible and noBake subtrees. */
+export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) => boolean, distant = false): Baked | null {
   root.updateWorldMatrix(true, true);
   INV.copy(root.matrixWorld).invert();
   const buckets = new Map<string, { mat: THREE.MeshStandardMaterial; cast: boolean; receive: boolean; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }>();
@@ -68,11 +125,14 @@ export function bakeStatic(root: THREE.Object3D, isStatic: (mesh: THREE.Mesh) =>
     if (!o.visible || o.userData.noBake) return;
     if (isBakeable(o) && isStatic(o)) {
       const src = o.material as THREE.MeshStandardMaterial;
-      const baked = bakedMat(src);
+      // At actor LOD distances a single matte finish is enough. Keep markings and glow.
+      const baked = bakedMat(distant ? distantSurface : src);
       const key = `${baked.uuid}|${o.castShadow ? 1 : 0}${o.receiveShadow ? 1 : 0}`;
       let b = buckets.get(key);
       if (!b) buckets.set(key, (b = { mat: baked, cast: o.castShadow, receive: o.receiveShadow, geos: [], meshes: [] }));
-      const g = o.geometry.clone();
+      // BufferGeometry.copy avoids re-running the procedural constructors (notably RoundedBoxGeometry).
+      const g = new THREE.BufferGeometry().copy(o.geometry);
+      g.morphAttributes = {};
       g.deleteAttribute('uv');
       g.deleteAttribute('uv1');
       if (!g.index) {

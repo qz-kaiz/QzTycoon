@@ -109,13 +109,18 @@ export function createVolcano(): Volcano {
 
   // Crater: inner wall and a glowing lava pool.
   const wall = new THREE.Mesh(
-    new THREE.CylinderGeometry(TOP_RADIUS * 0.95, TOP_RADIUS * 0.7, 2.2, 16, 1, true),
+    new THREE.CylinderGeometry(TOP_RADIUS * 0.9, TOP_RADIUS * 0.68, 2.2, 48, 1, true),
     new THREE.MeshStandardMaterial({ color: PALETTE.volcanoRock, flatShading: true, side: THREE.BackSide }),
   );
-  wall.position.y = HEIGHT - 1.0;
+  wall.position.y = HEIGHT - 1.1;
   group.add(wall);
   const poolMat = new THREE.MeshStandardMaterial({ color: PALETTE.lava, emissive: PALETTE.lava, emissiveIntensity: 1.2, flatShading: true });
-  const pool = new THREE.Mesh(new THREE.CircleGeometry(TOP_RADIUS * 0.8, 12), poolMat);
+  // Bridge the shell and inner wall. Use the same angular divisions to seal the lip.
+  const rim = new THREE.Mesh(new THREE.RingGeometry(TOP_RADIUS * 0.9, TOP_RADIUS, 48), poolMat);
+  rim.rotation.x = -Math.PI / 2;
+  rim.position.y = HEIGHT;
+  group.add(rim);
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(TOP_RADIUS * 0.81, 24), poolMat);
   pool.rotation.x = -Math.PI / 2;
   pool.position.y = HEIGHT - 1.4;
   group.add(pool);
@@ -149,7 +154,7 @@ export function createVolcano(): Volcano {
   // Boulders around the base so the edge reads as solid.
   const boulderGeo = new THREE.DodecahedronGeometry(1, 0);
   const boulderMat = new THREE.MeshStandardMaterial({ color: PALETTE.rock, flatShading: true, roughness: 0.95 });
-  const boulders = new THREE.InstancedMesh(boulderGeo, boulderMat, 26);
+  const boulders = new THREE.InstancedMesh(boulderGeo, boulderMat, 26 + 22);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
@@ -166,6 +171,15 @@ export function createVolcano(): Volcano {
     q.setFromEuler(new THREE.Euler(hash3(i, 5, 6) * 3, hash3(i, 7, 8) * 3, 0));
     s.set(size, size * 0.75, size);
     boulders.setMatrixAt(i, m.compose(p, q, s));
+  }
+  // Broken basalt teeth around the molten rim share the boulders' draw.
+  for (let i = 0; i < 22; i++) {
+    const a = (i + 0.16 * hash3(i, 13, 1)) * Math.PI * 2 / 22;
+    const r = TOP_RADIUS + 0.08;
+    p.set(Math.cos(a) * r, HEIGHT - 0.08, Math.sin(a) * r);
+    q.setFromEuler(new THREE.Euler(0.1, -a, 0.18));
+    s.set(0.39, 0.32 + 0.64 * hash3(i, 13, 2), 0.48 + 0.14 * hash3(i, 13, 3));
+    boulders.setMatrixAt(i + 26, m.compose(p, q, s));
   }
   boulders.castShadow = true;
   boulders.receiveShadow = true;
