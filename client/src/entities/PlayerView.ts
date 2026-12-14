@@ -24,6 +24,21 @@ const SIT_DROP = 0.4;
 /** Mounts are drawn bigger than the same dino roaming a plot, and the seated dwarf a bit smaller, so he looks like he sits on a big beast. */
 const MOUNT_SCALE = 1.5;
 const RIDER_SCALE = 0.85;
+const armAxis = new THREE.Vector3(1, 0, 0);
+const armPitch = new THREE.Quaternion();
+const grip = new THREE.Vector3();
+// Like the source block kit, these rigid accessories are shared across all players.
+const accessories = new Map<string, THREE.Group>();
+function accessory(key: string, build: () => THREE.Group): THREE.Group {
+  let template = accessories.get(key);
+  if (!template) {
+    template = build();
+    const baked = bakeStatic(template, () => true);
+    if (baked) template.clear().add(baked.group);
+    accessories.set(key, template);
+  }
+  return template.clone();
+}
 
 /** A player's dwarf avatar with a floating nameplate and Idle/Walk/Jump animation blending. */
 export class PlayerView {
@@ -50,6 +65,7 @@ export class PlayerView {
   private readonly tool = new THREE.Group();
   private toolMesh: THREE.Object3D | null = null;
   private toolTier = 0;
+  private armLift = 0;
   private stride = 0;
   private gait = 0;
   private landing = 1;
@@ -76,6 +92,8 @@ export class PlayerView {
   private sitBlend = 0;
   private legL: THREE.Object3D | null = null;
   private legR: THREE.Object3D | null = null;
+  private arm: THREE.Object3D | null = null;
+  private readonly armRest = new THREE.Quaternion();
   private hpBg: THREE.Sprite | null = null;
   private hpFg: THREE.Sprite | null = null;
   private readonly name: string;
@@ -116,6 +134,8 @@ export class PlayerView {
       // GLTFLoader removes periods from Blender node names.
       this.legL = root.getObjectByName('legL') ?? null;
       this.legR = root.getObjectByName('legR') ?? null;
+      this.arm = root.getObjectByName('armR') ?? null;
+      if (this.arm) this.armRest.copy(this.arm.quaternion);
       root.traverse((part) => {
         if (/^(Eye|Iris|Pupil|Sparkle)[LR]$/.test(part.name)) {
           this.eyes.push({ part, height: part.scale.y, y: part.position.y });
@@ -236,7 +256,7 @@ export class PlayerView {
       else (this.bubble.sprite.material as THREE.SpriteMaterial).opacity = Math.min(1, left / 400);
     }
 
-    if (this.model && this.mountRig === null) {
+    if (this.model) {
       const far = isFar(this.far, lodD2(this.root.position.x, this.root.position.z), lod.dwarfDist);
       if (far !== this.far) {
         this.far = far;
@@ -244,8 +264,8 @@ export class PlayerView {
         else this.thawModel();
       }
       if (this.far && !this.modelBake) this.freezeModel();
-      if (this.modelBake) return; // far away: no animation, one merged mesh
-    } else if (this.modelBake) this.thawModel();
+      if (this.modelBake) return;
+    }
     if (!this.mixer) return;
     const riding = this.mountRig !== null;
     const want: Anim = riding ? 'Idle' : airborne ? 'Jump' : speed > 0.6 ? 'Walk' : 'Idle';
@@ -261,6 +281,7 @@ export class PlayerView {
       eye.part.position.y = 0.43 + (eye.y - 0.43) * open;
     }
     if (!riding) this.bodyMotion(dt, speed, time, d);
+    this.poseGrip(time);
     // Sit in the saddle: legs forward (after the clip has posed the bones).
     this.sitBlend += ((riding ? 1 : 0) - this.sitBlend) * (1 - Math.exp(-dt * 10));
     if (this.sitBlend > 0.01 && this.legL && this.legR) {
@@ -269,6 +290,24 @@ export class PlayerView {
       this.legL.rotation.z = 0.12 * this.sitBlend;
       this.legR.rotation.z = -0.12 * this.sitBlend;
     }
+  }
+
+  /** Move the shoulder through the wind-up and follow-through. The handle follows
+   * the palm even while the chest is bobbing or twisting under the walk clip. */
+  private poseGrip(time: number): void {
+    if (!this.arm) return;
+    const lift = this.armLift;
+    const pitch = this.swingKind === 'crossbow'
+      ? 1.55 + lift * 2
+      : 1.22 + lift * (this.swingKind === 'hammer' ? 1.65 : 3.5)
+        - Math.max(0, this.tool.rotation.x + 0.5) * 0.31;
+    this.arm.quaternion.copy(this.armRest).multiply(
+      armPitch.setFromAxisAngle(armAxis, -pitch + Math.sin(time * 2.3) * 0.035),
+    );
+    grip.set(0, 0.39, 0);
+    this.rider.worldToLocal(this.arm.localToWorld(grip));
+    this.tool.position.copy(grip);
+    if (this.swingKind === 'crossbow') this.tool.position.z += 0.18 - lift * 4;
   }
 
   /** Secondary motion on the visual group only. Keep the network pose and name tag steady. */
@@ -296,8 +335,9 @@ export class PlayerView {
 
   private freezeModel(): void {
     if (!this.model || this.modelBake) return;
-    this.modelBake = bakeStatic(this.rider, () => true);
-    if (this.modelBake) this.rider.add(this.modelBake.group);
+    // Keep the tool outside the bake so switching equipment never leaves a second copy.
+    this.modelBake = bakeStatic(this.model, () => true, true);
+    if (this.modelBake) this.model.add(this.modelBake.group);
   }
 
   private thawModel(): void {
@@ -308,26 +348,22 @@ export class PlayerView {
   /** Swing animation of the held weapon (and the idle pose of each weapon). */
   private animateTool(dt: number): void {
     const tool = this.tool;
-    const kind = this.swingKind;
     if (this.swingT > 0) {
       this.swingT = Math.max(0, this.swingT - dt / this.swingDur);
       if (this.swingT === 0) {
-        this.fireImpact(true, kind);
+        this.fireImpact(true, this.swingKind);
         this.finishSwing();
       }
     }
+    const kind = this.swingKind;
     const t = this.swingT > 0 ? 1 - this.swingT : -1;
     // Resting pose per weapon.
     let ang = -0.5;
     let lift = 0;
-    let px = -0.55;
-    let pz = 0.25;
     let roll = 0;
     if (kind === 'crossbow') {
       // Held out front, level, pointing forward (+z).
       ang = 0;
-      px = -0.35;
-      pz = 0.55;
     }
     if (kind === 'hammer') ang = -0.35;
     if (t >= 0) {
@@ -365,7 +401,6 @@ export class PlayerView {
         // Crossbow: a quick kick back when it fires.
         const u = t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8;
         ang = -0.12 * u;
-        pz -= 0.22 * u;
         lift = 0.05 * u;
         roll = 0.04 * u;
         this.fireImpact(true, kind);
@@ -373,7 +408,7 @@ export class PlayerView {
     }
     tool.rotation.x = ang;
     tool.rotation.z = roll;
-    tool.position.set(px, 1.05 + lift, pz);
+    this.armLift = lift;
   }
 
   private fireImpact(reached: boolean, kind: WeaponId): void {
@@ -394,14 +429,14 @@ export class PlayerView {
     let m = this.weaponMeshes.get(id);
     if (!m) {
       if (id === 'hammer') {
-        m = hammerMesh();
+        m = accessory('hammer', hammerMesh);
         m.scale.setScalar(0.6);
         m.position.y = 0.05;
       } else if (id === 'crossbow') {
-        m = crossbowMesh();
+        m = accessory('crossbow', crossbowMesh);
         m.scale.setScalar(0.62);
       } else {
-        m = pickaxeMesh(this.toolTier || 1, 0.75);
+        m = accessory(`pick${this.toolTier}`, () => pickaxeMesh(this.toolTier || 1, 0.75));
       }
       this.weaponMeshes.set(id, m);
     }
@@ -445,9 +480,9 @@ export class PlayerView {
 
   /** Put a dino under the dwarf (or take it away with null). `level` sets its size like everywhere else. */
   setMount(def: DinoDef | null, level = 1): void {
-    if (this.modelBake) this.thawModel();
     const id = def?.id ?? '';
     if (id === this.mountId && (!this.mountRig || this.mountRig.currentLevel === level)) return;
+    if (this.modelBake) this.thawModel();
     if (this.mountRig && id === this.mountId) {
       this.mountRig.setLevel(level);
       this.placeSeat();
@@ -484,7 +519,7 @@ export class PlayerView {
     this.seatZ = seat.z * MOUNT_SCALE;
     // The dwarf's hips sit about 0.55 above where the feet are when seated.
     if (!this.saddleMesh) {
-      this.saddleMesh = saddle(0.5);
+      this.saddleMesh = accessory('saddle', () => saddle(0.5));
       this.saddleMesh.rotation.y = -Math.PI / 2;
       this.root.add(this.saddleMesh);
     }
@@ -513,10 +548,12 @@ export class PlayerView {
     pose.phase = this.mountPhase;
     pose.time = t;
     pose.hop = airborne ? 0.3 : 0;
+    rig.lod(lodD2(this.root.position.x, this.root.position.z), lod.dinoDist);
     rig.pose(pose);
     // Gentle bob in the saddle that follows the stride.
     const bob = Math.abs(Math.sin(this.mountPhase)) * 0.07 * walk + Math.sin(t * 2) * 0.012;
     this.rider.position.y = this.seatY - SIT_DROP + bob;
+    if (this.saddleMesh) this.saddleMesh.position.y = this.seatY - 0.1 + bob;
     this.rider.position.z = this.seatZ;
     this.rider.rotation.set(Math.sin(this.mountPhase) * 0.03 * walk, 0, -0.035 * walk * Math.cos(this.mountPhase));
   }

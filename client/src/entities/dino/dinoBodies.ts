@@ -68,11 +68,11 @@ export function paletteFor(def: DinoDef): Pal {
 
 function eyes(b: PartBuilder, y: number, z: number, spread: number, r: number): void {
   r *= 1.12;
-  b.pair((s) => {
+  b.eyes(y, () => b.pair((s) => {
     b.ball(r, r * 1.08, r * 0.82, s * spread, y, z, 0xffffff);
     b.ball(r * 0.64, r * 0.73, r * 0.4, s * (spread + r * 0.14), y - r * 0.04, z + r * 0.62, EYE_DARK);
     b.ball(r * 0.23, r * 0.25, r * 0.17, s * (spread + r * 0.24), y + r * 0.26, z + r * 0.9, 0xffffff);
-  });
+  }));
 }
 
 /** Ellipsoid torso with a lighter belly and the species' spots or stripes. */
@@ -548,10 +548,9 @@ function croc(p: Pal): Spec {
   for (let i = 0; i < 4; i++) h.pair((s) => h.box(0.05, 0.08, 0.05, s * 0.18, -0.08, 0.4 + i * 0.2, CREAM, undefined, 0.02));
   h.pair((s) => {
     h.ball(0.11, 0.1, 0.12, s * 0.2, 0.26, 0.15, p.main);
-    h.ball(0.08, 0.08, 0.06, s * 0.2, 0.29, 0.25, 0xffffff);
-    h.ball(0.045, 0.05, 0.03, s * 0.2, 0.3, 0.3, EYE_DARK);
     h.box(0.05, 0.04, 0.03, s * 0.1, 0.1, 1.21, p.dark, undefined, 0.01);
   });
+  eyes(h, 0.295, 0.25, 0.2, 0.084);
   const tl = tailTaper(p, 2.0, 0.34);
   const legs: Limb[] = [];
   for (const [sx, sz, ph] of [

@@ -22,6 +22,15 @@ const _c = new THREE.Color();
 
 export class PartBuilder {
   private readonly geos: THREE.BufferGeometry[] = [];
+  private eyelids?: { from: number; to: number; y: number };
+
+  /** Mark the eye vertices while the components are still separate. A single
+   * morph target on the merged head lets each instance blink independently. */
+  eyes(y: number, build: () => void): void {
+    const from = this.geos.length;
+    build();
+    this.eyelids = { from, to: this.geos.length, y };
+  }
 
   private add(src: THREE.BufferGeometry, x: number, y: number, z: number, color: number, rot?: Rot, sx = 1, sy = 1, sz = 1): this {
     let g = src;
@@ -77,6 +86,20 @@ export class PartBuilder {
 
   build(): THREE.BufferGeometry {
     const out = mergeGeometries(this.geos, false);
+    if (out && this.eyelids) {
+      const { from, to, y } = this.eyelids;
+      const closed = out.getAttribute('position').clone();
+      let offset = 0;
+      for (let i = 0; i < to; i++) {
+        const end = offset + this.geos[i]!.getAttribute('position').count;
+        if (i >= from) {
+          for (let j = offset; j < end; j++) closed.setY(j, y + (closed.getY(j) - y) * 0.06);
+        }
+        offset = end;
+      }
+      out.morphAttributes.position = [closed];
+      this.eyelids = undefined;
+    }
     for (const g of this.geos) g.dispose();
     this.geos.length = 0;
     if (!out) throw new Error('empty dino part');

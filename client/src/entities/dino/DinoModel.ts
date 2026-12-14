@@ -151,6 +151,7 @@ export class DinoRig {
   private readonly cached: CachedSpec;
   private readonly spec: Spec;
   private readonly seed: number;
+  private readonly blink?: number[];
   private readonly sparks: THREE.Mesh[] = [];
   private readonly blob: THREE.Mesh;
   private readonly baseScale: number;
@@ -167,6 +168,7 @@ export class DinoRig {
     this.seed = (def.id.charCodeAt(0) * 7 + def.id.length * 13) % 100;
     const shiny = level >= DINO_SHINY_LEVEL;
     this.refs = addParts(this.inner, this.spec, shiny ? shinyMat : dinoMat, []);
+    this.blink = (this.refs.head?.children[0] as THREE.Mesh | undefined)?.morphTargetInfluences;
     this.refs.body.position.y = this.cached.groundY + (this.spec.hover ?? 0);
     this.root.add(this.inner);
     this.baseScale = DINO_WORLD_SCALE * def.scale;
@@ -244,6 +246,8 @@ export class DinoRig {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       const g = m.geometry.clone();
+      // A frozen pose is always bright-eyed and has no animated vertices.
+      g.morphAttributes = {};
       g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
       geos.push(g);
     });
@@ -276,6 +280,7 @@ export class DinoRig {
     if (shiny && this.sparks.length === 0) {
       for (let i = 0; i < 3; i++) {
         const s = new THREE.Mesh(sparkGeo, sparkMat);
+        s.visible = !this.frozen;
         this.sparks.push(s);
         this.root.add(s);
       }
@@ -358,11 +363,18 @@ export class DinoRig {
       if (r.tailTip) r.tailTip.rotation.y = sway * 0.5 + Math.sin(p.phase * 0.5 + 0.28) * 0.26 * w + Math.sin(t * 2.3 - 0.8) * 0.12 * idle;
     }
     if (r.head) {
+      if (this.blink) {
+        const period = 3.6 + (this.seed % 8) * 0.22;
+        const k = Math.abs((t % period) - 1.65) / 0.105;
+        this.blink[0] = p.time > 0 && k < 1 ? 1 - k * k * (3 - 2 * k) : 0;
+      }
       const gaze = Number.isNaN(p.look) ? Math.sin(t * 0.7) * 0.45 * idle + Math.sin(t * 1.9) * 0.1 : p.look;
       r.head.rotation.y = Math.max(-1.0, Math.min(1.0, gaze));
       const curious = Math.max(0, Math.sin(t * 0.95)) ** 6 * idle;
       r.head.rotation.z = 0.16 * curious * Math.sin(t * 1.45) - bounce * 0.035 * w;
-      r.head.rotation.x = Math.sin(t * 1.1 + 2) * 0.05 - tuck * 0.28 + Math.sin(p.phase * 2 - 0.75) * 0.055 * w - curious * 0.095;
+      const sniff = Math.max(0, -Math.sin(t * 0.95)) ** 8 * idle * (1 - tuck);
+      r.head.rotation.x = Math.sin(t * 1.1 + 2) * 0.05 - tuck * 0.28 + Math.sin(p.phase * 2 - 0.75) * 0.055 * w
+        - curious * 0.095 + sniff * (0.2 + 0.07 * Math.sin(t * 13));
     }
     if (this.sparks.length) {
       for (let i = 0; i < this.sparks.length; i++) {
